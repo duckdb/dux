@@ -136,6 +136,7 @@ final class TableSummaryViewController: NSViewController, ResultGridDelegate {
         rowsState.onRun = { [weak self] in self?.model.runAnyway() }
         rowsHeight = rowsBox.heightAnchor.constraint(equalToConstant: 120)
         rowsHeight.isActive = true
+        grid.onExpansionChange = { [weak self] in self?.sizeGrid() }
 
         definitionToggle.bezelStyle = .disclosure
         definitionToggle.setButtonType(.pushOnPushOff)
@@ -240,13 +241,11 @@ final class TableSummaryViewController: NSViewController, ResultGridDelegate {
         }
 
         // The rows.
-        var gridRows = 0
         switch model.rowsState {
         case .ready:
             let slot = model.rows
             grid.show(slot)
             let count = slot?.current.rowCount ?? 0
-            gridRows = count
             let complete = slot?.current.isComplete ?? true
             rowsTitle.stringValue = count == 0 ? "No rows" : complete && count <= TableSummaryModel.rowLimit ? "All \(Words.rows(count))" : "First \(Words.rows(count))"
             rowsState.show(nil)
@@ -267,10 +266,7 @@ final class TableSummaryViewController: NSViewController, ResultGridDelegate {
             grid.view.isHidden = true
             rowsState.show(.failed(message))
         }
-        // As high as its rows, up to twelve of them (the grid scrolls the rest).
-        let wanted = ResultGridViewController.headerHeight + CGFloat(min(max(gridRows, 1), 12)) * ResultGridViewController.rowHeight + 1
-        let height = grid.view.isHidden ? 96 : wanted
-        if rowsHeight.constant != height { rowsHeight.constant = height }
+        sizeGrid()
         view.effectiveAppearance.performAsCurrentDrawingAppearance { rowsBox.layer?.borderColor = NSColor.separatorColor.cgColor }
 
         // The definition: a view's is what it is, and open; a table's is a click away.
@@ -314,6 +310,12 @@ final class TableSummaryViewController: NSViewController, ResultGridDelegate {
     @objc private func queryPressed(_ sender: Any?) { delegate?.tableSummaryQuery(self) }
     @objc private func keepPressed(_ sender: Any?) { delegate?.tableSummaryKeep(self) }
     @objc private func summarizePressed(_ sender: Any?) { delegate?.tableSummarySummarize(self) }
+
+    private func sizeGrid() {
+        let lines = min(max(grid.displayedLineCount, 1), 12)
+        let height = grid.view.isHidden ? 96 : ResultGridViewController.headerHeight + CGFloat(lines) * ResultGridViewController.rowHeight + 1
+        if rowsHeight.constant != height { rowsHeight.constant = height }
+    }
 
     private func put(_ text: String) {
         NSPasteboard.general.clearContents()

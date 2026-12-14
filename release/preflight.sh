@@ -47,7 +47,7 @@ CLI="$APP/Contents/Helpers/duckdb"
 [ -x "$EXE" ] || fail "main executable missing"
 [ -x "$CLI" ] || fail "Contents/Helpers/duckdb missing"
 # (And llama-server, the helper that runs the local model, when the app has one.)
-case "$(ls -A "$APP/Contents/Helpers" | tr '\n' ' ')" in
+case "$(LC_ALL=C ls -A "$APP/Contents/Helpers" | tr '\n' ' ')" in
   "bin duckdb "|"bin duckdb llama-server ") ;;
   *) fail "Contents/Helpers must hold duckdb, bin and at most llama-server, nothing else" ;;
 esac
@@ -95,7 +95,8 @@ for binary in "${LOADS_DUCKDB[@]}"; do
   otool -L "$binary" | grep '@rpath/libduckdb-app.dylib' >/dev/null || fail "$binary does not load the DuckDB library"
   if otool -l "$binary" | awk '$1 == "path" {print $2}' | grep -v '^@' >/dev/null; then fail "$binary has an rpath outside the bundle"; fi
 done
-[ "$(ls -A "$APP/Contents/Frameworks" | tr '\n' ' ')" = "Sparkle.framework libduckdb-app.dylib " ] ||
+# (LC_ALL=C: in a UTF-8 locale ls puts "libduckdb" before "Sparkle", and this compares the order too.)
+[ "$(LC_ALL=C ls -A "$APP/Contents/Frameworks" | tr '\n' ' ')" = "Sparkle.framework libduckdb-app.dylib " ] ||
   fail "Contents/Frameworks must hold Sparkle.framework and libduckdb-app.dylib, nothing else"
 for item in "${UNIVERSAL[@]}"; do
   [ -f "$item" ] || fail "$item is missing"

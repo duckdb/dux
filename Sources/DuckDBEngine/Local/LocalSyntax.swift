@@ -4,6 +4,7 @@
 // the build breaks here; the fallback is the SQL function sql_tokenize() of the autocomplete
 // extension and the statement type of a prepared statement.
 internal import CDuckDB
+import ClientIdentity
 import Foundation
 
 /// Converts between DuckDB's offsets (bytes of UTF-8) and the contract's (UTF-16 code units).
@@ -444,7 +445,8 @@ final class LocalSyntax: SQLSyntax, @unchecked Sendable {
         // for reading files, of which DuckDB otherwise starts four per core, that then sit idle.)
         var created = false
         if duckdb_v2_environment_create(&environment, &error) == DUCKDB_V2_ERROR_NONE {
-            let names = ["errors_as_json", "threads", "async_threads"], values = ["true", "1", "1"]
+            let options = UserAgent.settings([("errors_as_json", "true"), ("threads", "1"), ("async_threads", "1")])
+            let names = options.map(\.0), values = options.map(\.1)
             let cNames = names.map { strdup($0) }, cValues = values.map { strdup($0) }
             defer { (cNames + cValues).forEach { free($0) } }
             var nameViews = zip(names, cNames).map { duckdb_v2_str(ptr: UnsafePointer($1), len: idx_t($0.utf8.count)) }

@@ -92,6 +92,47 @@ import DuckDBEngineMock
         #expect(NestedOutline.rowCount(rows, limit: 100) == 9 && NestedOutline.rowCount(rows, limit: 4) == 5)
     }
 
+    @Test func jsonBranchesPreserveTheirOrderIndexesAndSourceText() throws {
+        let document = #" { "z": [{"a/b~'":1.234567890123456789e-123},null], "":{}, "escaped\u0022key":"x\\" } "#
+        let rows = NestedOutline.rows(column: "My JSON", value: .scalar(text: document, kind: .json))
+        try #require(rows.count == 3)
+        #expect(rows.map(\.label.plainText) == ["z", "\"\"", "escaped\"key"])
+        let array = try #require(rows.first)
+        #expect(array.children.map(\.label.plainText) == ["0", "1"])
+        #expect(array.copyText == #"[{"a/b~'":1.234567890123456789e-123},null]"#)
+        let number = try #require(array.children.first?.children.first)
+        #expect(number.copyText == "1.234567890123456789e-123")
+        #expect(number.path == #"json_extract(json_extract(json_extract("My JSON", '/z'), '/0'), '/a~1b~0''')"#)
+        #expect(array.children.last?.preview == [NestedRun("null", .null)])
+        #expect(!rows[1].isContainer && rows[1].copyText == "{}")
+        #expect(rows[2].copyText == #""x\\""#)
+    }
+
+    @Test func unicodeKeysAndValuesCanStartWithACombiningMark() throws {
+        let mark = "\u{301}"
+        let text = "{\"\(mark)é😀\":[\"\(mark)x\", \"🔎\"]}"
+        let key = try #require(NestedOutline.rows(column: "j", value: .scalar(text: text, kind: .json)).first)
+        #expect(key.label.plainText == "\(mark)é😀")
+        #expect(key.children.map(\.copyText) == ["\"\(mark)x\"", "\"🔎\""])
+    }
+
+    @Test func variantInsideANativeArrayUsesDuckDBIndexesAndQuotedKeys() throws {
+        let value = V.list([.scalar(text: #"{ "it's": [NaN, Infinity, -Infinity] }"#, kind: .variant)])
+        let root = try #require(NestedOutline.rows(column: "val", value: value).first)
+        let list = try #require(root.children.first)
+        #expect(list.children.map(\.path) == ["val[1]['it''s'][1]", "val[1]['it''s'][2]", "val[1]['it''s'][3]"])
+        #expect(list.children.map(\.copyText) == ["NaN", "Infinity", "-Infinity"])
+    }
+
+    @Test func emptyScalarCutAndWideJSONValuesHaveBoundedOutlines() {
+        for text in ["{ }", "[ ]", "null", "false", #""[1,2]""#, "{\"a\":[1…"] {
+            #expect(NestedOutline.rows(column: "j", value: .scalar(text: text, kind: .json)).isEmpty)
+        }
+        #expect(NestedOutline.rows(column: "s", value: V.text("[1]")).isEmpty)
+        let rows = NestedOutline.rows(column: "j", value: .scalar(text: "[1, 2, 3, 4]", kind: .json), childLimit: 2)
+        #expect(rows.map(\.label.plainText) == ["0", "1", "… more"] && rows.last?.isNote == true)
+    }
+
     @Test func mapsUnionsAndLongListsHaveTheirRows() {
         let map = NestedValue.map([NestedEntry(key: V.text("k'1"), value: V.list([V.number(1)])), NestedEntry(key: V.number(2), value: .null)], count: 2)
         let rows = NestedOutline.rows(column: "Map Col", value: map)
@@ -109,6 +150,152 @@ import DuckDBEngineMock
 }
 
 @Suite @MainActor struct NestedValuesInTheGrid {
+    @Test func theTallestOpenCellSetsTheHeightOfItsResultRow() async throws {
+        let engine = MockEngine()
+        let instance = try await engine.open(.memory, options: InstanceOptions())
+        let session = try instance.newSession()
+        guard case .result(let result) = await session.run("SELECT * FROM events", onProgress: nil).status else {
+            Issue.record("Expected a result")
+            return
+        }
+        let grid = InlineNestedGrid(handle: result)
+        let first = GridCell(row: 2, column: 0), beside = GridCell(row: 2, column: 1), later = GridCell(row: 5, column: 0)
+        let value = NestedValuesOnOneLine.fields([("items", NestedValuesOnOneLine.list([.structure([NestedField(name: "id", value: .null)])]))])
+        grid.toggleRoot(later, value: value, isPartial: false)
+        grid.toggleRoot(first, value: value, isPartial: false)
+        grid.toggleRoot(beside, value: .scalar(text: "[1, 2]", kind: .json), isPartial: false)
+        #expect(grid.lines(first).map(\.label.plainText) == ["items"])
+        #expect(grid.lines(beside).map(\.label.plainText) == ["0", "1"])
+        grid.toggleChild(first, at: 0)
+        grid.toggleChild(first, at: 1)
+        #expect(grid.lines(first).map(\.depth) == [0, 1, 2])
+        #expect(grid.lines(first).map(\.label.plainText) == ["items", "1", "id"])
+        #expect(grid.lineCount(row: 2) == 3 && grid.extraLineCount == 4)
+        #expect(grid.lineCount(row: 5) == 1 && grid.lineCount(row: 1_000_000) == 0)
+        #expect(grid.header(first) == "{1 field}")
+        #expect(grid.lines(first).first?.text.plainText == "items: [1 item]")
+        grid.toggleChild(first, at: 0)
+        #expect(grid.lineCount(row: 2) == 2)
+        #expect(grid.lines(first).count == 1)
+        grid.toggleRoot(beside, value: .null, isPartial: false)
+        #expect(grid.lineCount(row: 2) == 1 && grid.extraLineCount == 2)
+        await instance.close()
+    }
+
+    @Test func whatIsExpandedStaysWithItsRowInAnotherOrder() async throws {
+        let engine = MockEngine()
+        let instance = try await engine.open(.memory, options: InstanceOptions())
+        let session = try instance.newSession()
+        guard case .result(let result) = await session.run("SELECT * FROM events", onProgress: nil).status else {
+            Issue.record("Expected a result")
+            return
+        }
+        let grid = InlineNestedGrid(handle: result)
+        let value = NestedValuesOnOneLine.fields([("a", .null), ("b", .null)])
+        grid.toggleRoot(GridCell(row: 2, column: 0), value: value, isPartial: false)
+        #expect(grid.lineCount(row: 2) == 2 && grid.extraLineCount == 2)
+        // The rows the other way round, as far as their pages are there: row 2 of the result now lies at place 7.
+        var known = [7: 2, 2: 7]
+        grid.rowID = { known[$0] }
+        grid.show(result)
+        #expect(grid.isExpanded(GridCell(row: 7, column: 0)) && !grid.isExpanded(GridCell(row: 2, column: 0)))
+        #expect(grid.lineCount(row: 7) == 2 && grid.lineCount(row: 2) == 0 && grid.lineCount(row: 3) == 0 && grid.extraLineCount == 2)
+        #expect(grid.lines(GridCell(row: 7, column: 0)).map(\.label.plainText) == ["a", "b"])
+        // A row whose page is not there cannot be expanded: it is not known which row it is.
+        grid.toggleRoot(GridCell(row: 4, column: 0), value: value, isPartial: false)
+        #expect(grid.extraLineCount == 2)
+        known[4] = 5
+        var changes: [GridCell?] = []
+        grid.onChange = { changes.append($0) }
+        grid.toggleRoot(GridCell(row: 7, column: 0), value: value, isPartial: false)
+        #expect(grid.extraLineCount == 0 && changes == [GridCell(row: 7, column: 0)])
+        await instance.close()
+    }
+
+    @Test func aLongValueShowsItsFirstMembersAndMoreWhenAsked() async throws {
+        let engine = MockEngine()
+        let instance = try await engine.open(.memory, options: InstanceOptions())
+        guard case .result(let result) = await (try instance.newSession()).run("SELECT * FROM events", onProgress: nil).status else {
+            Issue.record("Expected a result")
+            return
+        }
+        let grid = InlineNestedGrid(handle: result)
+        let cell = GridCell(row: 0, column: 0), beside = GridCell(row: 0, column: 1)
+        grid.toggleRoot(cell, value: .list((0..<700).map(NestedValuesOnOneLine.number), count: 700), isPartial: false)
+        var lines = grid.lines(cell)
+        #expect(lines.count == InlineNestedGrid.firstItems + 1 && grid.header(cell) == "[700 items]")
+        #expect(lines.last?.isMore == true && lines.last?.hasChildren == false && lines.last?.text.plainText == "… 650 more")
+        grid.toggleChild(cell, at: InlineNestedGrid.firstItems)
+        lines = grid.lines(cell)
+        #expect(lines.count == InlineNestedGrid.firstItems + InlineNestedGrid.moreItems + 1 && grid.lineCount(row: 0) == lines.count)
+        #expect(lines[50].text.plainText == "[51]  50" && lines.last?.text.plainText == "… 450 more")
+        // A document: its members are counted as they are read; the last step leaves no line that offers more.
+        grid.toggleRoot(beside, value: .scalar(text: "{\"a\": [" + (0..<60).map(String.init).joined(separator: ",") + "]}", kind: .json), isPartial: false)
+        grid.toggleChild(beside, at: 0)
+        #expect(grid.lines(beside).count == 52 && grid.lines(beside).last?.text.plainText == "… 10 more" && grid.lines(beside).last?.depth == 1)
+        grid.toggleChild(beside, at: 51)
+        #expect(grid.lines(beside).count == 61 && grid.lines(beside).last?.text.plainText == "[59]  59")
+        // Collapsing the level takes the line that offers more with it.
+        grid.toggleRoot(cell, value: .null, isPartial: false)
+        grid.toggleRoot(beside, value: .null, isPartial: false)
+        #expect(grid.extraLineCount == 0)
+        await instance.close()
+    }
+
+    @Test func everyLevelIsExpandedAtOnceWhenAsked() async throws {
+        let engine = MockEngine()
+        let instance = try await engine.open(.memory, options: InstanceOptions())
+        guard case .result(let result) = await (try instance.newSession()).run("SELECT * FROM events", onProgress: nil).status else {
+            Issue.record("Expected a result")
+            return
+        }
+        let grid = InlineNestedGrid(handle: result)
+        let cell = GridCell(row: 0, column: 0)
+        let value = NestedValuesOnOneLine.fields([("a", NestedValuesOnOneLine.fields([("b", NestedValuesOnOneLine.list([NestedValuesOnOneLine.number(1), NestedValuesOnOneLine.number(2)]))])), ("c", NestedValuesOnOneLine.number(3))])
+        grid.toggleRoot(cell, value: value, isPartial: false, all: true)
+        #expect(grid.lines(cell).map(\.depth) == [0, 1, 2, 2, 0] && grid.lines(cell).map(\.isExpanded) == [true, true, false, false, false])
+        #expect(grid.lines(cell)[1].text.plainText == "b: [2 items]")
+        // One level collapsed, and everything again: the cell stays expanded, a line too.
+        grid.toggleChild(cell, at: 0)
+        #expect(grid.lines(cell).count == 2)
+        grid.toggleRoot(cell, value: value, isPartial: false, all: true)
+        #expect(grid.lines(cell).count == 5)
+        grid.toggleChild(cell, at: 0, all: true)
+        #expect(grid.lines(cell).count == 5 && grid.lineCount(row: 0) == 5)
+        // A very large value stops opening levels at the limit, and still lists what it had begun.
+        let wide = NestedValuesOnOneLine.list((0..<40).map { _ in NestedValuesOnOneLine.list((0..<40).map { _ in NestedValuesOnOneLine.list([NestedValuesOnOneLine.number(1)]) }) })
+        grid.toggleRoot(GridCell(row: 1, column: 0), value: wide, isPartial: false, all: true)
+        #expect(grid.lineCount(row: 1) < InlineNestedGrid.expandAllLimit + 100)
+        grid.toggleRoot(cell, value: value, isPartial: false)
+        #expect(!grid.isExpanded(cell))
+        await instance.close()
+    }
+
+    @Test func copiedPathsReadTheSelectedJSONAndVariantMembers() async throws {
+        let scratch = try QAScratch()
+        let window = try await scratch.window()
+        let session = try #require(window.selectedTab?.session)
+        let source = #"FROM (SELECT '{"a/b~''":[3],"a/b~''":[9]}'::JSON AS j, '{"":[4,5]}'::JSON::VARIANT AS v)"#
+        guard case .result(let input) = await session.run("SELECT * " + source, onProgress: nil).status else {
+            Issue.record("missing input")
+            await window.close()
+            return
+        }
+        defer { input.dispose() }
+        let json = NestedOutline.rows(column: "j", value: try await input.inspectedCell(row: 0, column: 0))
+        let variant = NestedOutline.rows(column: "v", value: try await input.inspectedCell(row: 0, column: 1))
+        let paths = (json + variant).flatMap(\.children).map(\.path)
+        #expect(paths.count == 4)
+        guard case .result(let extracted) = await session.run("SELECT " + paths.joined(separator: ", ") + " " + source, onProgress: nil).status else {
+            Issue.record("could not evaluate copied paths")
+            await window.close()
+            return
+        }
+        defer { extracted.dispose() }
+        #expect(Array(try await extracted.page(offset: 0, count: 1).row(0)) == ["3", "9", "4", "5"])
+        await window.close()
+    }
+
     @Test func pagesComeWithStructureOnlyForResultsWithNestedColumns() async throws {
         let engine = MockEngine(); engine.latency = 0
         let instance = try await engine.open(.memory, options: InstanceOptions())

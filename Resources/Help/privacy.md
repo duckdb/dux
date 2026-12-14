@@ -24,7 +24,7 @@ This page says exactly what stays here, what uses the network and when, and what
 | Remote files and databases | When a statement names one | The server the statement names |
 | Web pages | When you choose a documentation command in the menu or click a link | Your browser opens them |
 
-These requests carry what such a request always carries: your network address, and the name and version of the program asking. The model download and the update check say that they come from {{app}}, with its version. They carry nothing about you, your data or your questions.
+These requests carry what such a request always carries: your network address, and the name and version of the program asking. The model download and the update check say that they come from {{app}}, with its version. DuckDB's own requests, for extensions and for remote files, say that they come from DuckDB, with its version and the kind of computer (the operating system and the processor), and from {{app}}, with its version; in the terminal, where DuckDB's command line client makes them, they name DuckDB alone. `PRAGMA user_agent` shows what is sent. They carry nothing about you, your data or your questions.
 
 Each of these can be avoided:
 

@@ -1,6 +1,7 @@
 // What the two Quick Look previews (ParquetPreview, SQLPreview) have in common: which parts of
 // DuckDB exist in the extension's process, the clock that ends a preview that takes too long,
 // and the rule that makes text from a file fit to show on one line.
+import ClientIdentity
 import Foundation
 internal import CDuckDB
 
@@ -167,7 +168,8 @@ public final class PreviewConnection {
         var config: duckdb_config?
         guard duckdb_create_config(&config) == DuckDBSuccess else { return .failure(PreviewFailure(message: "DuckDB could not be configured.")) }
         defer { duckdb_destroy_config(&config) }
-        for (name, value) in settings where duckdb_set_config(config, name, value) != DuckDBSuccess {
+        // (Who opened it, as everywhere; a preview has no access to the network to say it on.)
+        for (name, value) in UserAgent.settings(settings) where duckdb_set_config(config, name, value) != DuckDBSuccess {
             return .failure(PreviewFailure(message: "DuckDB does not take the setting \(name)."))
         }
         var database: duckdb_database?

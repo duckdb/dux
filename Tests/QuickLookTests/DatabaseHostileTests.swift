@@ -186,6 +186,12 @@ import Testing
         let shadow = try files.table("pragma_table_xinfo", in: document, of: file)
         #expect(shadow.columns.count == 7 && shadow.rows.first?.first == "made_up")
         #expect(try files.table("main", in: document, of: file).columns.map(\.name) == ["x"])
+        // A table of the file's own named json_each is read as the table it is; the function of that name, and the
+        // other one of its kind, stay refused.
+        #expect(try files.table("json_each", in: document, of: file).columns.map(\.name) == ["key", "value"])
+        let refusals = try DatabasePreviewProbe.refusals(of: ["SELECT * FROM json_each('[1]')", "SELECT * FROM json_tree('[1]')", "SELECT key FROM json_each"],
+                                                         on: file, scratchRoot: files.scratch).get()
+        #expect(refusals[0] != nil && refusals[1] != nil && refusals[2] == nil, "\(refusals)")
     }
 
     /// A schema made to take long: the time limit counts from the moment the file is opened, and the reading ends

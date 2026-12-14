@@ -8,8 +8,10 @@ import Foundation
 
 public enum ScalarKind: String, Sendable, CaseIterable {
     case number, string, boolean, temporal, blob
-    /// The text is JSON (a column or field of the JSON type): pretty-print it in an inspector.
+    /// Text from a JSON column or field.
     case json
+    /// A VARIANT serialized by DuckDB for inspection. Its array indexes start at one.
+    case variant
     case other
 }
 
@@ -133,16 +135,34 @@ public extension ResultColumn {
     /// `nil` for a column that is not a LIST, ARRAY, STRUCT, MAP or UNION.
     var nestedKind: NestedKind? { TypeShape(typeName).kind }
 
+    /// The column is a VARIANT itself (not a list or struct with one inside). A page with structure
+    /// carries its cells as the JSON DuckDB casts them to: scalars of the kind `.variant`.
+    var isVariant: Bool { typeName.caseInsensitiveCompare("VARIANT") == .orderedSame }
+
+    /// VARIANT needs a separate read when the inspector opens. Its VARCHAR display can be ambiguous.
+    var containsVariant: Bool { variantInspectionShape != nil }
+
     /// The type for a column header: as `typeName`, but a long STRUCT, MAP or UNION is
     /// shortened to its field names, and beyond a few of them to a count
     /// (`STRUCT(a, b, c, … 12 fields)`, `STRUCT(a, b)[]`, `MAP(VARCHAR, …)`). `typeName` is the full type.
     var shortTypeName: String { TypeShape(typeName).short }
 }
 
+extension ResultColumn {
+    var variantInspectionShape: TypeShape? {
+        guard typeName.range(of: "VARIANT", options: .caseInsensitive) != nil else { return nil }
+        var parser = TypeParser(typeName, inspecting: true)
+        let shape = parser.type()
+        return parser.foundVariant ? shape : nil
+    }
+}
+
 /// A type as DuckDB writes it, taken apart: STRUCT(name type, ...), MAP(k, v), UNION(name type, ...),
 /// a type followed by [] or [n], or a leaf.
 indirect enum TypeShape: Equatable {
     case leaf(String)
+    /// Only used when reading a cell for the inspector. A cast to JSON produces a string vector.
+    case inspectedVariant
     case list(TypeShape)
     case array(TypeShape, Int)
     case structure([(name: String, type: TypeShape)])
@@ -158,7 +178,7 @@ indirect enum TypeShape: Equatable {
 
     var kind: NestedKind? {
         switch self {
-        case .leaf: return nil
+        case .leaf, .inspectedVariant: return nil
         case .list: return .list
         case .array: return .array
         case .structure: return .structure
@@ -167,11 +187,11 @@ indirect enum TypeShape: Equatable {
         }
     }
 
-    /// The same type with every leaf VARCHAR: casting a value to it makes DuckDB write every
-    /// leaf as text, exactly as it would in the grid.
+    /// The cast that produces string vectors for the native reader. The inspector uses JSON for VARIANT leaves.
     var castType: String {
         switch self {
         case .leaf: return "VARCHAR"
+        case .inspectedVariant: return "JSON"
         case .list(let element): return element.castType + "[]"
         case .array(let element, let size): return element.castType + "[\(size)]"
         case .structure(let fields): return "STRUCT(" + fields.map { TypeShape.quote($0.name) + " " + $0.type.castType }.joined(separator: ", ") + ")"
@@ -188,6 +208,7 @@ indirect enum TypeShape: Equatable {
         }
         switch self {
         case .leaf(let name): return name
+        case .inspectedVariant: return "VARIANT"
         case .list(let element): return element.short + "[]"
         case .array(let element, let size): return element.short + "[\(size)]"
         case .structure(let fields): return "STRUCT(" + names(fields, "fields") + ")"
@@ -215,7 +236,13 @@ indirect enum TypeShape: Equatable {
 private struct TypeParser {
     private let characters: [Character]
     private var position = 0
-    init(_ text: String) { characters = Array(text) }
+    private let inspecting: Bool
+    private(set) var foundVariant = false
+
+    init(_ text: String, inspecting: Bool = false) {
+        characters = Array(text)
+        self.inspecting = inspecting
+    }
 
     private mutating func skipSpaces() { while position < characters.count, characters[position] == " " { position += 1 } }
     private func hasPrefix(_ word: String) -> Bool {
@@ -257,7 +284,13 @@ private struct TypeParser {
                 } else if depth == 0, c == "," || c == "[" { break }
                 position += 1
             }
-            base = .leaf(String(characters[start..<min(position, characters.count)]).trimmingCharacters(in: .whitespaces))
+            let name = String(characters[start..<min(position, characters.count)]).trimmingCharacters(in: .whitespaces)
+            if inspecting, name.caseInsensitiveCompare("VARIANT") == .orderedSame {
+                base = .inspectedVariant
+                foundVariant = true
+            } else {
+                base = .leaf(name)
+            }
         }
         // [] and [n], as often as they come.
         while true {

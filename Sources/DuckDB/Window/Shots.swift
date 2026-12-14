@@ -743,6 +743,7 @@ enum Shots {
         let wants: (String) -> Bool = { options.only.isEmpty || options.only.contains($0) }
         if wants("s") { try await sidebarScene(options, environment, suffix: suffix) }
         if wants("n") { try await nestedScene(options, environment, suffix: suffix) }
+        if wants("v") { try await expandingScene(options, environment, suffix: suffix) }
         if wants("r") { try await restorationScene(options, environment, suffix: suffix) }
         if wants("w") { try await emptySidebarScene(options, environment, suffix: suffix) }
         if wants("x") { try await resultsAreaScene(options, environment, suffix: suffix) }
@@ -918,6 +919,12 @@ enum Shots {
         controller.results.isExplorerWanted = false
         await pause(0.4)
         try capture(controller.window, "n-nested" + suffix, in: options)
+        let duck = GridCell(row: 0, column: 3)
+        controller.results.grid.toggleExpansion(at: duck)
+        controller.results.grid.toggleExpansion(at: duck, child: 2) // tags
+        await pause(0.3)
+        try capture(controller.window, "n-inline-struct" + suffix, in: options)
+        controller.results.grid.toggleExpansion(at: duck)
         controller.results.grid.scroll(toRow: 0, column: 5)
         await pause(0.3)
         try capture(controller.window, "n-nested-right" + suffix, in: options)
@@ -937,6 +944,149 @@ enum Shots {
             try capture(window, "n-inspector-\(name)" + suffix, in: options)
             window.close()
         }
+        controller.window.close()
+        await controller.closing?.value
+    }
+
+    /// Nested values in short and expanded in their cells: a struct with a struct and a list in it, a VARIANT
+    /// and a JSON column, a long list. What the cells then show is checked.
+    private static func expandingScene(_ options: Options, _ environment: WorkbenchEnvironment, suffix: String) async throws {
+        let controller = DatabaseWindowController(environment: environment, location: .memory, readOnly: false, mode: .editor, neighbour: nil)
+        place(controller.window, size: NSSize(width: 1180, height: 860))
+        try await controller.start()
+        if let first = controller.model.selectedTab { controller.model.rename(first, to: "Sites") }
+        let grid = controller.results.grid
+        func expect(_ condition: Bool, _ what: @autoclosure () -> String) throws {
+            if !condition { throw Failure(description: "expanding: " + what()) }
+        }
+        func settle() async {
+            await pause(0.25)
+            controller.window.displayIfNeeded()
+        }
+        setText(controller, """
+            SELECT id, site, observation, observation::JSON AS as_json
+            FROM (VALUES
+              (2, {'name': 'Tidal flat', 'gps': {'lat': 53.25, 'lon': 5.21}, 'tags': ['coastal', 'tidal']},
+                  [{'count': 3, 'species': 'Avocet'}, {'count': 8, 'species': 'Redshank'}]::VARIANT),
+              (4, {'name': 'Canal bend', 'gps': {'lat': 52.38, 'lon': 4.90}, 'tags': ['urban']},
+                  {'behaviour': ['preening', 'feeding'], 'ring': NULL, 'species': 'Grey heron'}::VARIANT),
+              (3, {'name': 'Dune pond', 'gps': {'lat': 52.41, 'lon': 4.55}, 'tags': ['dunes', 'fresh water']},
+                  {'clips': [{'calls': ['quack', 'whistle'], 'seconds': 12}], 'recorder': 'A7'}::VARIANT),
+              (1, {'name': 'Reed marsh', 'gps': {'lat': 52.34, 'lon': 5.02}, 'tags': ['reeds']},
+                  {'flock': {'adults': 4, 'ducklings': 9}, 'seen': DATE '2026-05-01'}::VARIANT),
+              (5, {'name': 'Harbour wall', 'gps': NULL, 'tags': []}, NULL),
+              (6, NULL, 42::VARIANT)
+            ) t(id, site, observation);
+            """)
+        try await runAndWait(controller)
+        try await waitForRows(controller)
+        controller.results.isExplorerWanted = false
+        await settle()
+        let rowHeight = grid.heightForChecks(ofRow: 0)
+        try capture(controller.window, "v-collapsed" + suffix, in: options)
+
+        // The struct of the first row.
+        grid.toggleExpansion(at: GridCell(row: 0, column: 1))
+        await settle()
+        try expect(grid.linesForChecks(row: 0, column: 1) == ["{3 fields}", "  name: Tidal flat", "  gps: {…}", "  tags: […]"], "the struct expanded is \(grid.linesForChecks(row: 0, column: 1))")
+        try expect(grid.heightForChecks(ofRow: 0) > rowHeight && grid.heightForChecks(ofRow: 1) == rowHeight, "the heights after expanding one row")
+        try capture(controller.window, "v-one-row" + suffix, in: options)
+
+        // Its levels one by one; the variant beside it with every level at once, another row's by one level.
+        grid.toggleExpansion(at: GridCell(row: 0, column: 1), child: 1)
+        grid.toggleExpansion(at: GridCell(row: 0, column: 1), child: 4)
+        grid.toggleExpansion(at: GridCell(row: 0, column: 2), all: true)
+        grid.toggleExpansion(at: GridCell(row: 1, column: 2))
+        grid.toggleExpansion(at: GridCell(row: 2, column: 3), all: true)
+        await settle()
+        try expect(grid.linesForChecks(row: 0, column: 1) == ["{3 fields}", "  name: Tidal flat", "  gps: {2 fields}", "    lat: 53.25", "    lon: 5.21", "  tags: [2 items]", "    [1]  coastal", "    [2]  tidal"],
+                   "the struct with its levels open is \(grid.linesForChecks(row: 0, column: 1))")
+        try expect(grid.linesForChecks(row: 0, column: 2) == ["[2 items]", "  [1]  {2 fields}", "    count: 3", "    species: \"Avocet\"", "  [2]  {2 fields}", "    count: 8", "    species: \"Redshank\""],
+                   "the variant with every level open is \(grid.linesForChecks(row: 0, column: 2))")
+        try expect(grid.linesForChecks(row: 1, column: 2) == ["{3 fields}", "  behaviour: […]", "  ring: null", "  species: \"Grey heron\""], "the second variant is \(grid.linesForChecks(row: 1, column: 2))")
+        try expect(grid.linesForChecks(row: 2, column: 3).count == 8, "the JSON with every level open is \(grid.linesForChecks(row: 2, column: 3))")
+        try capture(controller.window, "v-levels" + suffix, in: options)
+
+        // A cell selected, and a line of it.
+        grid.selectForChecks(GridSelection(anchor: GridCell(row: 0, column: 2)))
+        grid.keyForChecks(125)
+        grid.keyForChecks(125)
+        await settle()
+        try expect(grid.focusedChildForChecks == 1, "the down arrow goes through the lines")
+        try capture(controller.window, "v-selected" + suffix, in: options)
+
+        // The keys: the right arrow expands the focused cell and then moves on, the left arrow collapses it and then moves on.
+        grid.focus()
+        grid.selectForChecks(GridSelection(anchor: GridCell(row: 3, column: 1)))
+        grid.keyForChecks(124)
+        try expect(grid.linesForChecks(row: 3, column: 1).count == 4 && grid.selection?.focus == GridCell(row: 3, column: 1), "the right arrow did not expand the cell")
+        grid.keyForChecks(124)
+        try expect(grid.selection?.focus == GridCell(row: 3, column: 2), "the right arrow on an expanded cell did not move on")
+        grid.keyForChecks(49)
+        try expect(grid.linesForChecks(row: 3, column: 2).count == 3, "Space did not expand the cell")
+        grid.keyForChecks(49)
+        try expect(grid.linesForChecks(row: 3, column: 2).isEmpty, "Space did not collapse the cell")
+        grid.keyForChecks(124, option: true)
+        try expect(grid.linesForChecks(row: 3, column: 2) == ["{2 fields}", "  flock: {2 fields}", "    adults: 4", "    ducklings: 9", "  seen: \"2026-05-01\""], "Option and the right arrow: \(grid.linesForChecks(row: 3, column: 2))")
+        // Down to a line inside, left: to the line it belongs to, left: that one collapsed, left: the cell collapsed, left: moved on.
+        grid.keyForChecks(125)
+        grid.keyForChecks(125)
+        grid.keyForChecks(123)
+        try expect(grid.focusedChildForChecks == 0, "the left arrow on a leaf goes to its parent")
+        grid.keyForChecks(123)
+        try expect(grid.linesForChecks(row: 3, column: 2).count == 3, "the left arrow collapses a level")
+        grid.keyForChecks(123)
+        grid.keyForChecks(123)
+        try expect(grid.linesForChecks(row: 3, column: 2).isEmpty && grid.selection?.focus == GridCell(row: 3, column: 2), "the left arrow collapses the cell")
+        grid.keyForChecks(123)
+        try expect(grid.selection?.focus == GridCell(row: 3, column: 1), "the left arrow moves on")
+        grid.keyForChecks(123)
+        try expect(grid.linesForChecks(row: 3, column: 1).isEmpty, "the left arrow on the struct")
+        // A value with nothing inside: Space shows it whole, as in any column.
+        grid.selectForChecks(GridSelection(anchor: GridCell(row: 5, column: 2)))
+        grid.scroll(toRow: 5)
+        await settle()
+        grid.keyForChecks(49)
+        try expect(grid.isInspecting, "Space on a value with nothing inside does not show it")
+        grid.closeInspector()
+        grid.scroll(toRow: 0)
+
+        // Another order of the same rows: what was expanded is expanded where its row now is.
+        let before = grid.linesForChecks(row: 0, column: 1)
+        controller.results.resultGrid(grid, didClickHeaderOf: 0)
+        try await wait("the sorted rows") { grid.cache?.text(row: 0, column: 0) == .some("1") && grid.cache?.text(row: 1, column: 0) == .some("2") }
+        await settle()
+        try expect(grid.linesForChecks(row: 1, column: 1) == before && grid.linesForChecks(row: 0, column: 1).isEmpty, "what was expanded did not follow its row into the new order")
+        try expect(grid.heightForChecks(ofRow: 1) > rowHeight && grid.heightForChecks(ofRow: 0) == rowHeight, "the heights after sorting")
+        try capture(controller.window, "v-sorted" + suffix, in: options)
+        // Copying a cell gives what it gave before: the value as DuckDB writes it.
+        guard let sorted = grid.cache?.handle else { throw Failure(description: "expanding: no rows to copy") }
+        let copied = await ResultExport.copy(GridSelection(anchor: GridCell(row: 1, column: 2)), of: sorted, as: .tsv, includeHeader: false)
+        guard case .text(let text) = copied, text == "[{'count': 3, 'species': Avocet}, {'count': 8, 'species': Redshank}]" else { throw Failure(description: "expanding: the copy of a variant is \(copied)") }
+
+        // A list of thousands: its first elements and a line that offers more.
+        setText(controller, "SELECT i AS id, range(i * 700) AS readings, {'device': 'logger ' || i, 'samples': [{'t': x, 'v': x * 1.5} FOR x IN range(i * 400)]} AS run,\n       to_json({'a': range(i * 3000)}) AS doc\nFROM range(1, 9) t(i);")
+        try await runAndWait(controller)
+        try await waitForRows(controller)
+        await settle()
+        try expect(grid.displayedLineCount == 8 && grid.heightForChecks(ofRow: 1) == rowHeight, "a new run kept what was expanded before it")
+        try capture(controller.window, "v-long-collapsed" + suffix, in: options)
+        grid.toggleExpansion(at: GridCell(row: 0, column: 1))
+        try await wait("the whole list") { grid.linesForChecks(row: 0, column: 1).count == InlineNestedGrid.firstItems + 2 }
+        try expect(grid.linesForChecks(row: 0, column: 1).last == "  … 650 more", "the long list ends in \(grid.linesForChecks(row: 0, column: 1).last ?? "nothing")")
+        grid.scrollForChecks(to: NSPoint(x: 0, y: grid.scrollOriginForChecks.y + CGFloat(InlineNestedGrid.firstItems - 12) * GridCellView.treeLineHeight))
+        await settle()
+        try capture(controller.window, "v-more" + suffix, in: options)
+        grid.toggleExpansion(at: GridCell(row: 0, column: 1), child: InlineNestedGrid.firstItems)
+        await settle()
+        let longer = grid.linesForChecks(row: 0, column: 1)
+        try expect(longer.count == InlineNestedGrid.firstItems + InlineNestedGrid.moreItems + 2 && longer.last == "  … 450 more" && longer[250] == "  [250]  249", "after more: \(longer.suffix(2))")
+        grid.scrollForChecks(to: NSPoint(x: 0, y: grid.scrollOriginForChecks.y + CGFloat(InlineNestedGrid.moreItems) * GridCellView.treeLineHeight))
+        await settle()
+        try capture(controller.window, "v-more-shown" + suffix, in: options)
+        // A JSON text of which the page carries the beginning: expanded with every level, it is read whole.
+        grid.toggleExpansion(at: GridCell(row: 2, column: 3), all: true)
+        try await wait("the whole document") { grid.linesForChecks(row: 2, column: 3).last == "    … 950+ more" }
         controller.window.close()
         await controller.closing?.value
     }
@@ -1380,6 +1530,17 @@ enum Shots {
 
     // MARK: measurements
 
+    /// A result as the nested measurements want it: a struct with a struct and a list in it, and a variant.
+    static func nestedMeasureQuery(rows: Int) -> String {
+        """
+        SELECT i AS id,
+               {'name': 'Site ' || i, 'gps': {'lat': 52.0 + (i % 100) / 100.0, 'lon': 4.0 + (i % 80) / 100.0}, 'tags': ['coastal', 'tidal', 'n' || (i % 7)]} AS site,
+               [{'species': 'Avocet', 'count': i % 9}, {'species': 'Redshank', 'count': i % 5}]::VARIANT AS observation,
+               'note ' || i AS note
+        FROM range(\(rows)) t(i);
+        """
+    }
+
     /// Timings of the grid (a page read, a jump to rows that are not cached until they are
     /// drawn) and of the statistics, printed as text.
     private static func measure(_ options: Options) async throws {
@@ -1420,7 +1581,68 @@ enum Shots {
             print("measure:   drawing the visible cells: \(summary(draw))")
         }
 
-        if options.mock {
+        /// Scrolling as a wheel does it: a few rows a step through rows that are being read on the way.
+        func wheelTimings(_ label: String, rows: Int, steps: Int = 400, rowsAStep: Int = 7) async throws {
+            try await waitForRows(controller)
+            grid.scroll(toRow: 0)
+            var draw: [Double] = []
+            let began = Date()
+            for step in 1...steps {
+                let stepBegan = Date()
+                grid.scroll(toRow: min(rows - 1, step * rowsAStep))
+                controller.window.displayIfNeeded()
+                CATransaction.flush()
+                draw.append(Date().timeIntervalSince(stepBegan) * 1000)
+                await Task.yield()
+            }
+            let sorted = draw.sorted()
+            print(String(format: "measure:   %@: %d steps of %d rows in %.0f ms; a step (scroll and draw): median %.2f ms, p95 %.2f ms, max %.2f ms", label, steps, rowsAStep,
+                         Date().timeIntervalSince(began) * 1000, sorted[sorted.count / 2], sorted[Int(Double(sorted.count) * 0.95)], sorted.last ?? 0))
+        }
+
+        if options.only.contains("nested") {
+            // With a value expanded the table asks for the height of its rows: what that costs, at this size and a larger one.
+            func expansionTimings(rows: Int) async throws {
+                setText(controller, Self.nestedMeasureQuery(rows: rows))
+                var began = Date()
+                try await runAndWait(controller)
+                print(String(format: "measure: real engine, %@ rows with a struct and a variant column run into the result store in %.1f s", Words.count(rows), Date().timeIntervalSince(began)))
+                try await waitForRows(controller)
+                controller.window.displayIfNeeded()
+                if rows <= 100_000 {
+                    try await scrollTimings("nested values", rows: rows)
+                    try await wheelTimings("wheel", rows: rows)
+                }
+                grid.scroll(toRow: 0)
+                try await waitForRows(controller)
+                began = Date()
+                grid.reloadForChecks()
+                controller.window.displayIfNeeded()
+                print(String(format: "measure:   %@ rows: reloading the table with nothing expanded %.1f ms", Words.count(rows), Date().timeIntervalSince(began) * 1000))
+                began = Date()
+                grid.toggleExpansion(at: GridCell(row: 3, column: 1))
+                controller.window.displayIfNeeded()
+                let first = Date().timeIntervalSince(began) * 1000
+                began = Date()
+                grid.toggleExpansion(at: GridCell(row: 5, column: 1))
+                controller.window.displayIfNeeded()
+                let second = Date().timeIntervalSince(began) * 1000
+                print(String(format: "measure:   %@ rows: expanding the first value %.1f ms, the next one %.1f ms", Words.count(rows), first, second))
+                began = Date()
+                grid.reloadForChecks()
+                controller.window.displayIfNeeded()
+                print(String(format: "measure:   %@ rows: reloading the table with two values expanded %.1f ms", Words.count(rows), Date().timeIntervalSince(began) * 1000))
+                try await wheelTimings("wheel with two values expanded", rows: rows)
+                grid.scroll(toRow: 0)
+                began = Date()
+                grid.toggleExpansion(at: GridCell(row: 3, column: 1))
+                grid.toggleExpansion(at: GridCell(row: 5, column: 1))
+                controller.window.displayIfNeeded()
+                print(String(format: "measure:   %@ rows: collapsing both again %.1f ms", Words.count(rows), Date().timeIntervalSince(began) * 1000))
+            }
+            try await expansionTimings(rows: 100_000)
+            try await expansionTimings(rows: 10_000_000)
+        } else if options.mock {
             setText(controller, "SELECT * FROM orders;")
             try await runAndWait(controller)
             try await scrollTimings("mock, latency 0", rows: 1_000_000)

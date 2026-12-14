@@ -50,13 +50,17 @@ public struct ResultPage: Sendable {
     private let structured: [Int: [NestedValue]]
     /// For the cells whose text was cut (by their place in `cells`): how long the whole text is.
     private let fullLengths: [Int: Int]
+    /// For a handle that shows its rows in another order or only some of them: which row of
+    /// the result each row of the page is.
+    private let rowIDs: [Int]?
 
     /// The most characters of a cell's text that a page carries unless asked otherwise. A
     /// value can be gigabytes; a grid shows a line of it. The whole value is `ResultHandle.cell`.
     public static let defaultTextLimit = 1_000
 
-    public init(offset: Int, columnCount: Int, cells: [String?], structured: [Int: [NestedValue]] = [:], fullLengths: [Int: Int] = [:]) {
+    public init(offset: Int, columnCount: Int, cells: [String?], structured: [Int: [NestedValue]] = [:], fullLengths: [Int: Int] = [:], rowIDs: [Int]? = nil) {
         self.fullLengths = fullLengths
+        self.rowIDs = rowIDs
         self.offset = offset
         self.columnCount = columnCount
         self.rowCount = columnCount == 0 ? 0 : cells.count / columnCount
@@ -64,9 +68,20 @@ public struct ResultPage: Sendable {
         self.structured = structured
     }
 
+    /// Which row of the result the row of the page is, whatever order the handle shows them in:
+    /// the same row has the same number in a page of the result and in a page of a sorted or
+    /// filtered handle of it. Something to remember a row by (what is expanded in it)
+    /// across a change of order. An engine that does not know says the row's place.
+    public func rowID(row: Int) -> Int {
+        guard let rowIDs, rowIDs.indices.contains(row) else { return offset + row }
+        return rowIDs[row]
+    }
+
     /// The value of a cell as structure, when the page was fetched with `structured: true`
     /// and the column is a LIST, ARRAY, STRUCT, MAP or UNION; else `nil` (use `text`). A NULL
     /// cell is `.null`. Values are cut at `NestedBounds.page` (`NestedValue.isTruncated`).
+    /// A VARIANT column's cells are there too, as scalars of the kind `.variant` with the JSON
+    /// DuckDB makes of them; a JSON column's are not: its text is its JSON.
     public func nested(row: Int, column: Int) -> NestedValue? {
         guard let values = structured[column], values.indices.contains(row) else { return nil }
         return values[row]
@@ -101,7 +116,7 @@ public struct ResultPage: Sendable {
             if lengths[index] == nil { lengths[index] = cell.count }
             short[index] = String(cell.prefix(limit))
         }
-        return ResultPage(offset: offset, columnCount: columnCount, cells: short, structured: structured, fullLengths: lengths)
+        return ResultPage(offset: offset, columnCount: columnCount, cells: short, structured: structured, fullLengths: lengths, rowIDs: rowIDs)
     }
     /// All cells of one row of the page.
     public func row(_ row: Int) -> ArraySlice<String?> {
@@ -161,6 +176,9 @@ public protocol ResultHandle: AnyObject, Sendable {
     /// One cell as structure, for an inspector: read with `NestedBounds.cell`, far beyond
     /// what a page carries. A cell of a column that is not nested is a `.scalar` (or `.null`).
     func cell(row: Int, column: Int) async throws -> NestedValue
+
+    /// Like `cell`, with VARIANT leaves serialized as JSON so the inspector can show their structure.
+    func inspectedCell(row: Int, column: Int) async throws -> NestedValue
 
     /// One cell in SQL, for copying: what can be pasted into a statement and gives the value
     /// back (`NestedValue.sqlText` of the whole cell: a number as it is, text in quotes, a list
@@ -246,6 +264,7 @@ public extension ResultHandle {
         return .scalar(text: text, kind: TypeShape.scalarKind(columns[column].typeName))
     }
     func cellSQLText(row: Int, column: Int) async throws -> String { try await cell(row: row, column: column).sqlText }
+    func inspectedCell(row: Int, column: Int) async throws -> NestedValue { try await cell(row: row, column: column) }
 }
 
 /// A result that is kept in a persistent result store. See `Instance.persistedResults()`.

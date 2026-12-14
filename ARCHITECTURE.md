@@ -25,7 +25,8 @@ macOS 13, arm64 and x86_64. No web views, no third-party editor or grid componen
 | Target | Path | What | Imports |
 | --- | --- | --- | --- |
 | `CDuckDB` | `Sources/CDuckDB` | C module over DuckDB's headers; link flags of the engine (`build/engine`, from `scripts/fetch-duckdb.sh`) | – |
-| `DuckDBEngine` | `Sources/DuckDBEngine` | The engine: `Contract/` (protocols, value types: the only thing other modules use) and `Local/` (the implementation on DuckDB) | `CDuckDB`, Foundation |
+| `ClientIdentity` | `Sources/ClientIdentity` | The name the app gives itself on DuckDB's own requests (`dux/0.2.0`, DuckDB's `custom_user_agent`), for everything that opens a database: the engine and the previews | Foundation |
+| `DuckDBEngine` | `Sources/DuckDBEngine` | The engine: `Contract/` (protocols, value types: the only thing other modules use) and `Local/` (the implementation on DuckDB) | `CDuckDB`, `ClientIdentity`, Foundation |
 | `DuckDBEngineMock` | `Sources/DuckDBEngineMock` | The same contract with canned data, delays, progress; for building and testing the interface | `DuckDBEngine` |
 | `Assistant` | `Sources/Assistant` | Asking in plain language: the contract with a local model, and a scripted stand-in (see "Asking DuckDB") | Foundation |
 | `Workbench` | `Sources/Workbench` | Models and controllers of the windows: query tabs, live querying, result paging, statistics scheduling. No views; tested without a screen | `DuckDBEngine`, `Assistant`, Foundation |
@@ -38,7 +39,7 @@ macOS 13, arm64 and x86_64. No web views, no third-party editor or grid componen
 | `DuxTerminal`, `dux` | `Sources/DuxTerminal`, `Sources/DuxCommand` | The database window in a terminal, for Linux and over SSH: the same modes, menus and models as the app's AppKit views (`docs/DEVELOPING.md`, "dux in a terminal") | `TerminalKit`, `Workbench`, `DuckDBEngine`, `Assistant`, `AssistantLlama`, `VegaLite`, `CPty`, SwiftTerm |
 | `DuckDB` (the app) | `Sources/DuckDB` | AppKit views and the existing terminal | `Workbench`, `DuckDBEngine`, AppKit |
 | `LauncherCore`, `CPty` | as before | The terminal side's logic (`CPty`, starting a program on a pseudo-terminal, is portable: `dux` uses it too) | – |
-| `PreviewSupport` | `Sources/PreviewSupport` | Quick Look: which of DuckDB's built-in extensions the extension's process registers, a connection for fixed statements with bound values, the time limit | `CDuckDB`, Foundation |
+| `PreviewSupport` | `Sources/PreviewSupport` | Quick Look: which of DuckDB's built-in extensions the extension's process registers, a connection for fixed statements with bound values, the time limit | `CDuckDB`, `ClientIdentity`, Foundation |
 | `ParquetPreview` | `Sources/ParquetPreview` | Quick Look: the first rows of one Parquet file, with DuckDB locked down | `PreviewSupport` |
 | `SQLPreview` | `Sources/SQLPreview` | Quick Look: a SQL file laid out and coloured as the editor does it; the text is tokenized and parsed, never run | `Workbench`, `DuckDBEngine` (the contract), `PreviewSupport`, `CDuckDB` |
 | `DatabasePreview` | `Sources/DatabasePreview` | Quick Look: the structure and the first rows of a DuckDB or a SQLite database file, read-only and locked down | `PreviewSupport`, `CPreviewSQLite` |

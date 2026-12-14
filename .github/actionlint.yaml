@@ -1,0 +1,6 @@
+# For actionlint (https://github.com/rhysd/actionlint), which checks the workflows.
+self-hosted-runner:
+  labels:
+    # A GitHub-hosted image (github.com/actions/runner-images) that the linter's list does
+    # not have yet. Not a runner of our own: there is none.
+    - xcode-27

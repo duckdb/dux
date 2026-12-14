@@ -24,6 +24,7 @@
 // writes the text into its statements). The tests hold the two against each other.
 import Foundation
 internal import CDuckDB
+import ClientIdentity
 import DuckDBEngine
 import PreviewSupport
 import Workbench
@@ -82,7 +83,7 @@ final class SealedSyntax: SQLSyntax, @unchecked Sendable {
             _ = duckdb_v2_error_info_destroy(&error)
             throw SQLPreviewError.engine("DuckDB's tokenizer could not be started.")
         }
-        let options = [("errors_as_json", "true")] + Self.sealed + [("lock_configuration", "true")]
+        let options = UserAgent.settings([("errors_as_json", "true")] + Self.sealed) + [("lock_configuration", "true")]
         let names = options.map { strdup($0.0) }, values = options.map { strdup($0.1) }
         defer { (names + values).forEach { free($0) } }
         var nameViews = zip(options, names).map { duckdb_v2_str(ptr: UnsafePointer($1), len: idx_t($0.0.utf8.count)) }

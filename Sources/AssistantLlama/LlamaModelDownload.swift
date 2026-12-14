@@ -82,7 +82,8 @@ public struct LlamaDownloadSettings: Sendable {
     }
 
     /// "DUX.app/0.1.0": the app and its own version (not the version of the DuckDB inside,
-    /// whose own requests say "duckdb/<its version>").
+    /// whose own requests say "duckdb/<its version>" and, behind it, "dux/<the app's version>":
+    /// `UserAgent` in Sources/ClientIdentity).
     public static var userAgent: String {
         AppName.display + ".app/" + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0")
     }

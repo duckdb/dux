@@ -395,7 +395,7 @@ public enum DatabasePreviewProbe {
             "SELECT load_extension('/tmp/x')", "SELECT sqlite_version()", "SELECT random()", "SELECT upper(title) FROM books", "SELECT readfile('/etc/hosts')",
             "SELECT fts5(?1)", "SELECT printf('%s', title) FROM books", "SELECT zeroblob(1000000000)", "SELECT * FROM recent", "SELECT * FROM search",
             "SELECT * FROM search('x')", "CREATE VIRTUAL TABLE made USING fts5(x)", "SELECT * FROM sqlite_dbpage", "SELECT * FROM dbstat",
-            "SELECT * FROM json_each('[1]')", "SELECT * FROM generate_series(1, 3)", "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r) SELECT max(i) FROM r",
+            "SELECT * FROM json_each('[1]')", "SELECT * FROM json_tree('[1]')", "SELECT key FROM json_each('{\"a\": 1}')", "SELECT * FROM generate_series(1, 3)", "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r) SELECT max(i) FROM r",
         ]
     }
 

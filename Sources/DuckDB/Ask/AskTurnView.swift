@@ -155,16 +155,21 @@ final class AskDataView: NSView, NSPopoverDelegate, ColumnExplorerDelegate {
             gridHeight = card.heightAnchor.constraint(equalToConstant: 120)
             gridHeight?.isActive = true
             self.grid = grid
+            grid.onExpansionChange = { [weak self] in self?.sizeGrid() }
             return grid
         }()
-        // As high as its rows, up to ten of them; more scroll inside the box.
-        let visible = min(max(slot.base.rowCount, 1), isCompact ? 6 : 10)
-        gridHeight?.constant = ResultGridViewController.headerHeight + CGFloat(visible) * ResultGridViewController.rowHeight + (slot.base.rowCount > visible ? 12 : 3)
         grid.show(slot)
+        sizeGrid()
         if let kept = keptGrid {
             keptGrid = nil
             grid.restore(kept)
         }
+    }
+
+    private func sizeGrid() {
+        guard let grid else { return }
+        let visible = min(max(grid.displayedLineCount, 1), isCompact ? 6 : 10)
+        gridHeight?.constant = ResultGridViewController.headerHeight + CGFloat(visible) * ResultGridViewController.rowHeight + (grid.displayedLineCount > visible ? 12 : 3)
     }
 
     var gridForShots: ResultGridViewController? { grid }

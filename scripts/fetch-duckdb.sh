@@ -163,8 +163,10 @@ fi
 # ---- 4. check, then keep
 check_binary "$BIN"
 MINOS="$(vtool -show-build "$BIN" | awk '$1 == "minos" {print $2}' | sort -t. -k1,1n -k2,2n | tail -1)"
-rm -rf "$DEST"
+# What was there goes, except httpfs and fts: they take minutes to build, and each is checked
+# below (version, sources, architectures) before it is used.
 mkdir -p "$DEST"
+find "$DEST" -mindepth 1 -maxdepth 1 ! -name httpfs ! -name fts -exec rm -rf {} +
 cp "$BIN" "$DEST/duckdb"
 /usr/bin/python3 -I - "$DEST/source.json" "$VER" "$CHOSEN" "$HOW" "$(sha256 "$DEST/duckdb")" "$TEAM_ID" "${MINOS:-}" "$SOURCES" <<'PY'
 import json, sys, time

@@ -55,6 +55,17 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+# Unmounts the volume. Right after it was written something may still read it (a scanner
+# looking at the new files): "Resource busy" then, and gone a few seconds later. Never forced:
+# what was written must be on the image.
+detach() {
+  local try
+  for try in 1 2 3 4 5 6; do
+    if hdiutil detach "$MNT" >/dev/null 2>&1; then return 0; fi
+    sleep 5
+  done
+  hdiutil detach "$MNT" >/dev/null
+}
 mkdir -p "$MNT" "$(dirname "$OUT")"
 
 # ---- 1. the background picture
@@ -74,7 +85,7 @@ cp "$WORK/art/background.tiff" "$MNT/$BACKGROUND"
 "$PYTHON" "$HERE/dmg/dmg_layout.py" write "$LAYOUT" "$MNT" "$VERSION"
 rm -rf "$MNT/.fseventsd" "$MNT/.Trashes" 2>/dev/null || true
 sync
-hdiutil detach "$MNT" >/dev/null
+detach
 ATTACHED=0
 
 # ---- 3. compress into the read-only image that ships
@@ -94,7 +105,7 @@ cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 codesign --verify --deep --strict "$MNT/$APP_NAME" || fail "the app in the image has an invalid signature"
 REPS="$(tiffutil -info "$MNT/$BACKGROUND" 2>/dev/null | grep -c 'Image Width')"
 [ "$REPS" = "2" ] || fail "the background TIFF has $REPS resolution(s), expected 2"
-hdiutil detach "$MNT" >/dev/null
+detach
 ATTACHED=0
 
 echo "wrote $OUT ($(stat -f %z "$OUT") bytes), volume \"$VOLNAME\""

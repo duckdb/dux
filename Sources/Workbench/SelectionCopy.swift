@@ -59,7 +59,8 @@ public extension ResultExport {
                     if sqlNotation {
                         var found: [String?] = []
                         for column in range {
-                            guard let value = page.nested(row: row, column: column) else { found.append(nil); continue }
+                            // (A VARIANT is copied as its text, like every value that is not nested.)
+                            guard handle.columns[column].nestedKind != nil, let value = page.nested(row: row, column: column) else { found.append(nil); continue }
                             // A value that the page carries cut is asked for whole.
                             if value.isCut(at: .page) {
                                 found.append(try await wholeSQLText(row: page.offset + row, column: column, of: handle))

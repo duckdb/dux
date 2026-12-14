@@ -312,7 +312,8 @@ private struct Folders {
         let folders = try Folders()
         defer { folders.remove() }
         let file = try folders.gguf(folders.own.appendingPathComponent("Small-1B-Q4_K_M.gguf"))
-        let library = LlamaModelLibrary(directory: folders.own, catalogue: folders.catalogue())
+        // (A Mac of 16 GB, whatever this one has: the catalogue's model is offered from there, and the offer is asked for below.)
+        let library = LlamaModelLibrary(directory: folders.own, physicalMemory: 16 << 30, catalogue: folders.catalogue())
         let kept = settings()
         let setup = await loaded(library, kept)
         #expect(setup.activeModel?.id == "small-1b" && kept.chosenModel == "small-1b" && setup.rows.first?.status == "In use")

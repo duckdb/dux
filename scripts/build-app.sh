@@ -227,6 +227,12 @@ case " $(printf '%s\n' "$ENGINE_CHECK" | sed -n 's/^built in: //p') " in
   *" httpfs "*) ;;
   *) fail "httpfs is not built into the app's engine: $ENGINE_CHECK" ;;
 esac
+# DuckDB's own requests (extensions, remote files) say which app they come from, with the
+# version this bundle was stamped with (Sources/ClientIdentity): "duckdb/v2.0.1(osx_arm64) capi dux/0.2.0".
+case "$(printf '%s\n' "$ENGINE_CHECK" | sed -n 's/^user agent: //p')" in
+  "duckdb/v$DUCKDB_INSIDE("*") capi dux/$APP_VERSION") ;;
+  *) fail "the app's engine does not say it is dux/$APP_VERSION in its user agent: $ENGINE_CHECK" ;;
+esac
 cp "$DUCKDB_DIR/engine/source.json" "$APP/Contents/Resources/duckdb-engine-source.json"
 # httpfs and OpenSSL are compiled into the engine (scripts/build-httpfs.sh): what they were built
 # from, and their licences.

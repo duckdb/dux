@@ -214,7 +214,10 @@ private let corpus = [
         let files = try SQLFiles()
         _ = try files.file("secret.txt", "a secret\n")
         let before = try #require(SQLPreviewProbe.state())
-        for statement in SQLPreviewProbe.hostileStatements(in: files.folder.path) where SQLPreviewProbe.mustBeRefused(statement) {
+        // (Not "LOAD httpfs": in this process the app's engine may have registered httpfs, by a test that ran before
+        // this one, so DuckDB has it without loading anything. `quicklook-check --sql-lockdown` asks it in a process
+        // that has not, at every build of the app.)
+        for statement in SQLPreviewProbe.hostileStatements(in: files.folder.path) where SQLPreviewProbe.mustBeRefused(statement) && statement != "LOAD httpfs" {
             #expect(SQLPreviewProbe.refusal(of: statement) != nil, "DuckDB ran: \(statement)")
         }
         #expect(files.names == ["secret.txt"])

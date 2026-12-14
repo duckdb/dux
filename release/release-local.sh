@@ -7,6 +7,11 @@
 #                                         make the disk image, the update archive and the feed
 #   release/release-local.sh --dry-run    the same without notarization: nothing leaves this Mac
 #                                         except the downloads; the result is NOT distributable
+#   release/release-local.sh --snapshot   everything, notarization included, for a build that is
+#                                         not going to be released: what is published is asked
+#                                         and reported, and does not stop it (the main line's
+#                                         version and build are those of its last release).
+#                                         release-macos.json says "snapshot"; do not publish it
 #   --allow-dirty                         do not insist on a clean git working tree
 #
 # What is built: the app as version APP_VERSION, build APP_BUILD of release/release.env (or of
@@ -31,9 +36,6 @@
 #   DUX-<version>.dmg             (<version>: the app's, 0.1.0) signed, notarized, stapled disk image: what people download
 #   DUX.dmg                       the same disk image, byte for byte, under a name that does not change: what
 #                                 .../releases/latest/download/DUX.dmg serves (the README's download button)
-#   DuckDB.dmg                    the same disk image once more, under the fixed name the app's downloads had
-#                                 while it was called DuckDB (up to 0.1.13): links to
-#                                 .../releases/latest/download/DuckDB.dmg that are out in the world keep working
 #   DUX-<version>-macos.zip       the app, signed, notarized, stapled: what Sparkle downloads
 #   appcast-macos.xml             the feed (named as the last part of PUBLIC_FEED_URL), with the
 #                                 archive's EdDSA signature
@@ -43,12 +45,14 @@
 # Optional: SKIP_TESTS=1 (do not run swift test and the release scripts' tests).
 set -euo pipefail
 
-usage() { echo "usage: release-local.sh [--dry-run] [--allow-dirty]" >&2; exit 2; }
+usage() { echo "usage: release-local.sh [--dry-run | --snapshot] [--allow-dirty]" >&2; exit 2; }
 DRY_RUN=0
+SNAPSHOT=0
 ALLOW_DIRTY=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --snapshot) SNAPSHOT=1 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     *) usage ;;
   esac
@@ -118,40 +122,18 @@ xcrun --find stapler >/dev/null || fail "stapler not found (install the Command 
 # file is parsed as data, not executed; only the three known keys are taken. One level of
 # ". /other/file" (or "source /other/file") is followed, so that the settings can live in one
 # place for several projects.
-read_notary_file() {  # file, depth
-  local file="$1" depth="$2" line key value
-  [ -f "$file" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line#export }"
-    case "$line" in
-      ''|'#'*) continue ;;
-      ". "*|"source "*)
-        if [ "$depth" = "0" ]; then
-          value="${line#* }"
-          case "$value" in "~/"*) value="$HOME/${value#\~/}" ;; esac
-          read_notary_file "$value" 1
-        fi
-        continue ;;
-    esac
-    key="${line%%=*}"; value="${line#*=}"
-    value="${value#\"}"; value="${value%\"}"; value="${value#\'}"; value="${value%\'}"
-    case "$value" in "~/"*) value="$HOME/${value#\~/}" ;; esac
-    case "$key" in
-      NOTARY_KEY_PATH|NOTARY_KEY_ID|NOTARY_ISSUER_ID)
-        if [ -z "${!key:-}" ]; then export "$key=$value"; fi ;;
-    esac
-  done < "$file"
-}
+# shellcheck source=release/notary-env.sh
+. "$HERE/notary-env.sh"
 if [ "$DRY_RUN" = "0" ]; then
   NOTARY_FILE="${RELEASE_NOTARY_ENV:-$ROOT/.local/notary.env}"
   read_notary_file "$NOTARY_FILE" 0
   echo "notarization settings: environment, then $NOTARY_FILE"
-  : "${NOTARY_KEY_PATH:?set NOTARY_KEY_PATH to the App Store Connect API key (.p8)}"
-  : "${NOTARY_KEY_ID:?set NOTARY_KEY_ID}"
-  : "${NOTARY_ISSUER_ID:?set NOTARY_ISSUER_ID}"
-  [ -f "$NOTARY_KEY_PATH" ] || fail "the notarization key file named by NOTARY_KEY_PATH was not found"
-  NOTARY_KEY_PATH="$(cd "$(dirname "$NOTARY_KEY_PATH")" && pwd)/$(basename "$NOTARY_KEY_PATH")"
-  export NOTARY_KEY_PATH NOTARY_KEY_ID NOTARY_ISSUER_ID
+  # An App Store Connect API key, or (when none is set) an Apple ID: release/notary-env.sh.
+  notary_auth || exit 1
+  if [ -n "${NOTARY_KEY_PATH:-}" ]; then
+    NOTARY_KEY_PATH="$(cd "$(dirname "$NOTARY_KEY_PATH")" && pwd)/$(basename "$NOTARY_KEY_PATH")"
+    export NOTARY_KEY_PATH NOTARY_KEY_ID NOTARY_ISSUER_ID
+  fi
 fi
 
 # What is published: the build must be above it, and the version must be a new one. Before
@@ -161,15 +143,15 @@ release/check-published.sh "$APP_VERSION" "$APP_BUILD" || PUBLISHED=$?
 PREFLIGHT_PUBLISHED=must
 case "$PUBLISHED" in
   0) ;;
-  3) if [ "$DRY_RUN" = "1" ] || [ "${RELEASE_WITHOUT_FEED_CHECK:-0}" = "1" ]; then
+  3) if [ "$DRY_RUN" = "1" ] || [ "$SNAPSHOT" = "1" ] || [ "${RELEASE_WITHOUT_FEED_CHECK:-0}" = "1" ]; then
        echo "note: going on without knowing what is published"
        PREFLIGHT_PUBLISHED=no
      else
        fail "it is not known what is published, so not whether build $APP_BUILD is above it (RELEASE_WITHOUT_FEED_CHECK=1 to release anyway)"
      fi ;;
-  *) if [ "$DRY_RUN" = "1" ]; then
+  *) if [ "$DRY_RUN" = "1" ] || [ "$SNAPSHOT" = "1" ]; then
        # (The main line's APP_BUILD is not the next release's: a dry run there is still of use.)
-       echo "note: a release of this would be refused; going on because this is a dry run"
+       echo "note: a release of this would be refused; going on because this is $([ "$SNAPSHOT" = "1" ] && echo "a snapshot" || echo "a dry run")"
        PREFLIGHT_PUBLISHED=no
      else
        fail "version $APP_VERSION (build $APP_BUILD) must not be released after what is published"
@@ -198,11 +180,17 @@ fi
 # ---- 4. build, stamp, check
 step "building the app"
 APP="$ROOT/build/DUX.app"
-CODESIGN_IDENTITY=- DUCKDB_APP_OUT="$APP" scripts/build-app.sh
+# (The build has no use for a key: what the environment holds of them stays out of it.)
+env -u SPARKLE_ED_PRIVATE_KEY -u NOTARY_KEY_PATH -u NOTARY_KEY_ID -u NOTARY_ISSUER_ID \
+    -u NOTARY_APPLE_ID -u NOTARY_APPLE_PASSWORD -u NOTARY_APPLE_TEAM_ID \
+  CODESIGN_IDENTITY=- DUCKDB_APP_OUT="$APP" scripts/build-app.sh
 # VERSION is the app's own version from here on; DUCKDB_INSIDE is the DuckDB that was fetched.
 VERSION="$APP_VERSION"
 DUCKDB_INSIDE="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["duckdbVersion"])' "$APP/Contents/Resources/duckdb-source.json")"
 release/preflight.sh "$APP" "$VERSION" "$APP_BUILD" "$DUCKDB_INSIDE"
+# What build-app.sh leaves out with a note when it is not in build/ (the model's helper, the
+# documentation pack, the sample data): a release has all of it. A dry run may go without.
+if [ "$DRY_RUN" = "0" ]; then release/check-bundle-parts.sh "$APP"; fi
 
 DIST="$ROOT/dist"
 ZIP="$DIST/DUX-$VERSION-macos.zip"
@@ -210,7 +198,6 @@ DMG="$DIST/DUX-$VERSION.dmg"
 # The same image under the name that is the same in every release. Not in the feed: Sparkle downloads the zip.
 DMG_FIXED="$DIST/DUX.dmg"
 # And under the fixed name of the time the app was called DuckDB: the old stable link must keep serving the newest image.
-DMG_FIXED_FORMER="$DIST/DuckDB.dmg"
 MANIFEST="$DIST/manifest-macos.json"
 FEED="$DIST/$FEED_NAME"
 SUMMARY="$DIST/release-macos.json"
@@ -218,7 +205,7 @@ NOTES="$DIST/.notes.txt"
 export NOTARY_LOG="$DIST/.notary.log"
 mkdir -p "$DIST"
 # Earlier output of this script goes; anything else in dist/ (the local update test) stays.
-rm -f "$DIST"/DUX-*.dmg "$DIST"/DuckDB-*.dmg "$DMG_FIXED" "$DMG_FIXED_FORMER" "$DIST"/DUX-*-macos.zip "$DIST"/DuckDB-*-macos.zip "$DIST"/appcast*.xml "$MANIFEST" "$SUMMARY" "$NOTES" "$NOTARY_LOG"
+rm -f "$DIST"/DUX-*.dmg "$DIST"/DuckDB-*.dmg "$DMG_FIXED" "$DIST"/DuckDB.dmg "$DIST"/DUX-*-macos.zip "$DIST"/DuckDB-*-macos.zip "$DIST"/appcast*.xml "$MANIFEST" "$SUMMARY" "$NOTES" "$NOTARY_LOG"
 TAG="$("$VENV/bin/python" -I -c 'import sys; print(sys.argv[1].replace("{version}", sys.argv[2]).replace("{build}", sys.argv[3]))' "$TAG_TEMPLATE" "$VERSION" "$APP_BUILD")"
 
 # ---- 5. Developer ID signature, notarization, stapling, the update archive
@@ -251,7 +238,7 @@ else
   release/sign-and-notarize-dmg.sh "$DMG"
 fi
 # Only now, when the image is final (signed, and notarized and stapled unless this is a dry run): a copy, not another image.
-for fixed in "$DMG_FIXED" "$DMG_FIXED_FORMER"; do
+for fixed in "$DMG_FIXED"; do
   cp -p "$DMG" "$fixed"
   cmp -s "$DMG" "$fixed" || { echo "error: $fixed is not a copy of $DMG" >&2; exit 1; }
 done
@@ -262,7 +249,8 @@ step "writing the feed"
   --expect-newest "$APP_BUILD" --out "$FEED" "$MANIFEST"
 
 # ---- 9. the summary
-/usr/bin/python3 -I - "$SUMMARY" "$TAG" "$VERSION" "$APP_BUILD" "$PUBLIC_FEED_URL" "$COMMIT" "$DIRTY" "$DRY_RUN" "$NOTARY_LOG" "$MANIFEST" "$DMG" "$DMG_FIXED" "$DMG_FIXED_FORMER" "$ZIP" "$FEED" <<'PY'
+export RELEASE_SNAPSHOT="$SNAPSHOT"
+/usr/bin/python3 -I - "$SUMMARY" "$TAG" "$VERSION" "$APP_BUILD" "$PUBLIC_FEED_URL" "$COMMIT" "$DIRTY" "$DRY_RUN" "$NOTARY_LOG" "$MANIFEST" "$DMG" "$DMG_FIXED" "$ZIP" "$FEED" <<'PY'
 import hashlib, json, os, sys, time
 out, tag, version, build, feed_url, commit, dirty, dry_run, notary_log, manifest_path = sys.argv[1:11]
 files = sys.argv[11:]
@@ -287,6 +275,7 @@ summary = {
     "build": build,
     "feedUrl": feed_url,
     "distributable": dry_run == "0",
+    "snapshot": os.environ.get("RELEASE_SNAPSHOT") == "1",
     "files": [{"name": os.path.basename(p), "bytes": os.path.getsize(p), "sha256": sha256(p)} for p in files],
     "notarization": notarization,
     "duckdb": manifest.get("duckdb"),
@@ -306,7 +295,6 @@ else
 fi
 echo "disk image:      $DMG"
 echo "  the same as:   $DMG_FIXED   (for .../releases/latest/download/DUX.dmg)"
-echo "  the same as:   $DMG_FIXED_FORMER   (for .../releases/latest/download/DuckDB.dmg, the link from before the app was renamed)"
 echo "update archive:  $ZIP"
 echo "feed:            $FEED   (to be served at $PUBLIC_FEED_URL)"
 echo "manifest:        $MANIFEST"

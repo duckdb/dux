@@ -95,9 +95,12 @@ let portableTargets: [Target] = [
     .target(name: "CDuckDB", path: "Sources/CDuckDB",
             cSettings: [.unsafeFlags(engineInclude)],
             linkerSettings: engineLink),
+    // The name the app gives itself on DuckDB's own requests ("dux/0.2.0", DuckDB's setting
+    // custom_user_agent): for everything that opens a database. Foundation only.
+    .target(name: "ClientIdentity", path: "Sources/ClientIdentity"),
     // The engine behind the app's own windows: the public contract (protocols and value types)
     // and its implementation on DuckDB. Foundation only; see ARCHITECTURE.md.
-    .target(name: "DuckDBEngine", dependencies: ["CDuckDB", sha256Fallback], path: "Sources/DuckDBEngine",
+    .target(name: "DuckDBEngine", dependencies: ["CDuckDB", "ClientIdentity", sha256Fallback], path: "Sources/DuckDBEngine",
             swiftSettings: engineSwift),
     // The same contract with canned data, delays and progress: for building and testing the
     // user interface without a database. Knows nothing of CDuckDB.
@@ -149,7 +152,7 @@ let portableTargets: [Target] = [
     // DUCKDB_APP_MODEL_PATH names a model file, against the real helper, a model and DuckDB.
     .testTarget(name: "AssistantLlamaTests", dependencies: ["AssistantLlama", "Assistant", "Workbench", "DuckDBEngine", sha256Fallback], path: "Tests/AssistantLlamaTests",
                 exclude: ["Fixtures"], swiftSettings: testSettings + engineSwift),
-    .testTarget(name: "DuckDBEngineTests", dependencies: ["DuckDBEngine", "DuckDBEngineMock"], path: "Tests/DuckDBEngineTests",
+    .testTarget(name: "DuckDBEngineTests", dependencies: ["DuckDBEngine", "DuckDBEngineMock", "ClientIdentity"], path: "Tests/DuckDBEngineTests",
                 swiftSettings: testSettings + engineSwift),
     // Workbench without a screen: the editor's logic and live querying (Editor*, LiveQuery*),
     // and the window's models.
@@ -221,9 +224,9 @@ let appTargets: [Target] = [
     //                    main(): its entry point is Foundation's NSExtensionMain, and it may
     //                    only use API that is safe in one.
     //   quicklook-check  the same reading as a program, for the build's checks and for pictures
-    .target(name: "PreviewSupport", dependencies: ["CDuckDB"], path: "Sources/PreviewSupport", swiftSettings: engineSwift),
+    .target(name: "PreviewSupport", dependencies: ["CDuckDB", "ClientIdentity"], path: "Sources/PreviewSupport", swiftSettings: engineSwift),
     .target(name: "ParquetPreview", dependencies: ["PreviewSupport"], path: "Sources/ParquetPreview", swiftSettings: engineSwift),
-    .target(name: "SQLPreview", dependencies: ["CDuckDB", "PreviewSupport", "DuckDBEngine", "Workbench"], path: "Sources/SQLPreview", swiftSettings: engineSwift),
+    .target(name: "SQLPreview", dependencies: ["CDuckDB", "ClientIdentity", "PreviewSupport", "DuckDBEngine", "Workbench"], path: "Sources/SQLPreview", swiftSettings: engineSwift),
     .target(name: "CPreviewSQLite", path: "Sources/CPreviewSQLite", linkerSettings: [.linkedLibrary("sqlite3")]),
     .target(name: "DatabasePreview", dependencies: ["PreviewSupport", "CPreviewSQLite"], path: "Sources/DatabasePreview", swiftSettings: engineSwift),
     .target(name: "QuickLookViews", dependencies: ["ParquetPreview", "SQLPreview", "DatabasePreview", "PreviewSupport", "Workbench", "LauncherCore"], path: "Sources/QuickLookViews",
@@ -242,7 +245,7 @@ let appTargets: [Target] = [
         ])]),
     .executableTarget(name: "quicklook-check", dependencies: ["ParquetPreview", "SQLPreview", "DatabasePreview", "CPreviewSQLite", "PreviewSupport", "QuickLookViews"], path: "Sources/QuickLookCheck",
                       swiftSettings: engineSwift),
-    .testTarget(name: "QuickLookTests", dependencies: ["ParquetPreview", "SQLPreview", "DatabasePreview", "CPreviewSQLite", "PreviewSupport", "QuickLookViews", "DuckDBEngine", "Workbench", "LauncherCore"],
+    .testTarget(name: "QuickLookTests", dependencies: ["ParquetPreview", "SQLPreview", "DatabasePreview", "CPreviewSQLite", "PreviewSupport", "QuickLookViews", "DuckDBEngine", "Workbench", "LauncherCore", "ClientIdentity"],
                 path: "Tests/QuickLookTests", exclude: ["Fixtures"], swiftSettings: testSettings + engineSwift),
     // The app itself, imported by its tests: the built-in help held against the real menus,
     // settings and constants (Tests/AppTests/HelpTests.swift).

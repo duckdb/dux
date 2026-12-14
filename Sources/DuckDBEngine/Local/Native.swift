@@ -1,6 +1,7 @@
 // The thin layer over DuckDB's stable C API (duckdb.h). Internal: nothing here is part of the
 // contract. Every function used was verified against the 2.0.1 header and library.
 internal import CDuckDB
+import ClientIdentity
 import Foundation
 
 func monotonicSeconds() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
@@ -35,13 +36,14 @@ final class NativeDatabase: @unchecked Sendable {
     private var handle: duckdb_database?
     private let lock = NSLock()
 
-    /// Throws the message DuckDB gives for a failed open.
+    /// Throws the message DuckDB gives for a failed open. Every database says who opened it
+    /// (`UserAgent`): the setting is taken only here, when a database is opened.
     init(path: String?, settings: [(String, String)]) throws {
         guard Native.registered else { throw EngineError.failed("DuckDB's built-in extensions could not be registered.") }
         var config: duckdb_config?
         guard duckdb_create_config(&config) == DuckDBSuccess else { throw EngineError.failed("DuckDB could not create a configuration.") }
         defer { duckdb_destroy_config(&config) }
-        for (name, value) in settings {
+        for (name, value) in UserAgent.settings(settings) {
             guard duckdb_set_config(config, name, value) == DuckDBSuccess else {
                 throw EngineError.failed("DuckDB does not accept the setting \(name) = \(value).")
             }
@@ -429,6 +431,7 @@ indirect enum ReadPlan {
     init(_ shape: TypeShape) {
         switch shape {
         case .leaf(let type): self = .leaf(TypeShape.scalarKind(type))
+        case .inspectedVariant: self = .leaf(.variant)
         case .list(let element): self = .list(ReadPlan(element))
         case .array(let element, let size): self = .array(ReadPlan(element), size)
         case .structure(let fields): self = .structure(fields.map { ($0.name, ReadPlan($0.type)) })
@@ -439,8 +442,7 @@ indirect enum ReadPlan {
 }
 
 extension NativeConnection {
-    /// Runs a statement whose columns are nested values with every leaf cast to VARCHAR
-    /// (`TypeShape.castType`), and reads them as structure: one array of values per column.
+    /// Reads columns projected with `TypeShape.castType` as one array of nested values per column.
     /// The shapes say how to read the vectors; the leaves' kinds come from the original types.
     func executeNested(_ sql: String, shapes: [TypeShape], bounds: NestedBounds) throws -> [[NestedValue]] {
         var result = duckdb_result()
@@ -566,6 +568,7 @@ func typeName(_ type: duckdb_type) -> String {
     case DUCKDB_TYPE_ARRAY: return "ARRAY"
     case DUCKDB_TYPE_UUID: return "UUID"
     case DUCKDB_TYPE_UNION: return "UNION"
+    case DUCKDB_TYPE_VARIANT: return "VARIANT"
     case DUCKDB_TYPE_BIT: return "BIT"
     case DUCKDB_TYPE_TIME_TZ: return "TIME WITH TIME ZONE"
     case DUCKDB_TYPE_TIMESTAMP_TZ: return "TIMESTAMP WITH TIME ZONE"

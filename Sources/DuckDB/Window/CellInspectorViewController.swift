@@ -1,6 +1,4 @@
-// The popover of one cell: the whole value. Text as text (JSON laid out over several lines),
-// a nested value as an outline of its fields, elements and entries, read from the typed
-// values. "Copy value" and "Copy path" work on the selected row, or on the whole cell.
+// The popover of one cell. A nested value opens as an outline of its fields, elements and entries. "Copy value" and "Copy path" work on the selected row, or on the whole cell.
 import AppKit
 import DuckDBEngine
 import LauncherCore
@@ -51,6 +49,7 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
     private var value: NestedValue
     /// The value on screen is what a page carries, and that was cut: the whole one is on its way.
     private var isPartial: Bool
+    private var readFailed = false
     private var nodes: [NestedNode] = []
     private var load: Task<Void, Never>?
 
@@ -122,7 +121,13 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
         guard isPartial, let handle else { return }
         let row = row, columnIndex = columnIndex
         load = Task { [weak self] in
-            guard let whole = try? await handle.cell(row: row, column: columnIndex), !Task.isCancelled, let self else { return }
+            let whole = try? await handle.inspectedCell(row: row, column: columnIndex)
+            guard !Task.isCancelled, let self else { return }
+            guard let whole else {
+                self.readFailed = true
+                self.showDetail()
+                return
+            }
             self.isPartial = false
             if whole != self.value {
                 self.value = whole
@@ -135,7 +140,7 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
 
     // MARK: the value
 
-    private var isNested: Bool {
+    private var hasNativeContainer: Bool {
         switch value {
         case .list, .structure, .map, .union: return true
         case .null, .scalar, .truncated: return false
@@ -152,7 +157,9 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
         case .union(let tag, _): parts.append("member \(tag)")
         case .null, .truncated: break
         }
-        if isPartial { parts.append("reading the whole value…") } else if value.isTruncated { parts.append("too large to show whole") }
+        if readFailed { parts.append("could not read the whole value") }
+        else if isPartial { parts.append("reading the whole value…") }
+        else if value.isCut(at: .cell) { parts.append("too large to show whole") }
         detail.stringValue = parts.joined(separator: " · ")
     }
 
@@ -168,8 +175,9 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         var size: NSSize
-        if isNested {
-            nodes = NestedOutline.rows(column: column.name, value: value)
+        // A page prefix may end at a closing bracket inside the JSON document.
+        nodes = isPartial && !hasNativeContainer ? [] : NestedOutline.rows(column: column.name, value: value)
+        if !nodes.isEmpty {
             let outline = NSOutlineView()
             outline.headerView = nil
             outline.rowHeight = Self.rowHeight
@@ -195,16 +203,12 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
             scroll.documentView = outline
             self.outline = outline
             outline.reloadData()
-            // Small values are shown open; of large ones the first level, to be opened where wanted.
-            let all = NestedOutline.rowCount(nodes, limit: 60)
-            if all <= 60 { outline.expandItem(nil, expandChildren: true) } else if nodes.count <= 12 { for node in nodes { outline.expandItem(node) } }
-            var widest: CGFloat = 0
-            for index in 0..<min(outline.numberOfRows, 200) {
-                guard let node = outline.item(atRow: index) as? NestedNode else { continue }
-                widest = max(widest, Self.text(of: node).size().width + CGFloat(outline.level(forRow: index) + 1) * 14 + 24)
+            if hasNativeContainer, !column.containsVariant, column.typeName.range(of: "JSON", options: .caseInsensitive) == nil {
+                let count = NestedOutline.rowCount(nodes, limit: 60)
+                if count <= 60 { outline.expandItem(nil, expandChildren: true) }
+                else if nodes.count <= 12 { for node in nodes { outline.expandItem(node) } }
             }
-            tableColumn.width = max(widest, 200)
-            size = NSSize(width: min(max(widest + 24, 360), 620), height: min(max(CGFloat(outline.numberOfRows) * Self.rowHeight + 82, 120), 460))
+            size = outlineSize(outline)
         } else {
             let text = NSTextView()
             text.isEditable = false
@@ -220,9 +224,8 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
             text.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             text.setAccessibilityLabel("Value")
             var lines = 1, longest = 4
-            if case .scalar(let whole, _) = value {
-                // JSON (and text that is a bracketed value) is laid out over lines; the rest is as it is.
-                let shown = ValueLayout.pretty(whole) ?? whole
+            if case .scalar(let whole, let kind) = value {
+                let shown = kind == .json || kind == .variant ? whole : ValueLayout.pretty(whole) ?? whole
                 text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
                 text.textColor = .labelColor
                 text.string = shown
@@ -230,6 +233,9 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
                 let start = CellText.head(shown, limit: 20_000).text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
                 lines = start.count
                 longest = start.map(\.count).max() ?? 4
+            } else if hasNativeContainer {
+                text.font = Self.rowFont
+                text.string = NestedFormatter.standard.oneLine(value).plainText
             } else {
                 text.font = NestedPalette.italic(.systemFont(ofSize: 13))
                 text.textColor = .tertiaryLabelColor
@@ -246,6 +252,27 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
 
     // MARK: the outline
 
+    // Resize when a branch opens, including branches below the initially visible rows.
+    private func outlineSize(_ outline: NSOutlineView) -> NSSize {
+        let visible = outline.rows(in: outline.visibleRect)
+        let first = visible.length > 0 ? min(visible.location, outline.numberOfRows) : 0
+        var widest: CGFloat = 0
+        for index in first..<min(first + 200, outline.numberOfRows) {
+            guard let node = outline.item(atRow: index) as? NestedNode else { continue }
+            widest = max(widest, Self.text(of: node).size().width + CGFloat(outline.level(forRow: index) + 1) * 14 + 24)
+        }
+        outline.outlineTableColumn?.width = max(widest, 320)
+        return NSSize(width: min(max(widest + 24, 360), 620), height: min(max(CGFloat(outline.numberOfRows) * Self.rowHeight + 82, 120), 460))
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        if let outline { preferredContentSize = outlineSize(outline) }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        if let outline { preferredContentSize = outlineSize(outline) }
+    }
+
     private static func text(of node: NestedNode) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
@@ -254,7 +281,7 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
         out.append(NSAttributedString(string: "  ", attributes: [.font: rowFont]))
         // A row that can be opened says in short what is inside; a leaf is there in full
         // (as far as a line goes: Copy value has all of it).
-        out.append(NestedPalette.attributed(NestedFormatter.standard.oneLine(node.value, budget: node.isContainer ? 64 : NestedFormatter.leafLimit), font: rowFont, paragraph: paragraph))
+        out.append(NestedPalette.attributed(node.preview, font: rowFont, paragraph: paragraph))
         return out
     }
 
@@ -268,7 +295,7 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         guard let node = item as? NestedNode else { return false }
-        return node.isContainer && !node.children.isEmpty
+        return node.isContainer
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -290,16 +317,16 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
     }
 
     /// The row the commands are about: the one under a right click, else the selected one.
-    private var chosenNode: NestedNode? {
+    private func chosenNode(forMenu: Bool) -> NestedNode? {
         guard let outline else { return nil }
-        let index = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
+        let index = forMenu && outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
         guard index >= 0, let node = outline.item(atRow: index) as? NestedNode, !node.isNote else { return nil }
         return node
     }
 
     // MARK: copying
 
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { chosenNode != nil }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { chosenNode(forMenu: true) != nil }
 
     private func put(_ text: String) {
         NSPasteboard.general.clearContents()
@@ -307,19 +334,19 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
     }
 
     @objc private func copyValue(_ sender: Any?) {
-        if let node = chosenNode {
+        if let node = chosenNode(forMenu: sender is NSMenuItem) {
             put(node.copyText)
             return
         }
         switch value {
         // (An inspector shows up to 16 million characters of a text; a copy is of all of it.)
-        case .scalar(let text, _) where !isPartial && text.utf16.count < NestedBounds.cell.textLength: put(text)
+        case .scalar(let text, let kind) where !isPartial && (kind != .variant || handle == nil) && text.utf16.count < NestedBounds.cell.textLength: put(text)
         case .null: put("NULL")
         default:
             // The whole cell, from the engine: what is shown here may be cut. Text as it is, a
             // nested value in SQL.
             guard let handle else { put(value.sqlText); return }
-            let row = row, columnIndex = columnIndex, isScalar = !isNested
+            let row = row, columnIndex = columnIndex, isScalar = !hasNativeContainer
             Task { [weak self] in
                 if isScalar, let text = try? await ResultExport.wholeText(row: row, column: columnIndex, of: handle) { self?.put(text) } else if !isScalar, let text = try? await ResultExport.wholeSQLText(row: row, column: columnIndex, of: handle) { self?.put(text) } else { NSSound.beep() }
             }
@@ -327,6 +354,6 @@ final class CellInspectorViewController: NSViewController, NSOutlineViewDataSour
     }
 
     @objc private func copyPath(_ sender: Any?) {
-        put(chosenNode?.path ?? SQLText.quoted(column.name))
+        put(chosenNode(forMenu: sender is NSMenuItem)?.path ?? SQLText.quoted(column.name))
     }
 }

@@ -3,8 +3,8 @@
 // bundle's engine is the version of the bundled command line client, and the release checks
 // use it to see that the signed app can load an extension under the hardened runtime:
 //
-//   DuckDB --engine-check                                   version, one query, the built-in extensions,
-//                                                           a full-text search (fts is one of them)
+//   DuckDB --engine-check                                   version, one query, the user agent, the built-in
+//                                                           extensions, a full-text search (fts is one of them)
 //   DuckDB --engine-check --extension-directory <dir> --load <name>
 //                                                           also INSTALL and LOAD a core extension,
 //                                                           into <dir> (never ~/.duckdb when given)
@@ -192,6 +192,8 @@ enum EngineCheck {
                     }
                 }
                 failed = await !step("query", "SELECT 'the answer is ' || 42") || failed
+                // Who DuckDB's own requests say they are from: DuckDB, and this app with its version.
+                failed = await !step("user agent", "SELECT user_agent FROM pragma_user_agent()") || failed
                 failed = await !step("built in", "SELECT string_agg(extension_name, ' ' ORDER BY extension_name) FROM duckdb_extensions() WHERE install_mode = 'STATICALLY_LINKED'") || failed
                 // Full-text search is linked in (scripts/build-fts.sh): an index and a ranked search, in memory.
                 failed = await !step("fts table", "CREATE TABLE engine_check_docs AS SELECT * FROM (VALUES (1, 'reading csv files'), (2, 'window functions')) t(id, body)") || failed

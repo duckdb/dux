@@ -1,0 +1,41 @@
+# What a build from a clean checkout downloads, and the SHA-256 each download must have.
+# scripts/prepare-build.sh fetches and builds everything with the scripts beside it, then
+# compares what those scripts recorded (the source.json files in build/) with this list: a
+# download that is not listed here, or that has another checksum, stops the build.
+#
+# Lines: "duckdb <version>" once, then "<sha256>  <url>". To change an input (a new DuckDB, a
+# new llama.cpp tag), build it once on a Mac, read the sums from the source.json files in
+# build/ and put them here, in the same commit that changes the pin in the script.
+#
+# Not in this list, because each is pinned where it is used:
+#   Sparkle, SwiftTerm            Package.resolved (revision; Sparkle's binary by the checksum in its manifest)
+#   the documentation's sources   github.com/duckdb/duckdb-web at the commit in scripts/build-docs-pack.sh
+#   the disk image's two wheels   release/dmg/requirements.txt (hashes)
+#   the charts' test reference    scripts/fetch-vega-reference.sh (SHA-256; for tests, never in the app)
+# And one that has no checksum here: the fts extension that DuckDB's own client installs
+# while the documentation pack is written (INSTALL fts, from extensions.duckdb.org; the
+# client checks DuckDB's signature on it). It builds the pack's index and is not in the app.
+
+# The DuckDB that is built with. (A developer Mac without this script takes the latest stable one.)
+duckdb 2.0.1
+
+# The official command line client, and the engine's static libraries (install.duckdb.org).
+# The client's Developer ID signature is checked as well (scripts/fetch-duckdb.sh).
+9d6ea079e8c3b5698f559fc64e7e5e43dd21a51e8a618b29b18de4716299ca40  https://install.duckdb.org/v2.0.1/duckdb-cli-osx-universal.tar.gz
+adaada35202db67d010b06277320aa700f1313d9997b549a948349c9fd749a41  https://install.duckdb.org/v2.0.1/duckdb-static-libs-osx-arm64.tar.gz
+c4458122a44182f8e790d2b1e731139d7f8437ce0b14fe5a0e461612979db76b  https://install.duckdb.org/v2.0.1/duckdb-static-libs-osx-amd64.tar.gz
+
+# httpfs and full-text search for the engine, built from source (scripts/build-httpfs.sh,
+# scripts/build-fts.sh): DuckDB's sources of that version (headers, build system, patches),
+# the two extensions at the commits those sources name, and OpenSSL.
+1deae9d4917bd069c46c25c6ddbe51a2ef06cc7c12e6a10132af4fa0fb834a14  https://github.com/duckdb/duckdb/archive/refs/tags/v2.0.1.tar.gz
+ea35ea38bb3460dc6c603b8c467d065e9ecbf756de1be26598c57c526a0ed23e  https://github.com/duckdb/duckdb-httpfs/archive/f71cfdb4bff85b9e15b1f3b842d9aa395aff0167.tar.gz
+0df1260fae028e871e37c7f222cb56b7d874d46611a2f5d7782064beb25651ac  https://github.com/duckdb/duckdb-fts/archive/623ee80e0bd5a771347f7dd320915cc3ef2fb965.tar.gz
+603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
+
+# llama-server, built from source (scripts/build-llama.sh).
+03e9bac857047dc984ca4a8ade9c79883bbdcc9a4a7d5177bdf40a88a541cad8  https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12814.tar.gz
+
+# The sample data of the start page (scripts/build-demo-data.sh).
+f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins.csv
+144f623143c9360fd77322a4f86acb06dc198814dbd2669724c63e6457b907bd  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins_raw.csv

@@ -10,7 +10,8 @@
 //      every module of virtual tables removed, limits on the length of a value and of a
 //      statement, no attaching, memory for temporary things, a bounded cache.
 //   3. An authorizer allows reading, a short list of functions and four pragmas, and denies
-//      everything else, whatever statement asks for it.
+//      everything else, whatever statement asks for it. Among what it denies: json_each and
+//      json_tree as table-valued functions, which a newer SQLite has without a module.
 //   4. The statements are fixed, with one exception: the rows of a table are selected by the
 //      table's and the columns' names, which SQLite takes only in the statement's text. They
 //      are put there in double quotes with every double quote doubled, byte for byte as the
@@ -214,17 +215,41 @@ final class SQLiteFileReader: DatabaseFileReader {
         // No virtual table can be made: every module is gone. (The pragmas as table-valued
         // functions are made when they are asked for.)
         sqlite3_drop_modules(db, nil)
-        // (What the authorizer is given along: whether octet_length may be asked for.)
-        sqlite3_set_authorizer(db, { newer, action, first, second, _, _ in
+        authorize(ownEach: false, ownTree: false)
+        // json_each and json_tree are table-valued functions that a newer SQLite makes when
+        // they are asked for, like the pragmas, so that dropping the modules does not take
+        // them away (macOS 27; up to macOS 26 they were modules and gone with the others).
+        // The authorizer refuses to read them. A file may have a table of its own with one
+        // of these names, which is a table like any other and comes before the function of
+        // that name: then, and only then, the name may be read.
+        func has(_ name: String) throws -> Bool {
+            (try rows("SELECT count(*) FROM sqlite_master WHERE name = '\(name)' COLLATE NOCASE").first?.first?.integer ?? 0) > 0
+        }
+        let ownEach = try has("json_each"), ownTree = try has("json_tree")
+        if ownEach || ownTree { authorize(ownEach: ownEach, ownTree: ownTree) }
+    }
+
+    /// The authorizer: reading, a short list of functions and four pragmas, and nothing else.
+    /// What it is given along, as bits: 1 octet_length may be asked for; 2 and 4 the file has
+    /// a table of its own named json_each, json_tree.
+    private func authorize(ownEach: Bool, ownTree: Bool) {
+        let bits: UInt = (sizesAreCheap ? 1 : 0) | (ownEach ? 2 : 0) | (ownTree ? 4 : 0)
+        sqlite3_set_authorizer(db, { context, action, first, second, _, _ in
+            let bits = UInt(bitPattern: context)
             switch action {
-            case SQLITE_SELECT, SQLITE_READ: return SQLITE_OK
+            case SQLITE_SELECT: return SQLITE_OK
+            case SQLITE_READ:
+                guard let first else { return SQLITE_OK }
+                if sqlite3_stricmp(first, "json_each") == 0 { return bits & 2 != 0 ? SQLITE_OK : SQLITE_DENY }
+                if sqlite3_stricmp(first, "json_tree") == 0 { return bits & 4 != 0 ? SQLITE_OK : SQLITE_DENY }
+                return SQLITE_OK
             case SQLITE_FUNCTION:
                 guard let name = second.map({ String(cString: $0).lowercased() }), SQLiteFileReader.functions.contains(name) else { return SQLITE_DENY }
-                return name == "octet_length" && newer == nil ? SQLITE_DENY : SQLITE_OK
+                return name == "octet_length" && bits & 1 == 0 ? SQLITE_DENY : SQLITE_OK
             case SQLITE_PRAGMA: return first.map { SQLiteFileReader.pragmas.contains(String(cString: $0).lowercased()) } == true ? SQLITE_OK : SQLITE_DENY
             default: return SQLITE_DENY
             }
-        }, sizesAreCheap ? UnsafeMutableRawPointer(bitPattern: 1) : nil)
+        }, UnsafeMutableRawPointer(bitPattern: bits))
     }
 
     /// SQLite asks the clock every `steps` steps of a statement, and ends the statement when the time is up.

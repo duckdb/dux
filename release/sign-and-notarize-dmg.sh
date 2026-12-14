@@ -24,10 +24,9 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/duckdb-dmg-sign.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 if [ "$SKIP_NOTARIZE" != "1" ]; then
-  : "${NOTARY_KEY_PATH:?set NOTARY_KEY_PATH to the App Store Connect API key (.p8)}"
-  : "${NOTARY_KEY_ID:?set NOTARY_KEY_ID}"
-  : "${NOTARY_ISSUER_ID:?set NOTARY_ISSUER_ID}"
-  [ -f "$NOTARY_KEY_PATH" ] || fail "the notarization key file was not found"
+  # shellcheck source=release/notary-env.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/notary-env.sh"
+  notary_auth || exit 1
   case "$CODESIGN_IDENTITY" in
     "Developer ID Application:"*) ;;
     *) fail "notarization needs a 'Developer ID Application: ...' identity" ;;
@@ -58,7 +57,7 @@ echo "$DETAILS" | grep '^Timestamp=' >/dev/null || fail "the image's signature h
 # ---- 2. notarize
 set +e
 xcrun notarytool submit "$DMG" \
-  --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+  "${NOTARY_AUTH[@]}" \
   --wait --timeout 30m --output-format json > "$WORK/notary.json"
 SUBMIT_RC=$?
 set -e
@@ -70,7 +69,7 @@ if [ "$SUBMIT_RC" -ne 0 ] || [ "$STATUS" != "Accepted" ]; then
   echo "error: notarization of the image failed (exit $SUBMIT_RC, status '${STATUS:-unknown}')" >&2
   if [ -n "$SUBMISSION_ID" ]; then
     xcrun notarytool log "$SUBMISSION_ID" \
-      --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" >&2 || true
+      "${NOTARY_AUTH[@]}" >&2 || true
   fi
   exit 1
 fi

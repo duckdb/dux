@@ -1,0 +1,418 @@
+name: macOS
+
+# What runs when:
+#
+#   pull request            build and test. No secret, a read-only token, nothing is written.
+#   push to main            build and test.
+#   "Run workflow" on main  build and test; then the same commit is built again, signed with
+#                           the Developer ID and notarized. The result is kept with the run
+#                           (Artifacts) for 14 days. Nothing is released. (Also for every
+#                           push to main, when the variable MACOS_SIGN_ON_MAIN is 'true'.)
+#   tag vX.Y.Z              build, sign, notarize and release: the files go to the GitHub
+#                           release of that tag, which is made if it is not there. No tests:
+#                           the tagged commit is one of main and was tested there.
+#
+# Nothing is signed before the variable MACOS_SIGNING_READY is 'true' (see the job `sign`).
+#
+# docs/DEVELOPING.md, "Releasing", has the procedure and what has to be set up once.
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+# The token of every job reads the repository and nothing else. One job, `release`, asks for
+# more, and says so itself.
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run before it. Runs of main and of a tag are
+# never cancelled: a release that is half way must finish or fail on its own.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Python and pip leave nothing outside the workspace and read no user's settings.
+  PYTHONDONTWRITEBYTECODE: "1"
+  PIP_NO_CACHE_DIR: "1"
+  PIP_CONFIG_FILE: /dev/null
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # ------------------------------------------------------------------------------------------
+  # Build and test. This is all a pull request runs, also one from a fork: there is no secret
+  # in this job, its token only reads, and it uploads nothing.
+  test:
+    name: Build and test
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # Apple silicon, with the toolchain generation the releases so far were built with
+    # (Swift 6.4). The label names an image, not a version: the step "Toolchain" prints what
+    # the run really had.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          # The Command Line Tools when the image has them: the app is built without Xcode,
+          # and that is what a release was built with so far. Otherwise the image's Xcode.
+          if [ -x /Library/Developer/CommandLineTools/usr/bin/swift ]; then
+            echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+          fi
+          # The DuckDB every step builds with: the pinned one, not the latest.
+          echo "DUCKDB_VERSION=$(sed -n 's/^duckdb \([0-9][0-9.]*\)$/\1/p' scripts/build-inputs.lock)" >> "$GITHUB_ENV"
+          sw_vers
+          echo "developer dir: $(xcode-select -p) (DEVELOPER_DIR=${DEVELOPER_DIR:-not set})"
+          swift --version
+          cmake --version | head -1
+          echo "ninja $(ninja --version)"
+          /usr/bin/python3 --version
+          sysctl -n hw.ncpu hw.memsize
+          df -g /System/Volumes/Data | awk 'NR==2 {print $4 " GB free"}'
+          # Whether this job has a window server; the few tests that need one say so by failing.
+          launchctl managername || true
+
+      # ---- Checks that take seconds go first.
+      - name: Scripts parse, settings load
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh scripts/*/*.sh release/*.sh release/ci/*.sh; do
+            [ -f "$f" ] || continue
+            bash -n "$f"
+          done
+          release/load-env.sh > /dev/null
+      - name: Python environment for release/tests
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -m venv --clear .venv-release
+          # Exactly the pinned files: every requirement has the hash of its wheel, wheels
+          # only (no setup script of a source package runs), nothing is resolved.
+          .venv-release/bin/python -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
+            -r release/dmg/requirements.txt
+      - name: release/tests (update feed, disk image layout, settings)
+        working-directory: release
+        run: ../.venv-release/bin/python -m unittest discover -s tests -t . -v
+
+      # ---- What a clean checkout needs before it builds: scripts/prepare-build.sh fetches
+      # it from public sources, each pinned by checksum (scripts/build-inputs.lock), and
+      # builds httpfs, full-text search and llama-server from source. Those three take most
+      # of the time and change only when a pin changes, so they are kept between runs. The
+      # key is the pins and the scripts that build; prepare-build.sh checks what a cache
+      # gave it (version, sources, architectures) and builds what is not right.
+      # A cache written by a pull request is visible to that pull request only; the signing
+      # job below restores no cache at all.
+      # Restored and kept in two steps, so that it is kept as soon as the parts are built:
+      # they are right whether or not the tests after them pass. (Built from nothing on a
+      # hosted runner they take three quarters of an hour: httpfs 20 minutes, full-text
+      # search 16, llama-server 8.)
+      - name: Parts built from source, from the cache
+        id: built
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/duckdb/*/httpfs
+            build/duckdb/*/fts
+            build/llama/out/universal
+          key: macos-built-${{ runner.arch }}-${{ hashFiles('scripts/build-inputs.lock', 'scripts/fetch-duckdb.sh', 'scripts/build-httpfs.sh', 'scripts/build-fts.sh', 'scripts/build-llama.sh', 'scripts/build-duckdb-dylib.sh') }}
+      - name: Build inputs (DuckDB, httpfs, fts, llama-server, documentation pack, sample data)
+        run: scripts/prepare-build.sh
+      - name: Parts built from source, into the cache
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/duckdb/*/httpfs
+            build/duckdb/*/fts
+            build/llama/out/universal
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
+      - name: Swift build
+        run: swift build
+      # At most four tests at a time. Swift Testing starts every test at once, and many of
+      # these run on the main actor or wait on timers: with several hundred taking turns on
+      # the three cores of a hosted runner, a test that depends on "this happens within a
+      # second" fails now and then. The variable is Swift Testing's own and marked
+      # experimental: should a later toolchain drop it, the tests run all at once again and
+      # nothing else changes.
+      # DUCKDB_APP_TESTS_LOADED=1 is the tests' own word for "this machine is busy or small":
+      # the few bounds that measure how long something took are twenty times as wide
+      # (TestTiming.bound). What a test asserts is the same.
+      - name: Swift test
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
+          DUCKDB_APP_TESTS_LOADED: "1"
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      # When the tests did not end well: which tests were started and never said how they
+      # ended. A run that hangs or whose process dies has no failed test to point at; the
+      # test that was under way is among these.
+      - name: Tests without a result
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/swift-test.log"
+          [ -s "$log" ] || { echo "No test log (the tests were not reached)."; exit 0; }
+          # (Also on the run's summary page.)
+          /usr/bin/python3 -I - "$log" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re, sys
+          text = re.sub(r"\x1b\[[0-9;]*m", "", open(sys.argv[1], errors="replace").read())
+          started = re.findall(r"^◇ Test (\S+?\(.*?\)) started\.", text, re.M)
+          # (━ is the mark of a test that passed with a known issue.)
+          ended = set(re.findall(r"^[✔✘━] Test (\S+?\(.*?\)) (?:with \d+ test cases? )?(?:passed|failed) after", text, re.M))
+          ended |= set(re.findall(r"^[➜✔✘] Test (\S+?\(.*?\)) skipped", text, re.M))
+          open_ = [t for t in started if t not in ended]
+          if "Test run with" in text and not open_:
+              print("Every test that started has a result; the failures are named in the step above:")
+              for line in re.findall(r"^✘ Test .*$", text, re.M): print("  " + line)
+          else:
+              print("%d of %d tests started and have no result:" % (len(open_), len(started)))
+              for t in open_: print("  " + t)
+          PY
+
+      # ---- What a release ships, as far as it can be made without a key: the universal app
+      # in the release configuration with the Quick Look extension, the bundle checks a
+      # release makes before it signs, the update archive, and the disk image with its
+      # window layout read back. Nothing here is notarized or distributable.
+      - name: The release build, unsigned (universal app, bundle checks, disk image)
+        run: release/build-unsigned.sh
+
+  # ------------------------------------------------------------------------------------------
+  # Signing is switched on by two repository variables (Settings > Secrets and variables >
+  # Actions > Variables), both unset in a new repository:
+  #
+  #   MACOS_SIGNING_READY=true   the environment `macos-signing` and its secrets are there
+  #                              (release/ci/set-secrets.sh). Without it nothing is signed.
+  #   MACOS_SIGN_ON_MAIN=true    every push to main is signed too. Without it a push to main
+  #                              is built and tested, and signing is for "Run workflow" on
+  #                              main and for tags.
+  #
+  # This job only speaks when signing was asked for and is not set up: a notice for
+  # "Run workflow", a failure for a tag, which is a release that then does not happen.
+  # (A job that names an environment that does not exist would make it, without any rule,
+  # and then fail for want of secrets: so the signing job is not started at all.)
+  signing-not-set-up:
+    name: Signing is not set up
+    if: >-
+      ${{ github.repository == 'duckdb/dux'
+      && vars.MACOS_SIGNING_READY != 'true'
+      && ( startsWith(github.ref, 'refs/tags/v')
+           || ( github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ) ) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say so
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          WHY="The repository variable MACOS_SIGNING_READY is not 'true': nothing is signed. Set up the environment macos-signing and its secrets (docs/DEVELOPING.md, \"Releasing with the workflow\"), then set the variable."
+          echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          case "$REF" in
+            refs/tags/*) echo "::error::$WHY This tag was not released: when signing is set up, run this workflow run again."; exit 1 ;;
+            *) echo "::notice::$WHY" ;;
+          esac
+
+  # ------------------------------------------------------------------------------------------
+  # Sign and notarize. Never for a pull request, and only in the repository the releases are
+  # made in: a fork has neither the environment nor its secrets. For a tag, for "Run
+  # workflow" on main, and for pushes to main when MACOS_SIGN_ON_MAIN is 'true'.
+  #
+  # The secrets are those of the environment `macos-signing`. With required reviewers on the
+  # environment, somebody has to approve each run of this job before a secret is handed out;
+  # with its branch rule (main, and tags v*), no other branch gets them at all.
+  sign:
+    name: Sign and notarize
+    needs: test
+    if: >-
+      ${{ !cancelled()
+      && github.repository == 'duckdb/dux'
+      && github.event_name != 'pull_request'
+      && vars.MACOS_SIGNING_READY == 'true'
+      && ( startsWith(github.ref, 'refs/tags/v')
+           || ( needs.test.result == 'success'
+                && github.ref == 'refs/heads/main'
+                && ( github.event_name == 'workflow_dispatch' || vars.MACOS_SIGN_ON_MAIN == 'true' ) ) ) }}
+    runs-on: xcode-27
+    timeout-minutes: 150
+    environment: macos-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Toolchain
+        run: |
+          if [ -x /Library/Developer/CommandLineTools/usr/bin/swift ]; then
+            echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+          fi
+          echo "DUCKDB_VERSION=$(sed -n 's/^duckdb \([0-9][0-9.]*\)$/\1/p' scripts/build-inputs.lock)" >> "$GITHUB_ENV"
+          sw_vers
+          echo "developer dir: $(xcode-select -p) (DEVELOPER_DIR=${DEVELOPER_DIR:-not set})"
+          swift --version
+          cmake --version | head -1
+          echo "ninja $(ninja --version)"
+
+      # A tag is a release, and is checked before anything is built or any secret is used:
+      # the tag is the version of release/release.env, the commit is one of main, the notes
+      # are written, the build number is above what is published and the version is new.
+      # Anything else is a snapshot: signed and notarized like a release, never published.
+      - name: What this run makes
+        id: what
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          SETTINGS="$(release/load-env.sh)"
+          VERSION="$(printf '%s\n' "$SETTINGS" | sed -n 's/^APP_VERSION=//p')"
+          BUILD="$(printf '%s\n' "$SETTINGS" | sed -n 's/^APP_BUILD=//p')"
+          case "$REF" in
+            refs/tags/v*)
+              [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$REF_NAME is not a release tag (vX.Y.Z)"; exit 1; }
+              if [ "$REF_NAME" != "v$VERSION" ]; then
+                echo "::error::The tag is $REF_NAME, release/release.env of the tagged commit says APP_VERSION=$VERSION (build $BUILD). Raise APP_VERSION and APP_BUILD on main first, then tag that commit."
+                exit 1
+              fi
+              git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "::error::The tagged commit is not on main: a release is made from a commit of main."
+                exit 1
+              fi
+              if [ ! -s "release/notes/$VERSION.md" ]; then
+                echo "::error::release/notes/$VERSION.md is missing: the notes of a release are written before its tag."
+                exit 1
+              fi
+              # Above what is published, and a version that was not released before. (A
+              # feed that cannot be read stops a release too.)
+              release/check-published.sh "$VERSION" "$BUILD"
+              echo "mode=release" >> "$GITHUB_OUTPUT"
+              echo "Release $REF_NAME: version $VERSION, build $BUILD" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "mode=snapshot" >> "$GITHUB_OUTPUT"
+              echo "Snapshot of $(git rev-parse --short HEAD): version $VERSION, build $BUILD (not a release)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # Everything third-party is fetched and compiled here, before any secret exists in
+      # this job: no cache is restored, every download is checked against the lock.
+      - name: Build inputs (DuckDB, httpfs, fts, llama-server, documentation pack, sample data)
+        run: scripts/prepare-build.sh
+
+      # ---- From here on the job holds secrets. Each goes to the one step that uses it.
+      - name: Signing certificate, in a keychain of this job
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.OSX_CODESIGN_BUILD_CERTIFICATE_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.OSX_CODESIGN_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.OSX_CODESIGN_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] || {
+            echo "::error::The secrets OSX_CODESIGN_BUILD_CERTIFICATE_BASE64 and OSX_CODESIGN_P12_PASSWORD of the environment macos-signing are not set (release/ci/set-secrets.sh)."
+            exit 1
+          }
+          release/keychain.sh create > /dev/null
+      - name: Build, sign, notarize
+        env:
+          MODE: ${{ steps.what.outputs.mode }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          # Notarization: an App Store Connect API key when there is one ...
+          NOTARY_API_KEY_P8_BASE64: ${{ secrets.NOTARY_API_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          # ... and otherwise an Apple ID with an app-specific password.
+          NOTARY_APPLE_ID: ${{ secrets.OSX_NOTARIZE_APPLE_ID }}
+          NOTARY_APPLE_PASSWORD: ${{ secrets.OSX_NOTARIZE_PASSWORD }}
+          NOTARY_APPLE_TEAM_ID: ${{ secrets.OSX_NOTARIZE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$SPARKLE_ED_PRIVATE_KEY" ] || { echo "::error::The secret SPARKLE_ED_PRIVATE_KEY is not set."; exit 1; }
+          if [ -n "$NOTARY_API_KEY_P8_BASE64" ]; then
+            export NOTARY_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
+            (umask 077; printf '%s' "$NOTARY_API_KEY_P8_BASE64" | base64 --decode > "$NOTARY_KEY_PATH")
+            unset NOTARY_APPLE_ID NOTARY_APPLE_PASSWORD NOTARY_APPLE_TEAM_ID
+            echo "notarization: App Store Connect API key"
+          else
+            unset NOTARY_KEY_ID NOTARY_ISSUER_ID
+            echo "notarization: Apple ID with an app-specific password"
+          fi
+          unset NOTARY_API_KEY_P8_BASE64
+          # The tests ran in the job before this one (and for a tag: on main).
+          export SKIP_TESTS=1
+          if [ "$MODE" = "release" ]; then
+            release/release-local.sh
+          else
+            release/release-local.sh --snapshot
+          fi
+      # Always, also when a step before failed or the run was cancelled.
+      - name: Remove the keychain and the notarization key
+        if: always()
+        run: |
+          release/keychain.sh delete || true
+          rm -f "$RUNNER_TEMP/notary-key.p8"
+
+      - name: What was made
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I - dist/release-macos.json >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1], encoding="utf-8"))
+          print("### DUX %s (build %s), DuckDB %s inside%s\n" % (s["version"], s["build"], (s.get("duckdb") or {}).get("duckdbVersion", "?"), ", snapshot: not a release" if s.get("snapshot") else ""))
+          print("commit `%s`\n" % s["commit"])
+          print("| file | bytes | sha256 |\n|---|---:|---|")
+          for f in s["files"]:
+              print("| %s | %d | `%s` |" % (f["name"], f["bytes"], f["sha256"]))
+          print("\n| notarized | submission | status |\n|---|---|---|")
+          for what, n in s.get("notarization", {}).items():
+              print("| %s | `%s` | %s |" % (what, n["submissionId"], n["status"]))
+          PY
+          rm -f dist/.notary.log
+      # The signed files, kept with the run. For a tag this is what the next job publishes.
+      - name: Keep the signed files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-macos-${{ steps.what.outputs.mode }}-${{ steps.what.outputs.version }}
+          path: |
+            dist/DUX-*.dmg
+            dist/DUX.dmg
+            dist/DUX-*-macos.zip
+            dist/appcast-macos.xml
+            dist/manifest-macos.json
+            dist/release-macos.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  # ------------------------------------------------------------------------------------------
+  # Publish, for a tag only. The one job that may write to the repository, and it holds no
+  # signing secret: it takes the files the job before it signed, checks them against their
+  # summary, and puts them on the GitHub release of the tag (release/publish-github.sh).
+  release:
+    name: Release
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'duckdb/dux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The signed files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dux-macos-release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish on the release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: release/publish-github.sh dist

@@ -529,6 +529,40 @@ that is not above the published one (it would be released twice under one tag). 
 Sparkle's window says at the step from the old scheme is "DuckDB 0.1.0 is now available
 (you have 2.0.1)": the lower number is correct, and the release notes of 0.1.0 say why.
 
+**User agent.** DuckDB puts a user agent on its own requests: extension downloads, and HTTP(S)
+and S3 reads through httpfs (measured with 2.0.1 against a local server, with both of httpfs's
+HTTP clients). A database opened through the C API says `duckdb/v2.0.1(osx_arm64) capi`
+(`PRAGMA user_agent`); on the wire the identifier of DuckDB's build follows it. The app adds
+its name and version with DuckDB's setting `custom_user_agent`, in the form DuckDB's clients
+use, so that a database of the app's says
+
+```
+duckdb/v2.0.1(osx_arm64) capi dux/0.2.0
+```
+
+The setting is taken when a database is opened and at no other time: `SET`, `SET GLOBAL` and
+`RESET` of it are refused on a running database ("Cannot change custom_user_agent setting
+while database is running"), and so is `duckdb_api`, which stays `capi`. So nobody changes
+the name in a session, and a saved session does not carry it. `UserAgent`
+(`Sources/ClientIdentity`, Foundation only) makes the text and puts it in front of the
+settings of everything that opens DuckDB: the engine's databases (a window's, the result
+store's, the helpers'; attached files and further sessions belong to one of those), both
+tokenizer instances and the Quick Look previews' connections, which have no network to say it
+on. A user agent that a caller passes among its own settings follows the app's and does not
+replace it. The version is `CFBundleShortVersionString` of the main bundle, if that bundle is
+the app or a part of it (the extension's identifier lies beneath the app's): the version
+`release/set-version.sh` stamps. A program that is not in such a bundle (`swift test`,
+`duckdb-ask`, `quicklook-check`, a build run from `.build`) says `dux` without a version; a
+host that has its version from elsewhere states it once, before it opens a database
+(`UserAgent.version = "0.2.0"`). `DuckDB --engine-check` prints the user agent and
+`scripts/build-app.sh` refuses a bundle whose engine does not say `dux/<APP_VERSION>`.
+
+The terminal is not part of this. It runs DuckDB's own command line client, a program of its
+own that says `duckdb/v2.0.1(osx_arm64) cli`, and 2.0.1 has neither an option nor an
+environment variable for a user agent; `-cmd "SET custom_user_agent=…"` fails, because the
+database is open by then. What goes over the network is listed in README.md and in the help's
+privacy page: when this changes, they change.
+
 ## The DuckDB CLI: where it comes from
 
 `scripts/fetch-duckdb.sh` gets the CLI the way DuckDB's own installer does
@@ -1272,22 +1306,20 @@ Result, in `dist/` (not in git):
 | --- | --- |
 | `DUX-<version>.dmg` | the disk image people download: signed, notarized, stapled |
 | `DUX.dmg` | the same disk image, byte for byte (a copy made when the image is final), under a name that is the same in every release: `.../releases/latest/download/DUX.dmg`, where the README's download button points |
-| `DuckDB.dmg` | the same disk image once more, under the fixed name the downloads had while the app was called DuckDB (up to 0.1.13): links to `.../releases/latest/download/DuckDB.dmg` that are out in the world keep working |
 | `DUX-<version>-macos.zip` | the app, notarized and stapled, as Sparkle downloads it |
 | `appcast-macos.xml` | the feed, with the archive's EdDSA signature |
 | `manifest-macos.json` | the archive's facts, and which DuckDB is inside and from where |
 | `release-macos.json` | summary: tag, files with SHA-256, notarization submission ids |
 
 **Nothing is uploaded.** Publishing is a separate step by hand: create the release named by
-`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach six files: the disk
-image under its three names, `DUX-<version>.dmg`, `DUX.dmg` and `DuckDB.dmg`, then the
+`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach five files: the disk
+image under its two names, `DUX-<version>.dmg` and `DUX.dmg`, then the
 `-macos.zip`, `appcast-macos.xml` and `manifest-macos.json`. Without `DUX.dmg` the download
-button of the README leads nowhere; without `DuckDB.dmg` the links from before the app was
-renamed do. (`gh release create <tag> dist/DUX-<version>.dmg dist/DUX.dmg dist/DuckDB.dmg
+button of the README leads nowhere. (`gh release create <tag> dist/DUX-<version>.dmg dist/DUX.dmg
 dist/DUX-<version>-macos.zip dist/appcast-macos.xml dist/manifest-macos.json`.) The feed names
-the versioned zip only; `DUX.dmg` and `DuckDB.dmg` are in no feed. Before publishing,
-`shasum -a 256 dist/DUX.dmg dist/DuckDB.dmg dist/DUX-<version>.dmg` must print the same hash
-three times, the one `release-macos.json` lists for each. The file names are chosen so that a
+the versioned zip only; `DUX.dmg` is in no feed. Before publishing,
+`shasum -a 256 dist/DUX.dmg dist/DUX-<version>.dmg` must print the same hash
+twice, the one `release-macos.json` lists for each. The file names are chosen so that a
 Windows installer can live in the same release.
 
 Keys and settings:
@@ -1304,6 +1336,75 @@ Keys and settings:
   from `.local/notary.env` (gitignored). The file may also be one line that
   sources another file with these settings (`. <path>/notary.env`); the release script reads both as
   data and never prints the values.
+
+### Releasing with the workflow
+
+`.github/workflows/macos.yml` does the same on GitHub's own Macs, with the same scripts:
+
+| when | what |
+| --- | --- |
+| pull request | build and test: no secret, a read-only token, nothing is written |
+| push to `main` | build and test |
+| "Run workflow" on `main` | build and test, then build again, sign with the Developer ID and notarize (`release/release-local.sh --snapshot`). The signed files are kept with the run for 14 days. Nothing is released. With the repository variable `MACOS_SIGN_ON_MAIN=true`, every push to `main` does this too. |
+| tag `vX.Y.Z` | build, sign, notarize (`release/release-local.sh`) and publish on the GitHub release of the tag (`release/publish-github.sh`). No tests: the commit is one of `main` and was tested there. |
+
+To release: raise `APP_VERSION` and `APP_BUILD` in `release/release.env` and write
+`release/notes/<APP_VERSION>.md` (the three steps below) in a pull request, merge it, wait
+for the run of `main` to pass, then tag that commit `v<APP_VERSION>` and push the tag. The
+run stops before it builds when the tag is not `v` + `APP_VERSION` of the tagged commit,
+the commit is not on `main`, the notes are missing, the build number is not above the
+published one, or the version was released before. So the version and the build number of
+a release are the two lines of `release/release.env` at the tag, and nothing else.
+
+The job that publishes makes the release of the tag when there is none (published, but not
+yet "latest"), uploads `DUX-<version>-macos.zip`, `DUX-<version>.dmg`, `DUX.dmg` and
+`appcast-macos.xml`, reads them back by checksum, and only then marks the release as the
+latest: that is the moment installed copies are offered the update. A file that is already
+there with other content is never replaced. Files of another platform in the same release
+are not touched; a workflow of another platform that makes the same release must also make
+it with `--latest=false`, or the feed address serves a release without a feed until this
+job is done.
+
+A signed run of `main` makes a *snapshot*: `release-macos.json` says `"snapshot": true`, the
+version and build are those of the last release, and `release/publish-github.sh` refuses
+it.
+
+Nothing is signed until the repository variable `MACOS_SIGNING_READY` is `true`
+(Settings > Secrets and variables > Actions > Variables): without it a push to `main` is
+built and tested and that is all, "Run workflow" says in a notice that signing is not set
+up, and a tag fails with that message instead of releasing. Signing every push to `main`
+is off unless `MACOS_SIGN_ON_MAIN` is `true` as well: it costs two notarizations and, with
+required reviewers, an approval for every merge.
+
+The tests run with `DUCKDB_APP_TESTS_LOADED=1` there (the bounds of the tests that measure
+time are twenty times as wide: a hosted runner has three cores) and four at a time.
+
+Set up once, by somebody who administers the repository:
+
+1. The environment `macos-signing` (Settings > Environments), admitting the branch `main`
+   and tags `v*` only, with required reviewers: each signing run then waits until one of
+   them approves it, and no other branch can ask for the secrets.
+   `release/ci/set-secrets.sh --create-environment` makes the environment with that rule;
+   the reviewers are added in the browser.
+2. The secrets of that environment, with `release/ci/set-secrets.sh` on the Mac that holds
+   the keys (its head says what it reads and where each secret comes from):
+   `OSX_CODESIGN_BUILD_CERTIFICATE_BASE64`, `OSX_CODESIGN_P12_PASSWORD`,
+   `OSX_CODESIGN_KEYCHAIN_PASSWORD`; `NOTARY_API_KEY_P8_BASE64`, `NOTARY_KEY_ID`,
+   `NOTARY_ISSUER_ID` (or, when there is no API key, `OSX_NOTARIZE_APPLE_ID`,
+   `OSX_NOTARIZE_PASSWORD`, `OSX_NOTARIZE_TEAM_ID`); `SPARKLE_ED_PRIVATE_KEY`.
+3. A rule that only maintainers may push tags `v*` (Settings > Rules), since a tag is what
+   releases.
+4. Last, the repository variable `MACOS_SIGNING_READY=true`
+   (`gh variable set MACOS_SIGNING_READY --body true --repo <owner>/<name>`).
+
+What the workflow builds from is fixed: `scripts/prepare-build.sh` fills `build/` from
+public sources, and every archive it downloads is listed with its SHA-256 in
+`scripts/build-inputs.lock` (DuckDB's client and libraries, the sources of httpfs, fts,
+OpenSSL and llama.cpp, the sample data); the Swift packages are pinned in
+`Package.resolved`, the documentation's commit in `scripts/build-docs-pack.sh`, the disk
+image's Python packages by hash in `release/dmg/requirements.txt`. A download that is not
+in the lock, or differs from it, stops the build. The same script works on a developer Mac
+(it needs `cmake` and `ninja`).
 
 ### Releasing a new version of the app
 
@@ -1331,6 +1432,12 @@ the app says "with DuckDB X.Y.Z inside". It is a release of the app like any oth
 build 17 the app's version was DuckDB's: `DuckDB-2.0.1.dmg`, builds `2.0.1.1` to `2.0.1.17`,
 tags `v2.0.1-1` to `v2.0.1-17`. Their notes are
 `release/notes/2.0.1.<N>.md`.)
+
+The workflow does not follow the latest DuckDB by itself: it builds the version named in
+the first line of `scripts/build-inputs.lock`. To move it, change that line and the
+addresses below it that carry the version, run `scripts/prepare-build.sh`, and put the
+checksums it reports ("NOT IN THE LOCK", with the SHA-256 of what was downloaded) into the
+file, after comparing them with what DuckDB publishes.
 
 ### Testing the app on screen without touching the real system
 
@@ -1524,6 +1631,7 @@ Sources/DuxCommand/                        the program `dux`
 Sources/AskCommandLine/                    `--ask`: a conversation without a window (the app's and duckdb-ask's)
 Sources/DuckDBAsk/                         `duckdb-ask`, the Ask agent as a program of its own (Linux too)
 Sources/SHA256Fallback/                    SHA-256 where there is no CryptoKit (Linux)
+Sources/ClientIdentity/                    the name the app gives itself on DuckDB's own requests (custom_user_agent)
 Sources/DuckDB/App.swift                   the app: launch, windows, menu, updater
 Sources/DuckDB/TerminalWindow.swift        one window: SwiftTerm's view, colours, the DuckDB in it
 Sources/DuckDB/Settings.swift              the Settings window: its tabs, the General and the Ask pane

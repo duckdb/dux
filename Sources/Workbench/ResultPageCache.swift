@@ -57,7 +57,7 @@ public final class ResultPageCache {
         columnCount = handle.columns.count
         self.capacity = capacity ?? max(8, ResultPageCache.cellBudget / max(1, self.pageSize * max(1, handle.columns.count)))
         self.concurrency = max(1, concurrency)
-        structured = handle.columns.contains { $0.nestedKind != nil }
+        structured = handle.columns.contains { $0.nestedKind != nil || $0.isVariant }
     }
 
     public func pageIndex(ofRow row: Int) -> Int { row / pageSize }
@@ -75,6 +75,12 @@ public final class ResultPageCache {
     public func nested(row: Int, column: Int) -> NestedValue? {
         guard structured, row >= 0, row < rowCount, let page = pages[row / pageSize] else { return nil }
         return page.nested(row: row - page.offset, column: column)
+    }
+
+    /// Which row of the result the row at this place is (`ResultPage.rowID`), if its page is here.
+    public func rowID(row: Int) -> Int? {
+        guard row >= 0, row < rowCount, let page = pages[row / pageSize] else { return nil }
+        return page.rowID(row: row - page.offset)
     }
 
     /// The page carries only the beginning of this cell's text (`ResultPage.isCut`): mark it,
