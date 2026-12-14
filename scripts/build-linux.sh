@@ -119,11 +119,13 @@ mkdir -p "$W/dl"
 
 # pinned <script> <NAME>: the value of NAME=... in one of the Mac scripts, so that a pin lives in one place.
 pinned() { sed -n "s/^$2=\\([^ ]*\\).*/\\1/p" "$ROOT/scripts/$1" | head -1; }
-# fetch <url> <file>: downloads once.
+# fetch <url> <file> [--compressed]: downloads once. With --compressed, for a file that is
+# text: curl takes a compressed answer and writes what was compressed. (Archives are fetched
+# without it: they are written as they are sent.)
 fetch() {
   if [ ! -s "$2" ]; then
     say "build-linux: $1"
-    curl --fail --silent --show-error --location --retry 3 --max-time 3600 -A curl/8 -o "$2.part" "$1" || fail "download failed: $1"
+    curl --fail --silent --show-error --location --retry 3 --max-time 3600 -A curl/8 ${3:+"$3"} -o "$2.part" "$1" || fail "download failed: $1"
     mv "$2.part" "$2"
   fi
 }
@@ -147,8 +149,12 @@ toolchain() {
   # made by the pinned key.
   local keys="$W/gnupg" status
   rm -rf "$keys"; mkdir -p "$keys"; chmod 700 "$keys"
-  fetch "https://www.swift.org/keys/all-keys.asc" "$W/dl/swift-all-keys.asc"
-  gpg --homedir "$keys" --batch --quiet --import "$W/dl/swift-all-keys.asc" 2>/dev/null || fail "swift.org's keys could not be imported"
+  # Some of swift.org's servers send this file compressed (Content-Encoding: gzip) to a
+  # client that did not ask for it; saved as it was sent, it is not a key file.
+  fetch "https://www.swift.org/keys/all-keys.asc" "$W/dl/swift-all-keys.asc" --compressed
+  # (A file that cannot be imported is not kept: the next run fetches it again.)
+  gpg --homedir "$keys" --batch --quiet --import "$W/dl/swift-all-keys.asc" 2>"$W/gpg-import.log" ||
+    { cat "$W/gpg-import.log" >&2; rm -f "$W/dl/swift-all-keys.asc"; fail "swift.org's keys could not be imported"; }
   status="$(gpg --homedir "$keys" --batch --status-fd 1 --verify "$tarball.sig" "$tarball" 2>/dev/null || true)"
   # (VALIDSIG ends with the fingerprint of the primary key that made the signature.)
   printf '%s\n' "$status" | grep -q "^\[GNUPG:\] VALIDSIG .* $SWIFT_KEY_FINGERPRINT\$" ||

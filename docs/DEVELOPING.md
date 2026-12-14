@@ -1108,7 +1108,7 @@ Ask suites with the archives; `zip` must be installed for those). What fails the
   grid, which `duckdb-ask` does not use;
 - tests with a time limit, when the host is busy.
 
-On 14 December 2026 it was built on Ubuntu 26.04, aarch64, as well (`scripts/build-linux.sh`
+It was built on Ubuntu 26.04, aarch64, as well (`scripts/build-linux.sh`
 picks swift.org's tarball and DuckDB's archive for the machine; the arm64 archive of static
 libraries has neither httpfs nor fts, so both are built from source there). Three things
 that had come in since no longer compiled on Linux and were put right: the stack size of
@@ -1150,7 +1150,7 @@ app; and a database the app has open is locked, as for any second program. There
 thread runs a run loop (`DuxMain.run`), not `dispatchMain()`: after `dispatchMain()` another
 thread serves the main queue on a Mac, and `MainActor.assumeIsolated` stops the program.
 
-State on 14 December 2026: built and used on Ubuntu 26.04, aarch64 (a virtual machine on an
+So far: built and used on Ubuntu 26.04, aarch64 (a virtual machine on an
 Apple silicon Mac), over SSH, with the Qwen3.5 4B model on the processor; and built and
 used on macOS 26 on Apple silicon in Apple's Terminal, where no question has been asked of
 the model yet. Not built on x86_64 and not on Ubuntu 22.04 or 24.04, which the script is
@@ -1161,7 +1161,7 @@ puts together.
 scripts/build-linux.sh          # toolchain, engine, llama, cli, build (duckdb-ask), dux
 build/linux/dux/dux             # the interface; `dux file.duckdb data.csv` opens files
 scripts/build-linux.sh dux      # after a change: the release build and the folder again
-scripts/build-linux.sh test     # the tests (TEST_FILTER='TerminalInterfaceTests|TerminalKitTests' for these)
+scripts/build-linux.sh test     # the tests (TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.' for these)
 ```
 
 While working on it, the debug build is quicker: `swift build --product dux` with the
@@ -1266,15 +1266,25 @@ are read as text (`Surface.text`) and takes keys and mouse events (`send`): the 
 at the real thing from a script, tmux does it: `tmux new-session -d -s dux -x 140 -y 40
 build/linux/dux/dux`, `tmux send-keys`, `tmux capture-pane -p`.
 
-**The tests on that machine** (14 December 2026, the whole of `swift test`; the terminal's
-own, `TerminalInterfaceTests` and `TerminalKitTests`, again after the last change of that
-day, and on the Mac): everything
-passes but two tests of `WorkbenchTests` that the section above names
+**The tests on that machine** (the whole of `swift test`; the terminal's own,
+`TerminalInterfaceTests` and `TerminalKitTests`, again after the last change, and on the
+Mac): everything passes but two tests of `WorkbenchTests` that the section above names
 (`theKeysStayInsideTheText`, `aCopyIsWrittenPageByPageOffTheMainThreadWithProgressALimitAndAStop`).
 The first is about the editor's commands on text with emoji and a byte order mark, which
 `dux` uses too: such text may put the cursor in the wrong place there. The tests of
 `DuckDBEngineTests` that make an http(s) request pass on Ubuntu 26.04 (its libcurl is new
 enough), and the two that need the command line client find it now (`build-linux.sh cli`).
+
+**On GitHub.** `.github/workflows/linux.yml` does this for every pull request and every push
+to `main`, on x86_64 (GitHub's image of Ubuntu 24.04; in the `duckdb` organisation the
+runner the workflow names), with the same script: `scripts/build-linux.sh toolchain engine
+cli`, then `dux` (the release build and the folder; a copy of the folder elsewhere must have
+its parts and start), then the tests of the two targets that are the terminal's,
+`DuxTerminalTests` and `TerminalKitTests`
+(`TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.'`). No `llama-server` is built there
+and no model is asked. The rest of the package's tests run in the Mac workflow only, because
+of the two above. The job also holds the DuckDB version of `scripts/build-linux.sh` to the
+one in `scripts/build-inputs.lock`.
 
 **Speed of the model.** Without a GPU (`scripts/build-linux.sh llama` builds for CUDA only
 when the toolkit is there) the model runs on the processor: on eight cores of an M-series

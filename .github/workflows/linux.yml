@@ -1,0 +1,120 @@
+name: Linux
+
+# What runs when:
+#
+#   pull request            `dux`, the app's windows in a terminal, is built and its tests run.
+#   push to main            the same.
+#   "Run workflow"          the same.
+#
+# No secret, a read-only token, nothing is written, uploaded or released: `dux` is built on
+# the machine it runs on and is not released (README.md, "In a terminal, on Linux").
+#
+# docs/DEVELOPING.md, "dux in a terminal", has what is built and how.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run before it.
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ------------------------------------------------------------------------------------------
+  # Also for a pull request from a fork: there is no secret in this job, its token only
+  # reads, and it uploads nothing.
+  dux:
+    name: dux in a terminal, build and test
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-x64' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Host
+        run: |
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          uname -srm
+          echo "$(nproc) processors, $(awk '/^MemTotal/ {printf "%.0f GB", $2 / 1048576}' /proc/meminfo) of memory"
+          df -BG --output=avail . | awk 'NR==2 {print $1 " free"}'
+          cc --version | head -1
+          cmake --version | head -1
+          # The DuckDB every step builds with: the one the script pins, which has to be the
+          # Mac's (scripts/build-inputs.lock). They are raised together.
+          PINNED="$(sed -n 's/^DUCKDB_VERSION_PINNED=//p' scripts/build-linux.sh)"
+          LOCKED="$(sed -n 's/^duckdb \([0-9][0-9.]*\)$/\1/p' scripts/build-inputs.lock)"
+          echo "DuckDB $PINNED, Swift $(sed -n 's/^SWIFT_VERSION=//p' scripts/build-linux.sh) (scripts/build-linux.sh)"
+          if [ -z "$PINNED" ] || [ "$PINNED" != "$LOCKED" ]; then
+            echo "::error::scripts/build-linux.sh pins DuckDB '$PINNED', scripts/build-inputs.lock has '$LOCKED': the engine on Linux is the Mac's version."
+            exit 1
+          fi
+
+      # ---- The few tools the script expects on the host (its head lists them). The image
+      # has them; should a later one drop any, the packages the script names are installed,
+      # and nothing else ever is.
+      - name: What the script expects on the host
+        run: |
+          set -euo pipefail
+          MISSING=""
+          for tool in cc c++ make cmake curl gpg python3 perl tar patch sha256sum nm; do
+            command -v "$tool" > /dev/null || MISSING="$MISSING $tool"
+          done
+          [ -e "/usr/lib/$(uname -m)-linux-gnu/libcurl.so.4" ] || MISSING="$MISSING libcurl.so.4"
+          if [ -z "$MISSING" ]; then
+            echo "all there"
+          else
+            echo "::notice::not in the image:$MISSING. Installing the packages scripts/build-linux.sh names."
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends build-essential cmake git curl gnupg python3 perl pkg-config unzip tzdata libcurl4
+          fi
+
+      # ---- What the build needs, all of it under build/: swift.org's toolchain of the
+      # pinned version, its signature checked (not the image's own Swift, which changes with
+      # the image); DuckDB's static libraries with OpenSSL built from source; and the DuckDB
+      # command line client, for the terminal mode and the tests of it. Every download is
+      # checked against its pin. No llama-server: no test here asks a model, and without the
+      # helper the program is built and tested just the same (it has no Ask then).
+      - name: Swift toolchain, DuckDB engine, DuckDB client
+        run: scripts/build-linux.sh toolchain engine cli
+
+      # ---- The program as a user gets it: the release build, and the folder that can be
+      # copied elsewhere as it is.
+      - name: dux (release build, build/linux/dux)
+        run: scripts/build-linux.sh dux
+      - name: The folder has its parts, and the program in it starts
+        run: |
+          set -euo pipefail
+          D=build/linux/dux
+          for part in dux duckdb engine-source.json Help/shortcuts.md Assistant/duckdb-cheatsheet.md Licenses/LICENSE.txt; do
+            [ -s "$D/$part" ] || { echo "::error::$D/$part is missing"; exit 1; }
+          done
+          # Away from the checkout, with a home of its own: nothing but the folder is found.
+          cp -R "$D" "$RUNNER_TEMP/dux"
+          cd "$RUNNER_TEMP"
+          mkdir home
+          HOME="$RUNNER_TEMP/home" dux/dux --version
+          HOME="$RUNNER_TEMP/home" dux/dux --help > /dev/null
+          HOME="$RUNNER_TEMP/home" dux/duckdb -init /dev/null -batch -noheader -list :memory: -c "select 'the client runs: ' || version()"
+
+      # ---- The tests of the interface: the application without a terminal (frames read as
+      # text, keys and mouse sent to it) against the real engine, a program on a
+      # pseudo-terminal, and the terminal's own screen, keys and mouse. The rest of the
+      # package's tests are the Mac workflow's: two of them are known not to pass on Linux
+      # (docs/DEVELOPING.md, "The tests on Linux").
+      # At most four tests at a time, as in the Mac workflow, and for the same reason: these
+      # wait for things to happen within seconds.
+      - name: Tests (DuxTerminalTests, TerminalKitTests)
+        env:
+          TEST_FILTER: '^(DuxTerminalTests|TerminalKitTests)\.'
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
+        run: |
+          set -o pipefail
+          scripts/build-linux.sh test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+          # A filter that matches nothing passes: the tests must have been there.
+          grep -Eq 'Test run with [1-9][0-9]* tests? in .* passed' "$RUNNER_TEMP/swift-test.log" ||
+            { echo "::error::no test ran (TEST_FILTER=$TEST_FILTER)"; exit 1; }
