@@ -1074,6 +1074,14 @@ Ask suites with the archives; `zip` must be installed for those). What fails the
   grid, which `duckdb-ask` does not use;
 - tests with a time limit, when the host is busy.
 
+On 14 December 2026 it was built on Ubuntu 26.04, aarch64, as well (`scripts/build-linux.sh`
+picks swift.org's tarball and DuckDB's archive for the machine; the arm64 archive of static
+libraries has neither httpfs nor fts, so both are built from source there). Three things
+that had come in since no longer compiled on Linux and were put right: the stack size of
+the calling thread (`DeepStack.swift`), a `flock` made by its fields' order
+(`SavedFile.swift`) and an unconditional `import CoreGraphics` (`GridModel.swift`); and a
+test's `Darwin.open` (`EngineTests.swift`).
+
 What had to differ for Linux is small and is all behind `#if canImport(Darwin)`: the helper's
 process and socket calls and where its files are (`LlamaHelper.swift`, `LlamaRuntime.swift`),
 starting a child process with no signal blocked (else it cannot be asked to end),
@@ -1082,6 +1090,163 @@ reading the helper's answer line by line where Foundation has no `URLSession.byt
 lines, held against CryptoKit by a test on the Mac; no package was added), free disk space,
 a file's modification time and `F_FULLFSYNC` in the engine and the session store. And the
 link (`Package.swift`): the toolchain's lld, told to keep the sections Swift reads at run time.
+
+## dux in a terminal
+
+`dux` is the app's database window drawn in a terminal's cells: the same three modes (Ask,
+SQL, Terminal), the same menus with the same words, on the same models (`Workbench`), the
+same engine and the same assistant. It is for Linux, and for any machine reached over SSH:
+everything runs where the program runs, and the terminal only shows it. It builds on a Mac
+too, where it is a way to work on it; the Mac's interface is the app.
+
+```sh
+scripts/fetch-duckdb.sh                                         # once: the engine and the client (scripts/build-app.sh runs it too)
+scripts/build-llama.sh                                          # once, for Ask: the model's helper (cmake and ninja)
+swift build --product dux
+"$(swift build --show-bin-path)/dux" --no-state file.duckdb     # in Terminal or iTerm
+```
+
+Run from the checkout like this, it takes the client, the helper, the help's pages and the
+sample from the checkout (`build/duckdb/<version>/duckdb`, `build/llama/out/universal`,
+`Resources`, `build/demo/penguins`), and a model from where the app keeps them. Without the
+helper it has no Ask, as the app has none.
+On a Mac it keeps its tabs, conversations and models where the app keeps them
+(`~/Library/Application Support/DuckDB`), so `--no-state` is the way to try it beside the
+app; and a database the app has open is locked, as for any second program. There the main
+thread runs a run loop (`DuxMain.run`), not `dispatchMain()`: after `dispatchMain()` another
+thread serves the main queue on a Mac, and `MainActor.assumeIsolated` stops the program.
+
+State on 14 December 2026: built and used on Ubuntu 26.04, aarch64 (a virtual machine on an
+Apple silicon Mac), over SSH, with the Qwen3.5 4B model on the processor; and built and
+used on macOS 26 on Apple silicon in Apple's Terminal, where no question has been asked of
+the model yet. Not built on x86_64 and not on Ubuntu 22.04 or 24.04, which the script is
+written for as well. Not released, not packaged: a folder that `scripts/build-linux.sh`
+puts together.
+
+```sh
+scripts/build-linux.sh          # toolchain, engine, llama, cli, build (duckdb-ask), dux
+build/linux/dux/dux             # the interface; `dux file.duckdb data.csv` opens files
+scripts/build-linux.sh dux      # after a change: the release build and the folder again
+scripts/build-linux.sh test     # the tests (TEST_FILTER='TerminalInterfaceTests|TerminalKitTests' for these)
+```
+
+While working on it, the debug build is quicker: `swift build --product dux` with the
+checkout's toolchain (`build/linux/toolchain/usr/bin` first on `PATH`), then
+`.build/debug/dux`, which finds everything in the checkout.
+
+`build/linux/dux/` holds `dux`, `llama-server`, `duckdb` (the command line client, for the
+Terminal mode), `Assistant/` (cheat-sheet; the documentation pack when there is one),
+`Help/` (the pages of `Resources/Help`), `Demo/penguins` (the sample) and `Licenses/`. The
+program looks for all of them beside itself first, then in the checkout it was built in
+(`AppEnvironment.swift` has the list; `DUX_RESOURCES` and `DUX_DUCKDB` name other places).
+The client must be a file named `duckdb` exactly (`AppEnvironment.isProgram`): in a Mac's
+build folder the app's executable `DuckDB` is beside `dux`, the volume answers to `duckdb`
+for it, and the Terminal mode once started the app in the place of the client.
+What it keeps is where `duckdb-ask` keeps it: tabs, conversations and models under
+`$XDG_DATA_HOME/duckdb-app` (`~/.local/share/duckdb-app`), results under
+`$XDG_CACHE_HOME/duckdb-app`; the settings are Foundation's `UserDefaults`. `--no-state`
+keeps and restores nothing.
+
+**The targets** (all among the portable ones in `Package.swift`):
+
+| Target | What |
+| --- | --- |
+| `TerminalKit` | The screen: cells with colours (`Cell`), widths of characters (`TextWidth`), a frame that is drawn whole and clipped (`Surface`, `Canvas`), the escape sequences from one frame to the next (`Renderer`: only what changed is written), the keys, the mouse and pasted text from the terminal's bytes (`InputParser`: the classic sequences, modifyOtherKeys, the kitty keyboard protocol, SGR mouse, bracketed paste), and the terminal itself (`TerminalDevice`: raw mode, the alternate screen, the size, a reader thread; whatever ends the program gives the terminal back). Knows nothing of DuckDB. |
+| `DuxTerminal` | The windows. `App/`: the application with its menus and keys (`DuxApp`), the frame loop and the modals (`TUI`), colours (`Theme`), where things are (`AppEnvironment`). `Widgets/`: text editing without a view (`TextCore`), fields, menus, sheets, Open… and Save As… (`FileDialog`), prose in cells (`ProseLayout`). `SQL/`: the editor (`SQLEditor`, a `QueryEditing` like the Mac's, on `LiveQueryController`, `CompletionController`, `PreviewTargeting`, `EngineFormatter`), the grid, the sidebar, the results with the Column Explorer and the Execution view. `Ask/`: a conversation as a column of text (`AskView`), charts in cells (`ChartCanvas`: a Vega-Lite scene with quarter blocks and braille). `Terminal/`: the client on a pseudo-terminal (`PtyChild` on `CPty`) through SwiftTerm's engine without a view (`TerminalPane`). `Panels/`: the help, Settings, the models, Extensions, About. `Window/`: one database window (`DatabaseWindow`). |
+| `dux` | `Sources/DuxCommand`: the program (`DuxMain` reads the command line). |
+
+`CPty` and SwiftTerm are therefore not the Mac app's alone any more: `CPty` is a portable
+target (`<pty.h>` on Linux), and SwiftTerm is a dependency on every system (on Linux only its
+engine is compiled). `LauncherCore` stays the Mac app's: `DuxTerminal` does not use it, and
+repeats the two colour schemes of `DuckDBColors` (`Theme.swift` says so).
+
+**A frame.** Nothing is kept on screen between frames: `TUI` asks the screen (`DuxApp`) and
+the modals over it to draw themselves into a new `Surface`, and `Renderer` writes the cells
+that differ from the last frame. What is drawn says where the mouse is answered
+(`Canvas.hit`, `onClick`): the last region drawn at a place gets the event, and the region
+that took a press gets the drag and the release. Keys go to the modal on top, else to the
+application: first the menus' commands (each `MenuItem` names its keys; a command that is
+not enabled lets its key through), then whatever has the keyboard in the window. Everything
+is on the main actor; the terminal is read on a thread of its own and its events are handed
+to the main queue.
+
+**Keys.** A terminal has no ⌘, and cannot tell some keys apart (Ctrl+I is Tab, Ctrl+M is
+Return). So ⌘ and a letter is Ctrl and that letter where a terminal sends it, and another
+key where it does not; the Help menu's Keyboard Shortcuts lists them from the menus, as the
+Mac's help does. The ones that differ from "⌘ is Ctrl":
+
+| The Mac app | dux |
+| --- | --- |
+| ⌘↩ Run, ⇧⌘↩ Run All | Ctrl+R, Ctrl+E (also Ctrl+Return and Ctrl+Shift+Return where the terminal reports them) |
+| ⌘. Cancel | Esc |
+| ⇧⌘L Live Preview, ⌥⌘L Format SQL | Ctrl+P, Ctrl+L |
+| ⌘I Column Explorer, ⌃⌘S Sidebar | Ctrl+U, Ctrl+B |
+| ⌃⌘↓ and ⌃⌘↑ (a part of a query) | Ctrl+] and Esc |
+| ⌃Tab, ⌃⇧Tab (tabs) | Ctrl+PgDn, Ctrl+PgUp |
+| ⌘1, ⌘2 and the switch in the toolbar | F2 Ask, F3 SQL, F4 Terminal |
+| the menu bar | F10 (then arrows, letters, Return), or the mouse |
+| ⌘? Help, ⌘, Settings | F1; DUX > Settings… |
+| a click into another part of the window | F6, or the click |
+
+In the Terminal mode every key is the client's, except F1 to F4 and F8 to F10 (F9 opens the
+menus as F10 does, for terminals that keep F10 to themselves). The mouse
+works everywhere (clicks, dragging, the wheel, double clicks, the right button for a menu);
+holding Shift gives the mouse back to the terminal program for its own selection.
+
+The clipboard (`TUI.copy`, `SystemClipboard` in `TerminalKit`). Copy tells the terminal to
+put the text on the clipboard of the machine the terminal program runs on (OSC 52), which
+works over SSH where the terminal allows it; Apple's Terminal ignores it. So when `dux` runs
+on the machine the person sits at (no `SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY`), Copy also
+runs that system's own program: `pbcopy` on a Mac (with `LC_CTYPE=UTF-8`: it takes the
+encoding from the locale), `wl-copy` under Wayland, `xclip` or `xsel` under X11 when one is
+installed. Paste (Ctrl+V) reads the same clipboard there (`pbpaste`, `wl-paste`, `xclip -o`),
+and over SSH pastes what was copied last in the program; the terminal's own paste (⌘V on a
+Mac) pastes its clipboard everywhere. Without a terminal (the tests) the machine's clipboard
+is left alone.
+
+**What is not there, or differs** from the Mac app:
+
+- one window is on screen at a time (Window menu, F8); no tabs of windows;
+- no hover: no documentation card under the pointer, no values under the pointer in a
+  chart, no signature line; a function's description is one line under the completion list;
+- the preview markers in the gutter are not drawn (the crumbs and Ctrl+] choose a part);
+- a result in an answer is its first ten rows, with "All Rows and Columns…" for the grid and
+  the statistics; charts are drawn with quarter-block and braille characters;
+- no drag and drop: Open… (a path to type, with completion), or a path typed alone into the
+  field of Ask;
+- no Quick Look, no updater, no "Add to PATH", no font settings (the terminal's);
+- the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
+  the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
+  is Ctrl+W to most terminals, which closes a tab);
+- the help's pages are the Mac app's as they are: they say "this Mac" and "DUX for the Mac"
+  on Linux too (the keys in them are put into the terminal's);
+- which windows were open is kept as a list of paths (`TerminalOpenWindows`), not as the
+  Mac's session store: a scratch database comes back empty;
+- the Terminal mode's client gets no mouse reports, and there is no Find in what it printed;
+- the documentation pack is still built on a Mac (`scripts/build-docs-pack.sh`) and copied
+  to `build/knowledge/docs.duckdb`; without it Ask answers without looking things up.
+
+**Looking at it without a terminal.** `TUI(device: nil, columns:rows:)` makes frames that
+are read as text (`Surface.text`) and takes keys and mouse events (`send`): the tests in
+`Tests/DuxTerminalTests` drive the application that way against the real engine. For a look
+at the real thing from a script, tmux does it: `tmux new-session -d -s dux -x 140 -y 40
+build/linux/dux/dux`, `tmux send-keys`, `tmux capture-pane -p`.
+
+**The tests on that machine** (14 December 2026, the whole of `swift test`; the terminal's
+own, `TerminalInterfaceTests` and `TerminalKitTests`, again after the last change of that
+day, and on the Mac): everything
+passes but two tests of `WorkbenchTests` that the section above names
+(`theKeysStayInsideTheText`, `aCopyIsWrittenPageByPageOffTheMainThreadWithProgressALimitAndAStop`).
+The first is about the editor's commands on text with emoji and a byte order mark, which
+`dux` uses too: such text may put the cursor in the wrong place there. The tests of
+`DuckDBEngineTests` that make an http(s) request pass on Ubuntu 26.04 (its libcurl is new
+enough), and the two that need the command line client find it now (`build-linux.sh cli`).
+
+**Speed of the model.** Without a GPU (`scripts/build-linux.sh llama` builds for CUDA only
+when the toolkit is there) the model runs on the processor: on eight cores of an M-series
+Mac inside a virtual machine, the 4B model took about four minutes for a first answer about
+the sample, most of it reading the instructions. The limits of a question (180 seconds of
+the model's own time, eight statements) are the Mac's.
 
 ## Releasing
 
@@ -1353,6 +1518,9 @@ archive come from, an update is only installed if it is signed with the key in t
 
 ```
 Package.swift                              Sparkle and SwiftTerm, pinned; on Linux only the portable targets
+Sources/TerminalKit/                       a terminal's screen, keys and mouse (for `dux`)
+Sources/DuxTerminal/                       `dux`: the app's windows in a terminal (Linux, SSH)
+Sources/DuxCommand/                        the program `dux`
 Sources/AskCommandLine/                    `--ask`: a conversation without a window (the app's and duckdb-ask's)
 Sources/DuckDBAsk/                         `duckdb-ask`, the Ask agent as a program of its own (Linux too)
 Sources/SHA256Fallback/                    SHA-256 where there is no CryptoKit (Linux)

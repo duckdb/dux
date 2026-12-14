@@ -1,7 +1,9 @@
 // What the result grid needs besides views: which cells are selected, how a column is sorted,
 // and the selection as text for the clipboard (TSV, CSV, Markdown, SQL).
 import DuckDBEngine
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 public struct GridCell: Hashable, Sendable {

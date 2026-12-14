@@ -14,9 +14,19 @@ enum DeepStack {
         var result: Result<T, Error>?
     }
 
+    /// The stack of the thread that asks.
+    private static var currentStackSize: Int {
+        #if canImport(Darwin)
+        return pthread_get_stacksize_np(pthread_self())
+        #else
+        // (Not on a Mac: what the thread was made with. The thread `run` makes says `size`; any other says less.)
+        return Thread.current.stackSize
+        #endif
+    }
+
     /// Runs `body` to its end on a thread with a deep stack, while the calling thread waits.
     static func run<T>(_ body: () throws -> T) throws -> T {
-        if pthread_get_stacksize_np(pthread_self()) >= size { return try body() }
+        if currentStackSize >= size { return try body() }
         let hand = Hand<T>()
         let done = DispatchSemaphore(value: 0)
         withoutActuallyEscaping(body) { body in

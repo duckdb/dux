@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Builds `duckdb-ask`, the command-line version of the Ask agent (Sources/DuckDBAsk), on
-# Linux: x86_64, Ubuntu 22.04. Everything it needs is fetched or built here, pinned and checked
+# Builds `duckdb-ask`, the command-line version of the Ask agent (Sources/DuckDBAsk), and `dux`,
+# the app's windows in a terminal (Sources/DuxTerminal), on
+# Linux: x86_64 or aarch64, Ubuntu 22.04, 24.04 or 26.04. Everything it needs is fetched or built here, pinned and checked
 # like the Mac inputs, and kept under build/ of this checkout (nothing is installed into the
 # system, nothing needs sudo; see "What must be on the host" below).
 #
-#   scripts/build-linux.sh [all|toolchain|engine|llama|build|test]...      (default: all)
+#   scripts/build-linux.sh [all|toolchain|engine|llama|cli|build|dux|test]...  (default: all)
 #
 #   toolchain   the Swift toolchain: swift.org's official tarball for Ubuntu 22.04, the version
 #               pinned below, its PGP signature checked against swift.org's release key (the
@@ -22,11 +23,23 @@
 #   llama       llama.cpp's `llama-server` at the tag pinned in scripts/build-llama.sh, with the
 #               same switches off (no web UI, no HTTPS, no download of its own), with CUDA when
 #               the CUDA toolkit is there. Into build/llama/out/linux-x86_64
+#   cli         the official DuckDB command line client of the engine's version, for the
+#               terminal mode of `dux` (the Mac app has it from scripts/fetch-duckdb.sh):
+#               duckdb-cli-linux-<amd64|arm64>.tar.gz from install.duckdb.org, of which only
+#               the member `duckdb` is taken; it must report the version. Into
+#               build/duckdb/<version>/duckdb, with cli-source.json beside it
 #   build       `swift build -c release --product duckdb-ask`, then puts the program together
 #               in build/linux/duckdb-ask: duckdb-ask, llama-server and Assistant/ (the
 #               documentation pack and the cheat-sheet), which is where the program looks first
+#   dux         `swift build -c release --product dux`, the app's windows in a terminal
+#               (Sources/DuxTerminal; docs/DEVELOPING.md, "dux in a terminal"), put together
+#               in build/linux/dux: dux, llama-server, duckdb (the client, for the terminal
+#               mode), Assistant/, Help/ (the pages of the built-in help) and Demo/penguins
+#               (the sample of Ask's start page, made by scripts/build-demo-data.sh with the
+#               client when it is not there yet). The folder can be copied elsewhere as it is;
+#               `build/linux/dux/dux` starts it
 #   test        the tests that run on Linux (swift test; set TEST_FILTER to run fewer)
-#   all         toolchain, engine, llama, build
+#   all         toolchain, engine, llama, cli, build, dux
 #
 # Environment (all optional):
 #   DUCKDB_VERSION  the DuckDB version of the engine. Default: the one pinned below, which is
@@ -57,7 +70,19 @@ set -euo pipefail
 
 # ---- pinned
 SWIFT_VERSION=6.4.3
-SWIFT_PLATFORM=ubuntu22.04
+# The machine: x86_64 or aarch64. What is named after it differs between the sources: swift.org
+# says "-aarch64" (and nothing for x86_64), DuckDB "amd64" and "arm64", OpenSSL "linux-<machine>".
+MACHINE="$(uname -m)"
+case "$MACHINE" in
+  x86_64) SWIFT_ARCH=""; DUCKDB_ARCH=amd64 ;;
+  aarch64) SWIFT_ARCH="-aarch64"; DUCKDB_ARCH=arm64 ;;
+  *) SWIFT_ARCH=""; DUCKDB_ARCH="" ;;
+esac
+# swift.org's tarball for the Ubuntu release of the host, when it has one for it (22.04, 24.04,
+# 26.04); SWIFT_PLATFORM names another.
+UBUNTU_RELEASE="$(sed -n 's/^VERSION_ID="\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' /etc/os-release 2>/dev/null | head -1)"
+case "$UBUNTU_RELEASE" in 22.04|24.04|26.04) ;; *) UBUNTU_RELEASE=22.04 ;; esac
+SWIFT_PLATFORM="${SWIFT_PLATFORM:-ubuntu$UBUNTU_RELEASE$SWIFT_ARCH}"
 # "Swift 6.x Release Signing Key <swift-infrastructure@forums.swift.org>", from https://www.swift.org/keys/all-keys.asc:
 # what swift.org signs its release tarballs with (swift.org publishes signatures, not checksums).
 SWIFT_KEY_FINGERPRINT=52BB7E3DE28A71BE22EC05FFEF80A866B47A981F
@@ -66,7 +91,11 @@ SWIFT_SHA256="${SWIFT_SHA256:-}"
 DUCKDB_VERSION_PINNED=2.0.1
 # SHA-256 of what install.duckdb.org and github.com serve for the pinned version (another
 # version is fetched unpinned, as on the Mac, and what it was is written into source.json).
-DUCKDB_STATIC_SHA256=2d5655fd5948dfb0cd16df5fc8f7cdf0b37948374cf0629af995cf4a5e3a4c82
+DUCKDB_STATIC_SHA256_amd64=2d5655fd5948dfb0cd16df5fc8f7cdf0b37948374cf0629af995cf4a5e3a4c82
+DUCKDB_STATIC_SHA256_arm64=3d581ff935f1836363cc459e640737cdc1892ab3ed69e74853e93f01d9d071f0
+# The command line client (duckdb-cli-linux-<arch>.tar.gz), pinned the same way.
+DUCKDB_CLI_SHA256_amd64=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+DUCKDB_CLI_SHA256_arm64=84e37891fcc45c887e30220f51a4914995cd8174139e87f8efd311ac83c956a7
 DUCKDB_SOURCE_SHA256=1deae9d4917bd069c46c25c6ddbe51a2ef06cc7c12e6a10132af4fa0fb834a14
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -79,7 +108,9 @@ sha256() { sha256sum "$1" | awk '{print $1}'; }
 # Compiling is polite: the host may be busy with something else.
 polite() { nice -n 10 "$@"; }
 [ "$(uname -s)" = "Linux" ] || fail "this is the Linux build (on a Mac: scripts/fetch-duckdb.sh, scripts/build-llama.sh, swift build)"
-[ "$(uname -m)" = "x86_64" ] || fail "only x86_64 is set up here (found $(uname -m))"
+[ -n "$DUCKDB_ARCH" ] || fail "only x86_64 and aarch64 are set up here (found $MACHINE)"
+DUCKDB_STATIC_SHA256_NAME="DUCKDB_STATIC_SHA256_$DUCKDB_ARCH"; DUCKDB_STATIC_SHA256="${!DUCKDB_STATIC_SHA256_NAME}"
+DUCKDB_CLI_SHA256_NAME="DUCKDB_CLI_SHA256_$DUCKDB_ARCH"; DUCKDB_CLI_SHA256="${!DUCKDB_CLI_SHA256_NAME}"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$VER' is not a release version (X.Y.Z)"
 for tool in cc c++ make cmake curl gpg python3 perl tar patch sha256sum nm; do
   command -v "$tool" >/dev/null || fail "$tool not found (see the head of this script for what the host needs)"
@@ -140,7 +171,7 @@ DEST="$ROOT/build/duckdb/$VER"
 ENGINE="$DEST/engine"
 ENGINE_LIBS="duckdb_static core_functions_extension autocomplete_extension icu_extension json_extension parquet_extension duckdb_loadable_extensions duckdb_httplib"
 ENGINE_HEADERS="duckdb.h duckdb_v2.h duckdb_static_extension.h"
-SYSTEM_CURL="/usr/lib/x86_64-linux-gnu/libcurl.so.4"
+SYSTEM_CURL="/usr/lib/$MACHINE-linux-gnu/libcurl.so.4"
 DUCK_URL=""
 
 # The DuckDB sources of the version (headers, build system, which httpfs and fts belong to it).
@@ -199,17 +230,17 @@ build_extension() {
 # The headers of the system's libcurl: the system's when the -dev package is installed, else
 # the package unpacked into build/linux/curl-dev. Prints the include directory.
 curl_headers() {
-  if [ -f /usr/include/x86_64-linux-gnu/curl/curl.h ]; then echo /usr/include/x86_64-linux-gnu; return; fi
+  if [ -f /usr/include/$MACHINE-linux-gnu/curl/curl.h ]; then echo /usr/include/$MACHINE-linux-gnu; return; fi
   local dir="$W/curl-dev"
-  if [ ! -f "$dir/usr/include/x86_64-linux-gnu/curl/curl.h" ]; then
+  if [ ! -f "$dir/usr/include/$MACHINE-linux-gnu/curl/curl.h" ]; then
     command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null || fail "libcurl's headers are missing: sudo apt-get install libcurl4-openssl-dev"
     say "build-linux: libcurl4-openssl-dev (headers only, unpacked into $dir; nothing is installed)"
     rm -rf "$dir" "$W/dl/curl-dev"; mkdir -p "$dir" "$W/dl/curl-dev"
     ( cd "$W/dl/curl-dev" && apt-get download libcurl4-openssl-dev >/dev/null 2>&1 ) || fail "apt-get download libcurl4-openssl-dev failed: sudo apt-get install libcurl4-openssl-dev"
     dpkg-deb -x "$W"/dl/curl-dev/libcurl4-openssl-dev_*.deb "$dir"
-    [ -f "$dir/usr/include/x86_64-linux-gnu/curl/curl.h" ] || fail "the libcurl4-openssl-dev package has no curl.h"
+    [ -f "$dir/usr/include/$MACHINE-linux-gnu/curl/curl.h" ] || fail "the libcurl4-openssl-dev package has no curl.h"
   fi
-  echo "$dir/usr/include/x86_64-linux-gnu"
+  echo "$dir/usr/include/$MACHINE-linux-gnu"
 }
 # The static OpenSSL that httpfs is linked with, as on the Mac. Sets SSL_VERSION, SSL_URL, SSL_SHA, SSL_PREFIX.
 openssl_libraries() {
@@ -228,7 +259,7 @@ openssl_libraries() {
   rm -rf "$source" "$SSL_PREFIX"; mkdir -p "$source"
   tar -xzf "$W/dl/openssl-$SSL_VERSION.tar.gz" -C "$source" --strip-components=1 --no-same-owner --no-same-permissions
   # No directory of certificates or configuration on disk is ever consulted (TLS is the system's libcurl).
-  ( cd "$source" && polite ./Configure linux-x86_64 no-shared no-tests no-apps no-docs no-engine no-dso no-module no-legacy \
+  ( cd "$source" && polite ./Configure "linux-$MACHINE" no-shared no-tests no-apps no-docs no-engine no-dso no-module no-legacy \
         --prefix="$SSL_PREFIX" --libdir=lib --openssldir="/var/empty/duckdb-ask-no-openssl-dir" > "$W/openssl-configure.log" 2>&1 \
       && polite make -j"$JOBS" build_libs > "$W/openssl-build.log" 2>&1 \
       && make install_dev > "$W/openssl-install.log" 2>&1 ) || { tail -30 "$W"/openssl-*.log >&2; fail "OpenSSL did not build"; }
@@ -253,8 +284,8 @@ engine() {
     say "build-linux: the engine of DuckDB $VER is already in $ENGINE"
   else
     # 1. DuckDB's static libraries
-    local name="duckdb-static-libs-linux-amd64.tar.gz" lib member got
-    local url="https://install.duckdb.org/v$VER/$name" stage="$W/engine" archive="$W/dl/duckdb-$VER-duckdb-static-libs-linux-amd64.tar.gz"
+    local name="duckdb-static-libs-linux-$DUCKDB_ARCH.tar.gz" lib member got
+    local url="https://install.duckdb.org/v$VER/$name" stage="$W/engine" archive="$W/dl/duckdb-$VER-duckdb-static-libs-linux-$DUCKDB_ARCH.tar.gz"
     fetch "$url" "$archive"
     [ "$VER" != "$DUCKDB_VERSION_PINNED" ] || check "$archive" "$DUCKDB_STATIC_SHA256" "$name"
     rm -rf "$stage" "$W/static"; mkdir -p "$stage/lib" "$stage/include" "$stage/licenses" "$W/static"
@@ -311,10 +342,10 @@ engine() {
     python3 -I - "$stage/source.json" "$VER" "$url" "$(sha256 "$archive")" "$DUCK_URL" "$([ -z "$DUCK_URL" ] || sha256 "$W/dl/duckdb-$VER.tar.gz")" \
       "$httpfs_from" "$httpfs_commit" "$httpfs_url" "$httpfs_sha" "$SSL_VERSION" "$SSL_URL" "$SSL_SHA" \
       "$fts_from" "$fts_commit" "$fts_url" "$fts_sha" "$fts_patches" \
-      "$(cmake --version | head -1)" "$(cc --version | head -1)" "$SYSTEM_CURL" <<'PYTHON'
+      "$(cmake --version | head -1)" "$(cc --version | head -1)" "$SYSTEM_CURL" "$MACHINE" <<'PYTHON'
 import json, sys, time
 (out, version, static_url, static_sha, duck_url, duck_sha, httpfs_from, httpfs, httpfs_url, httpfs_sha, ssl, ssl_url, ssl_sha,
- fts_from, fts, fts_url, fts_sha, patches, cmake, cc, curl) = sys.argv[1:22]
+ fts_from, fts, fts_url, fts_sha, patches, cmake, cc, curl, machine) = sys.argv[1:23]
 downloads = [
     {"what": "DuckDB's static libraries and C headers", "url": static_url, "sha256": static_sha},
     {"what": "OpenSSL sources (version and checksum pinned in scripts/build-httpfs.sh)", "url": ssl_url, "sha256": ssl_sha},
@@ -328,13 +359,13 @@ if fts_url:
     downloads.append({"what": "duckdb-fts sources (with the Snowball stemmers)", "url": fts_url, "sha256": fts_sha})
 doc = {
     "duckdbVersion": version,
-    "platform": "linux-x86_64",
+    "platform": "linux-" + machine,
     "libraryVersion": "v" + version,
     "downloads": downloads,
     "httpfs": httpfs_from,
     "httpfsCommit": httpfs or None,
     "opensslVersion": ssl,
-    "opensslConfigure": "linux-x86_64 no-shared no-tests no-apps no-docs no-engine no-dso no-module no-legacy",
+    "opensslConfigure": "linux-" + machine + " no-shared no-tests no-apps no-docs no-engine no-dso no-module no-legacy",
     "libcurl": "not included: the system's " + curl,
     "fts": fts_from,
     "ftsCommit": fts or None,
@@ -357,8 +388,37 @@ PYTHON
   rm -f "$ROOT/build/engine"; ln -s "duckdb/$VER/engine" "$ROOT/build/engine"
 }
 
+# ---- the command line client (the terminal mode of dux)
+CLI="$DEST/duckdb"
+cli() {
+  local name="duckdb-cli-linux-$DUCKDB_ARCH.tar.gz" got member
+  local url="https://install.duckdb.org/v$VER/$name" archive="$W/dl/duckdb-$VER-duckdb-cli-linux-$DUCKDB_ARCH.tar.gz"
+  if [ -x "$CLI" ] && [ -s "$DEST/cli-source.json" ] && [ "$("$CLI" --version 2>/dev/null | awk '{print $1}')" = "v$VER" ]; then
+    say "build-linux: the command line client of DuckDB $VER is already in $CLI"
+    return
+  fi
+  fetch "$url" "$archive"
+  [ "$VER" != "$DUCKDB_VERSION_PINNED" ] || check "$archive" "$DUCKDB_CLI_SHA256" "$name"
+  # Only the member "duckdb", when the archive has exactly one of that name and it is a
+  # plain file; whatever else the archive may hold stays in it.
+  member="$(tar -tzf "$archive" | grep -x -e 'duckdb' -e './duckdb' || true)"
+  [ "$(printf '%s\n' "$member" | grep -c .)" = "1" ] || fail "$name does not contain exactly one duckdb"
+  rm -rf "$W/cli"; mkdir -p "$W/cli" "$DEST"
+  tar -xzf "$archive" -C "$W/cli" --no-same-owner --no-same-permissions "$member"
+  [ -f "$W/cli/duckdb" ] && [ ! -L "$W/cli/duckdb" ] || fail "$name: duckdb is not a plain file"
+  chmod 755 "$W/cli/duckdb"
+  # Asked with a home of its own: no ~/.duckdbrc is read, nothing is written outside build/.
+  got="$(HOME="$W/cli" "$W/cli/duckdb" --version 2>/dev/null | awk '{print $1}')" || fail "the command line client does not run on this machine"
+  [ "$got" = "v$VER" ] || fail "the command line client reports version '${got:-?}', expected v$VER"
+  mv -f "$W/cli/duckdb" "$CLI"
+  printf '{"name": "DuckDB command line client", "duckdbVersion": "%s", "platform": "linux-%s",\n "archive": "%s", "archiveSHA256": "%s", "sha256": "%s"}\n' \
+    "$VER" "$MACHINE" "$url" "$(sha256 "$archive")" "$(sha256 "$CLI")" > "$DEST/cli-source.json"
+  rm -rf "$W/cli"
+  say "  -> $CLI"
+}
+
 # ---- the helper that runs the model
-LLAMA_OUT="$ROOT/build/llama/out/linux-x86_64"
+LLAMA_OUT="$ROOT/build/llama/out/linux-$MACHINE"
 llama() {
   local tag sha dir L="$W/llama" cuda="${LLAMA_CUDA:-auto}" nvcc=""
   tag="$(pinned build-llama.sh TAG)"; sha="$(pinned build-llama.sh TARBALL_SHA256)"
@@ -409,7 +469,7 @@ llama() {
   cp "$L/src/LICENSE" "$LLAMA_OUT/LICENSE"
   cat > "$LLAMA_OUT/source.json" <<EOF
 {"name": "llama.cpp", "tag": "$tag", "archive": "https://github.com/ggml-org/llama.cpp/archive/refs/tags/$tag.tar.gz",
- "archiveSHA256": "$sha", "architectures": "x86_64", "platform": "linux", "cuda": "$cuda",
+ "archiveSHA256": "$sha", "architectures": "$MACHINE", "platform": "linux", "cuda": "$cuda",
  "compilers": "$(cc --version | head -1)$([ "$cuda" = on ] && echo "; nvcc $("$nvcc" --version | sed -n 's/.*release \([0-9.]*\).*/\1/p' | head -1)")",
  "flags": "${flags[*]}"}
 EOF
@@ -448,6 +508,51 @@ build() {
   cp "$ROOT/build/engine/source.json" "$PROGRAM/engine-source.json"
   say "  -> $PROGRAM/duckdb-ask"
 }
+# ---- the interface in a terminal
+DUX="$W/dux"
+dux() {
+  say "build-linux: swift build -c release --product dux"
+  swift_tool build -c release --product dux -j "$JOBS"
+  local bin client demo; bin="$(swift_tool build -c release --show-bin-path)"
+  [ -x "$bin/dux" ] || fail "swift build produced no dux"
+  rm -rf "$DUX"; mkdir -p "$DUX/Assistant" "$DUX/Help" "$DUX/Licenses"
+  cp "$bin/dux" "$DUX/dux"
+  cp "$ROOT"/Resources/Help/*.md "$DUX/Help/"
+  cp "$ROOT/Resources/Assistant/duckdb-cheatsheet.md" "$DUX/Assistant/"
+  if [ -s "$ROOT/build/knowledge/docs.duckdb" ]; then
+    cp "$ROOT/build/knowledge/docs.duckdb" "$DUX/Assistant/"
+  else
+    say "note: no documentation pack (build/knowledge/docs.duckdb, copied from a Mac checkout): answers are made without looking things up"
+  fi
+  if [ -x "$LLAMA_OUT/llama-server" ]; then
+    cp "$LLAMA_OUT/llama-server" "$DUX/llama-server"
+    cp "$LLAMA_OUT/LICENSE" "$DUX/Licenses/llama.cpp-LICENSE.txt"
+  else
+    say "note: no llama-server in $LLAMA_OUT (scripts/build-linux.sh llama): the program has no Ask"
+  fi
+  client="$ROOT/build/duckdb/$VER/duckdb"
+  if [ -x "$client" ]; then
+    cp "$client" "$DUX/duckdb"
+    # The sample of Ask's start page: made once, with the client.
+    demo="$ROOT/build/demo/penguins"
+    if [ ! -f "$demo/penguins.parquet" ] || [ ! -f "$demo/penguins_raw.parquet" ]; then
+      DUCKDB="$client" "$ROOT/scripts/build-demo-data.sh" > "$W/demo.log" 2>&1 || say "note: the sample (scripts/build-demo-data.sh) could not be made: $(tail -1 "$W/demo.log")"
+    fi
+    if [ -f "$demo/penguins.parquet" ] && [ -f "$demo/penguins_raw.parquet" ]; then
+      mkdir -p "$DUX/Demo/penguins"
+      cp "$demo/penguins.parquet" "$demo/penguins_raw.parquet" "$DUX/Demo/penguins/"
+      cp "$ROOT/ThirdParty/palmerpenguins/NOTICE.md" "$DUX/Licenses/palmerpenguins-NOTICE.md"
+    fi
+  else
+    say "note: no command line client in build/duckdb/$VER (scripts/build-linux.sh cli): the program has no terminal mode and no sample"
+  fi
+  cp "$ROOT/LICENSE" "$DUX/Licenses/LICENSE.txt"
+  cp "$ROOT/ThirdParty/duckdb/LICENSE.txt" "$DUX/Licenses/duckdb-LICENSE.txt"
+  cp "$ROOT/ThirdParty/swiftterm/LICENSE" "$DUX/Licenses/swiftterm-LICENSE.txt"
+  cp "$ROOT/ThirdParty/vega/vega-LICENSE.txt" "$ROOT/ThirdParty/vega/vega-lite-LICENSE.txt" "$ROOT/ThirdParty/vega/d3-LICENSES.txt" "$DUX/Licenses/"
+  cp "$ROOT/build/engine/source.json" "$DUX/engine-source.json"
+  say "  -> $DUX/dux"
+}
 tests() {
   if [ -n "${TEST_FILTER:-}" ]; then swift_tool test -j "$JOBS" --filter "$TEST_FILTER"; else swift_tool test -j "$JOBS"; fi
 }
@@ -458,9 +563,11 @@ for step in "$@"; do
     toolchain) toolchain ;;
     engine) engine ;;
     llama) llama ;;
+    cli) cli ;;
     build) build ;;
+    dux) dux ;;
     test) tests ;;
-    all) toolchain; engine; llama; build ;;
-    *) echo "usage: build-linux.sh [all|toolchain|engine|llama|build|test]..." >&2; exit 2 ;;
+    all) toolchain; engine; llama; cli; build; dux ;;
+    *) echo "usage: build-linux.sh [all|toolchain|engine|llama|cli|build|dux|test]..." >&2; exit 2 ;;
   esac
 done

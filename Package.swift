@@ -127,6 +127,22 @@ let portableTargets: [Target] = [
     // The command-line version of the Ask agent: the portable targets only (no AppKit), so
     // that it builds on Linux too (scripts/build-linux.sh; docs/DEVELOPING.md, "duckdb-ask on Linux").
     .executableTarget(name: "duckdb-ask", dependencies: ["AskCommandLine"], path: "Sources/DuckDBAsk", swiftSettings: engineSwift),
+    // The interface in a terminal (`dux`): the same windows as the Mac app, drawn with
+    // characters, for Linux and for use over SSH. TerminalKit is the screen: cells, keys,
+    // the mouse, and writing only what changed; it knows nothing of DuckDB. DuxTerminal is
+    // the windows on Workbench's models: the sidebar, the SQL editor, the result grid, Ask,
+    // charts, and the DuckDB command line client on a pseudo-terminal (CPty; its terminal
+    // emulation is SwiftTerm's, without a view). docs/DEVELOPING.md, "dux in a terminal".
+    .target(name: "TerminalKit", path: "Sources/TerminalKit"),
+    .testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"], path: "Tests/TerminalKitTests", swiftSettings: testSettings),
+    .target(name: "CPty", path: "Sources/CPty"),
+    .target(name: "DuxTerminal",
+            dependencies: ["TerminalKit", "CPty", "DuckDBEngine", "DuckDBEngineMock", "Workbench", "Assistant", "AssistantLlama", "VegaLite",
+                           .product(name: "SwiftTerm", package: "SwiftTerm")],
+            path: "Sources/DuxTerminal", swiftSettings: engineSwift),
+    .executableTarget(name: "dux", dependencies: ["DuxTerminal"], path: "Sources/DuxCommand", swiftSettings: engineSwift),
+    .testTarget(name: "DuxTerminalTests", dependencies: ["DuxTerminal", "TerminalKit", "Workbench", "DuckDBEngine", "DuckDBEngineMock"], path: "Tests/DuxTerminalTests",
+                swiftSettings: testSettings + engineSwift),
     .testTarget(name: "AssistantTests", dependencies: ["Assistant"], path: "Tests/AssistantTests", swiftSettings: testSettings),
     .testTarget(name: "SHA256FallbackTests", dependencies: ["SHA256Fallback"], path: "Tests/SHA256FallbackTests", swiftSettings: testSettings),
     // The runtime against a stand-in for the helper (Fixtures/fake-llama-server.py), and, when
@@ -148,11 +164,6 @@ let appDependencies: [Package.Dependency] = [
     // Two dependencies, both pinned exactly; bump deliberately.
     // The updater.
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
-    // The terminal emulation of the app's windows (MIT). 1.11.2 is the newest release that
-    // builds with the Command Line Tools alone: from 1.12.0 on the package has a Metal
-    // shader among its resources, and compiling that needs `metal`, which only Xcode has
-    // (the app does not use the Metal renderer). See docs/DEVELOPING.md, "SwiftTerm".
-    .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.11.2"),
 ]
 let appTargets: [Target] = [
     // Views of the app that are checked without the app (the executable cannot be imported by
@@ -174,8 +185,7 @@ let appTargets: [Target] = [
     // What can be tested without a screen: where the app is, the move to Applications, the
     // shell PATH, a program on a pseudo-terminal and its environment. Foundation only.
     .target(name: "LauncherCore", dependencies: ["CPty"], path: "Sources/LauncherCore"),
-    // Starting a program on a pseudo-terminal: the steps between fork and exec, in C.
-    .target(name: "CPty", path: "Sources/CPty"),
+    // (CPty, starting a program on a pseudo-terminal, is among the portable targets.)
     .executableTarget(
         name: "DuckDB",
         dependencies: ["AppViews", "ChartViews", "VegaLite", .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), "LauncherCore",
@@ -247,6 +257,14 @@ let appTargets: [Target] = [
 let appDependencies: [Package.Dependency] = []
 let appTargets: [Target] = []
 #endif
+// Everywhere: the terminal emulation (MIT), of the Mac app's terminal windows and of the
+// terminal mode of `dux`. 1.11.2 is the newest release that builds with the Command Line
+// Tools alone: from 1.12.0 on the package has a Metal shader among its resources, and
+// compiling that needs `metal`, which only Xcode has (the app does not use the Metal
+// renderer). See docs/DEVELOPING.md, "SwiftTerm". On Linux only its engine is built.
+let portableDependencies: [Package.Dependency] = [
+    .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.11.2"),
+]
 
 let package = Package(
     name: "DuckDB",
@@ -254,6 +272,6 @@ let package = Package(
     // x86_64; below it the x86_64 Swift back-deployment library is missing. The CLI needs 11.0, Sparkle
     // 10.13). scripts/build-app.sh checks that the bundle does not promise less than its parts.
     platforms: [.macOS(.v13)],
-    dependencies: appDependencies,
+    dependencies: appDependencies + portableDependencies,
     targets: appTargets + portableTargets
 )

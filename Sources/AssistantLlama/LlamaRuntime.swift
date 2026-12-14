@@ -56,7 +56,11 @@ public struct LlamaRuntime {
         #if canImport(Darwin)
         return "build/llama/out/universal/\(helperName)"
         #else
+        #if arch(arm64)
+        return "build/llama/out/linux-aarch64/\(helperName)"
+        #else
         return "build/llama/out/linux-x86_64/\(helperName)"
+        #endif
         #endif
     }
 
