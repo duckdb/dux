@@ -90,17 +90,21 @@ let engineLink: [LinkerSetting] = [
 let engineLink: [LinkerSetting] = [.unsafeFlags(["-L" + engineDir + "/lib", "-Xlinker", "/DELAYLOAD:duckdb.dll"]), .linkedLibrary("duckdb"), .linkedLibrary("delayimp")]
 #else
 // Linux (scripts/build-linux.sh puts the same libraries into build/engine): the archives as one
-// group, because the linker there reads each archive once, in the order given; libcurl is the
-// system's here too (build/engine/lib/libcurl.so points at it); and GNU's C++ library. The
+// group, because the linker there reads each archive once, in the order given; libcurl, in the
+// group as well, is the system's here too (build/engine/lib/libcurl.so points at it) or, for a
+// release, an archive like the others (build/engine/lib/libcurl.a); and GNU's C++ library. The
 // linker is the toolchain's lld: gold, which swiftc would take, does not get through DuckDB's
 // archive in a quarter of an hour. lld must be told to keep the sections Swift finds at run
 // time (`-z nostart-stop-gc`): without it the protocol conformances of our own types are thrown
 // away, every `as? SomeProtocol` on them is nil, and URLSession calls no delegate.
+// (libstdc++_nonshared.a is there on Red Hat's systems with a newer compiler than the
+// system's own, where the release is built: scripts/build-linux.sh, `engine`, says what it is.)
+let engineCxxExtra = FileManager.default.fileExists(atPath: engineDir + "/lib/libstdc++_nonshared.a") ? ["-lstdc++_nonshared"] : []
 let engineLink: [LinkerSetting] = [.unsafeFlags(
-    ["-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc", "-L" + engineDir + "/lib", "-Xlinker", "--start-group"] + engineLibraries.map { "-l" + $0 } + ["-Xlinker", "--end-group",
+    ["-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc", "-L" + engineDir + "/lib", "-Xlinker", "--start-group"] + engineLibraries.map { "-l" + $0 } + ["-lcurl", "-Xlinker", "--end-group",
      // (The C++ library by its file's name: on Ubuntu 22.04 the compiler looks in the newest
      // gcc's folder, which has no libstdc++.so unless that gcc's -dev package is installed.)
-     "-lcurl", "-l:libstdc++.so.6", "-lm", "-ldl", "-lpthread"])]
+     "-l:libstdc++.so.6"] + engineCxxExtra + ["-lm", "-ldl", "-lpthread"])]
 #endif
 // A Swift target that imports CDuckDB has to find duckdb.h as well, and so has every target
 // that depends on one (the compiler looks at the modules behind a module, too).

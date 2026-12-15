@@ -1086,8 +1086,11 @@ DuckDB's http(s) and s3 requests go through the system's libcurl, which on Ubunt
 too old for them: DuckDB 2.0.1's httpfs sets an option that libcurl has from 7.85 on, 22.04
 has 7.81, and every such request ends in "Failed to set curl option 10318". **On Ubuntu
 22.04 the agent can therefore not read remote files** (local files, folders and archives are
-not affected; Ubuntu 24.04 has libcurl 8.5). Not solved here: it needs either a newer host
-or a libcurl built for the program, which would be a new third-party source.
+not affected; Ubuntu 24.04 has libcurl 8.5). The way around it is a libcurl built for the
+program: with `CURL_STATIC=1` the step `engine` builds libcurl from source (the version and
+checksum pinned in the script, with the engine's OpenSSL, for http and https only) and it
+is linked in, which is what the release of `dux` is built with (below, "Releasing dux for
+Linux"). Not tried with `duckdb-ask` on 22.04.
 
 The first load of a model after the host started (or whenever its file is not in the
 system's file cache) is slow on a cloud disk: the helper maps the file and it arrives in
@@ -1153,12 +1156,14 @@ thread serves the main queue on a Mac, and `MainActor.assumeIsolated` stops the 
 So far: built and used on Ubuntu 26.04, aarch64 (a virtual machine on an
 Apple silicon Mac), over SSH, with the Qwen3.5 4B model on the processor; and built and
 used on macOS 26 on Apple silicon in Apple's Terminal, where no question has been asked of
-the model yet. Not built on x86_64 and not on Ubuntu 22.04 or 24.04, which the script is
-written for as well. Not released, not packaged: a folder that `scripts/build-linux.sh`
-puts together.
+the model yet. On x86_64 it is built and its own tests run on Ubuntu 24.04 (the workflow,
+below), and the archive of a release, which is built on AlmaLinux 9, was started and a query
+run in it on Fedora 43; no question has been asked of the model there. Not built on Ubuntu
+22.04, which the script is written for as well.
 
 ```sh
 scripts/build-linux.sh          # toolchain, engine, llama, cli, build (duckdb-ask), dux
+scripts/build-linux.sh docs     # once, for Ask: the documentation pack it looks things up in
 build/linux/dux/dux             # the interface; `dux file.duckdb data.csv` opens files
 scripts/build-linux.sh dux      # after a change: the release build and the folder again
 scripts/build-linux.sh test     # the tests (TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.' for these)
@@ -1170,7 +1175,10 @@ checkout's toolchain (`build/linux/toolchain/usr/bin` first on `PATH`), then
 
 `build/linux/dux/` holds `dux`, `llama-server`, `duckdb` (the command line client, for the
 Terminal mode), `Assistant/` (cheat-sheet; the documentation pack when there is one),
-`Help/` (the pages of `Resources/Help`), `Demo/penguins` (the sample) and `Licenses/`. The
+`Help/` (the pages of `Resources/Help`), `Demo/penguins` (the sample) and `Licenses/`.
+Swift's own libraries are linked into `dux` (`--static-swift-stdlib`), so the folder runs
+where there is no Swift toolchain: what the program asks the system for is the C library,
+GNU's C++ library and libcurl (`libcurl.so.4`; not that one either with `CURL_STATIC=1`). The
 program looks for all of them beside itself first, then in the checkout it was built in
 (`AppEnvironment.swift` has the list; `DUX_RESOURCES` and `DUX_DUCKDB` name other places).
 The client must be a file named `duckdb` exactly (`AppEnvironment.isProgram`): in a Mac's
@@ -1276,15 +1284,16 @@ Linux (`theKeysStayInsideTheText`,
 enough), and the two that need the command line client find it (`build-linux.sh cli`).
 
 **On GitHub.** `.github/workflows/linux.yml` does this for every pull request and every push
-to `main`, on x86_64 (GitHub's image of Ubuntu 24.04; in the `duckdb` organisation the
-runner the workflow names), with the same script: `scripts/build-linux.sh toolchain engine
-cli`, then `dux` (the release build and the folder; a copy of the folder elsewhere must have
-its parts and start), then the tests of the two targets that are the terminal's,
-`DuxTerminalTests` and `TerminalKitTests`
+to `main`, on x86_64 and on arm64 (GitHub's images of Ubuntu 24.04; in the `duckdb`
+organisation the runners the workflow names), with the same script: `scripts/build-linux.sh
+toolchain engine cli`, then `dux` (the release build and the folder; a copy of the folder
+elsewhere must have its parts and start), then the tests of the two targets that are the
+terminal's, `DuxTerminalTests` and `TerminalKitTests`
 (`TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.'`). No `llama-server` is built there
 and no model is asked. The rest of the package's tests run in the Mac workflow only: the
 whole of them was run on Ubuntu 26.04 so far, not on the job's 24.04. The job also holds the DuckDB version of `scripts/build-linux.sh` to the
-one in `scripts/build-inputs.lock`.
+one in `scripts/build-inputs.lock`. The same workflow builds, signs and publishes the
+archives of a release: "Releasing dux for Linux", below.
 
 **Speed of the model.** Without a GPU (`scripts/build-linux.sh llama` builds for CUDA only
 when the toolkit is there) the model runs on the processor: on eight cores of an M-series
@@ -1588,11 +1597,123 @@ image's Python packages by hash in `release/dmg/requirements.txt`. A download th
 in the lock, or differs from it, stops the build. The same script works on a developer Mac
 (it needs `cmake` and `ninja`).
 
+### Releasing dux for Linux
+
+`.github/workflows/linux.yml` makes the Linux files of a release: `dux` in a terminal as one
+archive for x86_64 and one for arm64, `dux-<version>-linux-x64.tar.gz` and
+`dux-<version>-linux-arm64.tar.gz`, each with a detached GPG signature beside it
+(`<archive>.asc`). An archive unpacks to a folder `dux`, which is `build/linux/dux` of
+"dux in a terminal" with all its parts.
+
+| when | what |
+| --- | --- |
+| pull request | build and test, on x86_64 and on arm64: no secret, a read-only token, nothing is written |
+| push to `main` | build and test |
+| "Run workflow" | build and test, then build the two archives the way a release is built. They are kept with the run for 3 days, unsigned: on any branch, and in a fork as well, which is the way to try the release build. On `main` of `duckdb/dux` they are then signed and kept for 14 days. Nothing is released. With the repository variable `LINUX_SIGN_ON_MAIN=true`, every push to `main` is built and signed like this too. |
+| tag `vX.Y.Z` | build, sign and publish on the GitHub release of the tag (`release/publish-github-linux.sh`). No tests: the commit is one of `main` and was tested there. |
+
+The tag is the one that releases the Mac's and the Windows files: there is nothing to do for
+Linux but to keep one version. `dux --version` says the version of
+`Sources/DuxTerminal/App/AppEnvironment.swift` (`static let version`), and the run of a tag
+stops before it builds when that is not `APP_VERSION` of `release/release.env` (as it does
+when the tag is not `v` + `APP_VERSION`, the commit is not on `main`, or the notes are
+missing). So raising `APP_VERSION` means raising that line too.
+
+**How the archive is built** (the job `build`; by hand below). Not on the runner's Ubuntu
+but in a container of AlmaLinux 9, the `manylinux_2_34` image of the Python packaging
+people, which has gcc 14 and cmake on a system whose C library is 2.34: the programs then
+run on Red Hat's 9 and what is made of it, Debian 12, Ubuntu 22.04, and what came after
+them. The image is named by its digest in the workflow. `scripts/build-linux.sh` does the
+rest, with what differs from a build for the machine it runs on set in the environment:
+
+- Swift is swift.org's toolchain for Red Hat's 9 (`ubi9`; the script picks it there), and
+  Swift's own libraries are linked into `dux`, as in every build of it.
+- `CURL_STATIC=1`: libcurl is built from source (8.24.0, pinned by checksum in the script,
+  with the engine's OpenSSL, for http and https only, as DuckDB's own builds of httpfs
+  have it) and linked in. The system's will not do: DuckDB's httpfs needs libcurl 7.80 to
+  link and 7.85 to make a request, and Red Hat's 9 has 7.76, Ubuntu 22.04 7.81. No file of
+  certificates is built in: httpfs looks for the system's in the places the distributions
+  keep it and hands it over.
+- `LLAMA_PORTABLE=1`, `LLAMA_CUDA=off`: `llama-server` for every processor of the kind, not
+  for the one that builds it (`GGML_NATIVE=OFF`: on x86_64 that is AVX2 and what came with
+  it, without AVX-512; on arm64 NEON), and without CUDA. Ask in a released `dux` runs the
+  model on the processor; for a GPU, `dux` is built on the machine.
+- the steps `docs` (the documentation pack, as the Mac build makes it) and `package`, which
+  refuses a folder that lacks a part, a helper built for one processor or with CUDA, and an
+  engine that uses the system's libcurl.
+- where httpfs and fts are built from source (arm64), they are compiled by the image's
+  gcc 14 and linked, by Swift's clang, against the system's older C++ library: what that
+  lacks is in the compiler's `libstdc++_nonshared.a`, which the step `engine` puts beside
+  the engine's libraries and `Package.swift` links when it is there.
+
+The job then unpacks the archive on the runner and looks at the three programs in it
+(`dux`, `llama-server`, `duckdb`): each may ask the system for the C library up to 2.34,
+GNU's C++ library up to 3.4.29 (gcc 11's, what Red Hat's 9 has) and nothing else, and may
+look for libraries in no folder but its own; and each must start, on the runner and in a
+fresh container of the image. On eight cores the whole job took about a quarter of an hour
+for x86_64 and twenty minutes for arm64, where httpfs and fts are built from source; the
+archives are 99 and 94 MB.
+
+By hand, with docker or podman, in a checkout (`build/` then belongs to the container's
+user and holds another toolchain than a build on the host: use a checkout of its own):
+
+```sh
+docker run --rm -v "$PWD":/dux -w /dux -e CURL_STATIC=1 -e LLAMA_PORTABLE=1 -e LLAMA_CUDA=off \
+  quay.io/pypa/manylinux_2_34_x86_64 bash -c \
+  "git config --global --add safe.directory '*' && dnf install -y -q perl &&
+   scripts/build-linux.sh toolchain engine llama cli docs dux package"
+ls build/linux/dist            # dux-<version>-linux-x64.tar.gz
+```
+
+**Signing** (the job `sign`) is GPG's: `gpg --sign -ab <archive>` writes `<archive>.asc`,
+and `gpg --verify <archive>.asc <archive>` checks it for anybody who has the public key.
+The key is kept and used the way DuckDB's Java client keeps and uses the key its Maven
+artifacts are signed with (`duckdb-java`, `.github/workflows/Java.yml`, `MAVEN_PGP_PK`): the
+private key as a secret, base64 of `gpg --export-secret-keys`, imported into a keyring
+that exists for that job only (`$RUNNER_TEMP/gnupg`), with gpg told not to ask anybody
+(`pinentry-mode loopback`, `no-tty`, `batch`). The passphrase is not written into the
+workflow, as it is there, but is a secret of its own. The job prints the fingerprint of the
+key it signed with into the run's summary, checks each signature, and removes the keyring
+whatever happened. The publishing job has no key and checks no signature: it looks that
+each archive has one.
+
+Nothing is signed until the repository variable `LINUX_SIGNING_READY` is `true`: without it
+a push to `main` is built and tested and that is all, "Run workflow" on `main` says in a
+notice that signing is not set up (the unsigned archives are kept with the run all the
+same), and a tag fails with that message instead of releasing the Linux files; the Mac's
+and the Windows files of the tag do not depend on it.
+
+Set up once, by somebody who administers the repository:
+
+1. The environment `linux-signing` (Settings > Environments), admitting the branch `main`
+   and tags `v*` only, with required reviewers.
+2. Its secrets: `LINUX_PGP_PK`, the private key
+   (`gpg --export-secret-keys <key id> | base64 -w0 | gh secret set LINUX_PGP_PK --env linux-signing --repo <owner>/<name>`),
+   and, when the key has a passphrase, `LINUX_PGP_PASSPHRASE`.
+3. The public key where the people who verify find it (a key server, the website), and its
+   fingerprint in the README.
+4. Last, the repository variable `LINUX_SIGNING_READY=true`
+   (`gh variable set LINUX_SIGNING_READY --body true --repo <owner>/<name>`).
+
+**Publishing** (`release/publish-github-linux.sh`, the job `release`) is the Windows
+script's way: the release of the tag is made when there is none (published, with the
+notes, not "latest"), the four files are uploaded, never over a file that is there with
+other content, and read back by checksum. It never marks the release as the latest: that is
+the Mac's job to do (`release/publish-github.sh`), since "latest" is where installed copies
+of the app ask for updates, and `dux` asks nobody.
+
+Not tried: the workflow itself has not run on GitHub with these jobs (its steps were run
+one by one on a Linux machine, x86_64 in podman and arm64 in docker; the signing with keys
+made for the test, with and without a passphrase), and nothing was published with the
+script.
+
 ### Releasing a new version of the app
 
 1. Raise `APP_VERSION` in `release/release.env` (`0.1.0` to `0.1.1`, `0.2.0`, ...: what
    changed for people decides which number moves) and raise `APP_BUILD` by one (`18` to
-   `19`; never set it back, also not when the first number of the version goes up).
+   `19`; never set it back, also not when the first number of the version goes up). The
+   same version goes into `Sources/DuxTerminal/App/AppEnvironment.swift` (`dux` on Linux)
+   and `Windows/DUX/DUX.csproj`: the Linux and the Windows workflow refuse a tag otherwise.
 2. Write `release/notes/<APP_VERSION>.md` (plain text; shown in Sparkle's window). Without
    one the notes say which DuckDB is inside and link to DuckDB's release page.
 3. Commit, run `release/release-local.sh`. It first asks the published feed what the last
@@ -1882,7 +2003,7 @@ scripts/fetch-duckdb.sh                    get and check the DuckDB CLI and the 
 scripts/build-map-data.sh                  the world map of the geometry panel, from Natural Earth (build/map/world.duxmap)
 scripts/build-duckdb-dylib.sh              the engine's archives as one dynamic library (the Mac)
 scripts/build-app.sh                       build/DUX.app
-scripts/build-linux.sh                     duckdb-ask on Linux: toolchain, engine, llama-server with CUDA, the program
+scripts/build-linux.sh                     duckdb-ask and dux on Linux: toolchain, engine, llama-server with CUDA, the programs, the archive of a release
 scripts/build-windows.ps1                  duckdb-ask on Windows, the same steps in PowerShell
 scripts/make-icon.sh, make-icon.swift      regenerate the icon
 scripts/perf/timeline.py                   reads what the app noted with DUCKDB_APP_TEST_TIMELINE
@@ -1896,6 +2017,7 @@ release/make-dmg.sh, dmg/                  the disk image and its window layout
 release/make-manifest.sh, make-appcast.py, appcast.py, verify-ed-signature.swift
 release/set-version.sh, preflight.sh, load-env.sh, release.env
 release/check-published.sh                 what the published feed holds: the build must be above it
+release/publish-github-linux.sh            the Linux archives and their signatures onto the GitHub release of the tag
 release/sparkle-compare.swift              asks Sparkle's own comparator how two builds order
 release/notes/                             release notes per version, shown in Sparkle's window
 release/test-update-local.sh               the updater against a local feed

@@ -2,36 +2,65 @@ name: Linux
 
 # What runs when:
 #
-#   pull request            `dux`, the app's windows in a terminal, is built and its tests run.
-#   push to main            the same.
-#   "Run workflow"          the same.
+#   pull request            `dux`, the app's windows in a terminal, is built and its tests
+#                           run, on x86_64 and on arm64. No secret, a read-only token, nothing
+#                           is written.
+#   push to main            build and test.
+#   "Run workflow"          build and test; then the same commit is built again the way a
+#                           release is, and the two archives are kept with the run
+#                           (Artifacts) for 3 days, unsigned: on any branch, and in a fork
+#                           too. On main of duckdb/dux they are then signed (GPG) and kept
+#                           for 14 days. Nothing is released. (Signed also for every push to
+#                           main, when the variable LINUX_SIGN_ON_MAIN is 'true'.)
+#   tag vX.Y.Z              build, sign and release: the two archives and their signatures go
+#                           to the GitHub release of that tag, which is made if it is not
+#                           there. No tests: the tagged commit is one of main and was tested
+#                           there.
 #
-# No secret, a read-only token, nothing is written, uploaded or released: `dux` is built on
-# the machine it runs on and is not released (README.md, "In a terminal, on Linux").
+# Nothing is signed before the variable LINUX_SIGNING_READY is 'true' (see the job `sign`).
 #
-# docs/DEVELOPING.md, "dux in a terminal", has what is built and how.
+# The build is scripts/build-linux.sh, the same on a developer's machine. docs/DEVELOPING.md,
+# "dux in a terminal", has what is built and how, and "Releasing dux for Linux" what has to
+# be set up once.
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
 
+# The token of every job reads the repository and nothing else. One job, `release`, asks for
+# more, and says so itself.
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run before it.
+# A newer push to a pull request or to main replaces the run before it. A run of a tag and a
+# run that was started by hand are never cancelled: a release that is half way must finish
+# or fail on its own.
 concurrency:
-  group: linux-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: linux-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
   # ------------------------------------------------------------------------------------------
-  # Also for a pull request from a fork: there is no secret in this job, its token only
-  # reads, and it uploads nothing.
-  dux:
-    name: dux in a terminal, build and test
-    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-x64' || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+  # Build and test, on the runner as it is (Ubuntu). This is all a pull request runs, also
+  # one from a fork: there is no secret in this job, its token only reads, and it uploads
+  # nothing.
+  test:
+    name: Build and test (${{ matrix.name }})
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            runner: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-x64' || 'ubuntu-24.04' }}
+          - name: arm64
+            runner: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-arm64' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ matrix.runner }}
+    # (On arm64 DuckDB's archive of static libraries has neither httpfs nor fts: the script
+    # builds the two from source there, which takes longer than everything else it does.)
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +85,9 @@ jobs:
 
       # ---- The few tools the script expects on the host (its head lists them). The image
       # has them; should a later one drop any, the packages the script names are installed,
-      # and nothing else ever is.
+      # and nothing else ever is. (libcurl's headers are for httpfs where it is built from
+      # source, which is on arm64. Without them the script fetches Ubuntu's package of them
+      # by itself, from a list of packages that on a runner may be an old one.)
       - name: What the script expects on the host
         run: |
           set -euo pipefail
@@ -65,12 +96,18 @@ jobs:
             command -v "$tool" > /dev/null || MISSING="$MISSING $tool"
           done
           [ -e "/usr/lib/$(uname -m)-linux-gnu/libcurl.so.4" ] || MISSING="$MISSING libcurl.so.4"
+          PACKAGES="build-essential cmake git curl gnupg python3 perl pkg-config unzip tzdata libcurl4"
+          if [ "$(uname -m)" = aarch64 ] && [ ! -f /usr/include/aarch64-linux-gnu/curl/curl.h ]; then
+            MISSING="$MISSING curl.h"
+            PACKAGES="$PACKAGES libcurl4-openssl-dev"
+          fi
           if [ -z "$MISSING" ]; then
             echo "all there"
           else
             echo "::notice::not in the image:$MISSING. Installing the packages scripts/build-linux.sh names."
             sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends build-essential cmake git curl gnupg python3 perl pkg-config unzip tzdata libcurl4
+            # shellcheck disable=SC2086
+            sudo apt-get install -y -q --no-install-recommends $PACKAGES
           fi
 
       # ---- What the build needs, all of it under build/: swift.org's toolchain of the
@@ -118,3 +155,403 @@ jobs:
           # A filter that matches nothing passes: the tests must have been there.
           grep -Eq 'Test run with [1-9][0-9]* tests? in .* passed' "$RUNNER_TEMP/swift-test.log" ||
             { echo "::error::no test ran (TEST_FILTER=$TEST_FILTER)"; exit 1; }
+
+  # ------------------------------------------------------------------------------------------
+  # Nothing is signed until the repository says it is ready for it, with two variables
+  # (Settings > Secrets and variables > Actions > Variables):
+  #
+  #   LINUX_SIGNING_READY=true   the environment `linux-signing` is there and the key reaches
+  #                              it (docs/DEVELOPING.md, "Releasing dux for Linux"). Without
+  #                              it nothing is signed, and so nothing is released.
+  #   LINUX_SIGN_ON_MAIN=true    every push to main is built the way a release is, and
+  #                              signed. Without it a push to main is built and tested, and
+  #                              signing is for "Run workflow" on main and for tags.
+  #
+  # This job only speaks when signing was asked for and is not set up: a notice for
+  # "Run workflow", a failure for a tag, which is a release that then does not happen.
+  # (A job that names an environment that does not exist would make it, without any rule,
+  # and then fail for want of secrets: so the signing job is not started at all.)
+  signing-not-set-up:
+    name: Signing is not set up
+    if: >-
+      ${{ github.repository == 'duckdb/dux'
+      && vars.LINUX_SIGNING_READY != 'true'
+      && ( startsWith(github.ref, 'refs/tags/v')
+           || ( github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ) ) }}
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Say so
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          WHY="The repository variable LINUX_SIGNING_READY is not 'true': nothing is signed. Set up the environment linux-signing and its secret (docs/DEVELOPING.md, \"Releasing dux for Linux\"), then set the variable."
+          echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          case "$REF" in
+            refs/tags/*) echo "::error::$WHY The Linux files of this tag were not released: when signing is set up, run this workflow run again."; exit 1 ;;
+            *) echo "::notice::$WHY The archives of this run are kept with it, unsigned." ;;
+          esac
+
+  # ------------------------------------------------------------------------------------------
+  # Whether this run builds the archives, and what it makes of them. Never for a pull
+  # request. For "Run workflow", wherever it is started; and in the repository the releases
+  # are made in, when signing is set up there, for a tag and (with LINUX_SIGN_ON_MAIN) for
+  # pushes to main. The jobs after this one run when this one passed, and not otherwise.
+  #
+  # A tag is a release, and is checked before anything is built or any secret is used: the
+  # tag is the version of release/release.env, the program says that version too, the commit
+  # is one of main, the notes are written. Anything else is a snapshot: built like a
+  # release, never published.
+  plan:
+    name: What this run makes
+    needs: test
+    if: >-
+      ${{ !cancelled()
+      && github.event_name != 'pull_request'
+      && ( ( startsWith(github.ref, 'refs/tags/v')
+             && github.repository == 'duckdb/dux'
+             && vars.LINUX_SIGNING_READY == 'true' )
+           || ( needs.test.result == 'success'
+                && ( github.event_name == 'workflow_dispatch'
+                     || ( github.repository == 'duckdb/dux'
+                          && github.ref == 'refs/heads/main'
+                          && vars.LINUX_SIGNING_READY == 'true'
+                          && vars.LINUX_SIGN_ON_MAIN == 'true' ) ) ) ) }}
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.what.outputs.mode }}
+      version: ${{ steps.what.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: What this run makes
+        id: what
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          SETTINGS="$(release/load-env.sh)"
+          VERSION="$(printf '%s\n' "$SETTINGS" | sed -n 's/^APP_VERSION=//p')"
+          # The version the program says (`dux --version`), which its archive is named after.
+          PROGRAM="$(sed -n 's/^.*static let version = "\([0-9][0-9.]*\)".*$/\1/p' Sources/DuxTerminal/App/AppEnvironment.swift | head -1)"
+          [[ "$PROGRAM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Sources/DuxTerminal/App/AppEnvironment.swift names no version (static let version = \"X.Y.Z\")"; exit 1; }
+          case "$REF" in
+            refs/tags/v*)
+              [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$REF_NAME is not a release tag (vX.Y.Z)"; exit 1; }
+              if [ "$REF_NAME" != "v$VERSION" ]; then
+                echo "::error::The tag is $REF_NAME, release/release.env of the tagged commit says APP_VERSION=$VERSION. Raise APP_VERSION and APP_BUILD on main first, then tag that commit."
+                exit 1
+              fi
+              if [ "$PROGRAM" != "$VERSION" ]; then
+                echo "::error::Sources/DuxTerminal/App/AppEnvironment.swift says version $PROGRAM, release/release.env says APP_VERSION=$VERSION: a release has one version. Bring the two to the same on main, then tag that commit."
+                exit 1
+              fi
+              git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "::error::The tagged commit is not on main: a release is made from a commit of main."
+                exit 1
+              fi
+              if [ ! -s "release/notes/$VERSION.md" ]; then
+                echo "::error::release/notes/$VERSION.md is missing: the notes of a release are written before its tag."
+                exit 1
+              fi
+              echo "mode=release" >> "$GITHUB_OUTPUT"
+              echo "Release $REF_NAME for Linux: version $VERSION" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              if [ "$PROGRAM" != "$VERSION" ]; then
+                echo "::warning::Sources/DuxTerminal/App/AppEnvironment.swift says version $PROGRAM, release/release.env says APP_VERSION=$VERSION. The archives of this run carry $PROGRAM; a tag is refused until the two are the same."
+              fi
+              echo "mode=snapshot" >> "$GITHUB_OUTPUT"
+              echo "Snapshot of $(git rev-parse --short HEAD) for Linux: version $PROGRAM (not a release)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          esac
+          echo "version=$PROGRAM" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------------------------------
+  # What is released is built here, on its own: from nothing, with no cache restored (every
+  # download is checked against its pin), and in a job that has no secret and no
+  # environment. It hands the archive, unsigned, to the job after it.
+  #
+  # Not on the runner's Ubuntu but in a container of AlmaLinux 9 (the manylinux_2_34 image,
+  # which has the compilers and cmake in it), so that the programs ask for no newer C library
+  # than 2.34: they run on Red Hat's 9 and its kin, Debian 12, Ubuntu 22.04, and what came
+  # after them. Swift is swift.org's toolchain for Red Hat's 9 (scripts/build-linux.sh picks
+  # it there). What a release has over the folder of the job `test`: libcurl is in the
+  # program, like Swift's own libraries (CURL_STATIC, which the script explains);
+  # llama-server, built for every processor of the kind and not for the runner's
+  # (LLAMA_PORTABLE) and without CUDA; and the documentation pack.
+  build:
+    name: Build the archive (${{ matrix.name }})
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The images by their digest: a tag can be moved. (To raise them: the tag of the
+          # day and its digest, for each of the two, from https://quay.io/organization/pypa.)
+          - name: x64
+            runner: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-x64' || 'ubuntu-24.04' }}
+            image: quay.io/pypa/manylinux_2_34_x86_64:2026.12.11-1@sha256:022042a7dbcc4050204697f37ca473b7196606c57946e32d88b04011afec4e8d
+          - name: arm64
+            runner: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-arm64' || 'ubuntu-24.04-arm' }}
+            image: quay.io/pypa/manylinux_2_34_aarch64:2026.12.11-1@sha256:e23618cb8640de1f505de4f7db58c2b0dd6eb5268340c51190d17d33a46d3254
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env:
+      IMAGE: ${{ matrix.image }}
+      CONTAINER: dux-build
+      VERSION: ${{ needs.plan.outputs.version }}
+      ARCHIVE: dux-${{ needs.plan.outputs.version }}-linux-${{ matrix.name }}.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ---- The container stays for the steps after this one, with the checkout in it as
+      # /dux, and with what makes the script build for other machines than this one in its
+      # environment. One package is added to the image: perl, whole (OpenSSL's build is
+      # written in it, and the image has only a part of it).
+      - name: The container
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if docker pull --quiet "$IMAGE"; then break; fi
+            [ "$attempt" != 3 ] || { echo "::error::$IMAGE could not be pulled"; exit 1; }
+            echo "pulling failed, attempt $attempt of 3"
+            sleep $((attempt * 20))
+          done
+          docker run --detach --name "$CONTAINER" --volume "$PWD":/dux --workdir /dux \
+            --env CURL_STATIC=1 --env LLAMA_PORTABLE=1 --env LLAMA_CUDA=off --env JOBS="$(nproc)" \
+            "$IMAGE" sleep infinity
+          docker exec -i "$CONTAINER" bash -s <<'EOF'
+          set -euo pipefail
+          # (The checkout belongs to the runner's user, the container runs as root.)
+          git config --global --add safe.directory '*'
+          dnf install -y -q perl > /dev/null
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          uname -srm
+          echo "C library $(ldd --version | sed -n '1s/.* //p')"
+          cc --version | head -1
+          cmake --version | head -1
+          echo "$(nproc) processors, $(awk '/^MemTotal/ {printf "%.0f GB", $2 / 1048576}' /proc/meminfo) of memory"
+          df -BG --output=avail . | awk 'NR==2 {print $1 " free"}'
+          EOF
+
+      - name: Swift toolchain, DuckDB engine, llama-server, DuckDB client, documentation pack
+        run: docker exec "$CONTAINER" scripts/build-linux.sh toolchain engine llama cli docs
+      - name: dux (release build), and its archive
+        run: |
+          set -euo pipefail
+          docker exec "$CONTAINER" scripts/build-linux.sh dux package
+          ls -l build/linux/dist
+          [ -s "build/linux/dist/$ARCHIVE" ] || { echo "::error::build/linux/dist/$ARCHIVE was not made (the program says another version than $VERSION?)"; exit 1; }
+
+      # ---- From here on, on the runner and not in the container: the archive is unpacked
+      # as somebody who downloaded it would, away from the checkout.
+      #
+      # What the three programs ask of the system they run on: the C library up to 2.34, GNU's
+      # C++ library up to the one of gcc 11 (3.4.29, what Red Hat's 9 has), and nothing else.
+      # No Swift, no libcurl, no OpenSSL, and no folder to look for libraries in but their own.
+      - name: What the programs ask of the system
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "build/linux/dist/$ARCHIVE" -C "$RUNNER_TEMP/unpacked" --no-same-owner
+          cd "$RUNNER_TEMP/unpacked/dux"
+          ALLOWED=" libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 "
+          newest() { objdump -T "$1" | grep -oE "$2_[0-9.]+" | sort -uV | tail -1; }
+          # above <version> <limit>: whether the version is newer than the limit.
+          above() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+          FAILED=0
+          for program in dux llama-server duckdb; do
+            NEEDED="$(objdump -p "$program" | awk '$1 == "NEEDED" {print $2}')"
+            PATHS="$(objdump -p "$program" | awk '$1 == "RUNPATH" || $1 == "RPATH" {print $2}')"
+            GLIBC="$(newest "$program" GLIBC)"; GLIBCXX="$(newest "$program" GLIBCXX)"
+            echo "$program: $(echo $NEEDED); C library ${GLIBC:-none}, C++ library ${GLIBCXX:-none}; looks for libraries in ${PATHS:-no folder of its own}"
+            for library in $NEEDED; do
+              case "$ALLOWED" in
+                *" $library "*) ;;
+                *) echo "::error::$program asks for $library, which a system need not have"; FAILED=1 ;;
+              esac
+            done
+            case "${PATHS:-\$ORIGIN}" in
+              "\$ORIGIN") ;;
+              *) echo "::error::$program looks for libraries in $PATHS"; FAILED=1 ;;
+            esac
+            if [ -n "$GLIBC" ] && above "${GLIBC#GLIBC_}" 2.34; then echo "::error::$program asks for $GLIBC: the release runs with the C library 2.34"; FAILED=1; fi
+            if [ -n "$GLIBCXX" ] && above "${GLIBCXX#GLIBCXX_}" 3.4.29; then echo "::error::$program asks for $GLIBCXX: the release runs with the C++ library of gcc 11 (3.4.29)"; FAILED=1; fi
+          done
+          exit "$FAILED"
+
+      # ---- And they start: on the runner (Ubuntu), and on the oldest system the release is
+      # for, a container of the image the build ran in that has nothing of the build in it.
+      - name: The programs of the archive start
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/unpacked"
+          for part in dux duckdb llama-server engine-source.json Help/shortcuts.md Assistant/duckdb-cheatsheet.md Assistant/docs.duckdb Demo/penguins/penguins.parquet Licenses/LICENSE.txt; do
+            [ -s "dux/$part" ] || { echo "::error::the archive has no dux/$part"; exit 1; }
+          done
+          cat > starts.sh <<'EOF'
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          export HOME="$PWD/home"
+          mkdir -p "$HOME"
+          SAYS="$(dux/dux --version)"
+          echo "$SAYS"
+          [ "$SAYS" = "dux $1" ] || { echo "::error::the program says '$SAYS', the archive is named after $1"; exit 1; }
+          dux/dux --help > /dev/null
+          dux/duckdb -init /dev/null -batch -noheader -list :memory: -c "select 'the client runs: ' || version()"
+          HELPER="$(dux/llama-server --version 2>&1)"
+          echo "llama-server runs: $(printf '%s\n' "$HELPER" | sed -n 1p)"
+          EOF
+          echo "On the runner:"
+          bash starts.sh "$VERSION"
+          echo "In $IMAGE:"
+          docker run --rm --volume "$RUNNER_TEMP/unpacked":/unpacked "$IMAGE" bash /unpacked/starts.sh "$VERSION"
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-linux-unsigned-${{ matrix.name }}
+          path: build/linux/dist/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Remove the container
+        if: always()
+        run: docker rm --force "$CONTAINER" > /dev/null 2>&1 || true
+
+  # ------------------------------------------------------------------------------------------
+  # Sign: a detached GPG signature beside each archive (dux-….tar.gz.asc), which
+  # `gpg --verify dux-….tar.gz.asc dux-….tar.gz` checks. Only in the repository the releases
+  # are made in, for a tag and for main, and when LINUX_SIGNING_READY is 'true'.
+  #
+  # The key is the secret LINUX_PGP_PK of the environment `linux-signing`: the private key,
+  # as `gpg --export-secret-keys <key> | base64` prints it. (It is kept and used the way
+  # DuckDB's Java client keeps and uses the key its Maven artifacts are signed with:
+  # duckdb-java, .github/workflows/Java.yml, MAVEN_PGP_PK.) LINUX_PGP_PASSPHRASE, beside it,
+  # is the key's passphrase, when it has one. With required reviewers on the environment,
+  # somebody has to approve each run of this job before a secret is handed out; with its
+  # branch rule (main, and tags v*), no other branch gets them at all. Nothing is compiled
+  # in this job, nothing of the repository is run in it, and the secrets go to the one step
+  # that signs.
+  sign:
+    name: Sign
+    needs: [plan, build]
+    if: >-
+      ${{ !cancelled()
+      && needs.build.result == 'success'
+      && github.repository == 'duckdb/dux'
+      && vars.LINUX_SIGNING_READY == 'true'
+      && ( startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' ) }}
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    environment: linux-signing
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: The archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dux-linux-unsigned-*
+          merge-multiple: true
+          path: dist
+      # gpg's folder is this job's own, and gpg asks nobody for anything: the passphrase is
+      # in its settings.
+      - name: Sign
+        env:
+          LINUX_PGP_PK: ${{ secrets.LINUX_PGP_PK }}
+          LINUX_PGP_PASSPHRASE: ${{ secrets.LINUX_PGP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          [ -n "$LINUX_PGP_PK" ] || { echo "::error::The secret LINUX_PGP_PK did not reach this job: it belongs to the environment linux-signing (docs/DEVELOPING.md, \"Releasing dux for Linux\")."; exit 1; }
+          for arch in x64 arm64; do
+            [ -s "dist/dux-$VERSION-linux-$arch.tar.gz" ] || { echo "::error::dux-$VERSION-linux-$arch.tar.gz is not there: a release has both"; exit 1; }
+          done
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 -p "$GNUPGHOME"
+          {
+            [ -z "$LINUX_PGP_PASSPHRASE" ] || printf 'passphrase %s\n' "$LINUX_PGP_PASSPHRASE"
+            printf 'pinentry-mode loopback\nno-tty\nbatch\n'
+          } > "$GNUPGHOME/gpg.conf"
+          printf '%s' "$LINUX_PGP_PK" | base64 -d > "$RUNNER_TEMP/pgp_key"
+          gpg --batch --import "$RUNNER_TEMP/pgp_key"
+          rm -f "$RUNNER_TEMP/pgp_key"
+          for arch in x64 arm64; do
+            FILE="dist/dux-$VERSION-linux-$arch.tar.gz"
+            gpg --sign -ab "$FILE"
+            gpg --verify "$FILE.asc" "$FILE"
+          done
+      - name: What was made
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          KEYS="$(gpg --batch --with-colons --list-secret-keys)"
+          SIGNER="$(printf '%s\n' "$KEYS" | awk -F: '$1 == "fpr" {print $10; exit}')"
+          NAME="$(printf '%s\n' "$KEYS" | awk -F: '$1 == "uid" {print $10; exit}')"
+          {
+            echo "### dux $VERSION for Linux$([ "$MODE" = release ] || echo ", snapshot: not a release")"
+            echo
+            echo "commit \`$COMMIT\`, signed with the key \`$SIGNER\` ($NAME)"
+            echo
+            echo "| file | bytes | sha256 |"
+            echo "|---|---:|---|"
+            for file in dist/dux-"$VERSION"-linux-*.tar.gz dist/dux-"$VERSION"-linux-*.tar.gz.asc; do
+              echo "| $(basename "$file") | $(stat -c %s "$file") | \`$(sha256sum "$file" | awk '{print $1}')\` |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # Always, also when a step before failed or the run was cancelled.
+      - name: Remove the key
+        if: always()
+        run: |
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpgconf --kill all > /dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/pgp_key"
+      # The signed files, kept with the run. For a tag this is what the next job publishes.
+      - name: Keep the signed files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-linux-${{ needs.plan.outputs.mode }}-${{ needs.plan.outputs.version }}
+          path: |
+            dist/dux-*-linux-*.tar.gz
+            dist/dux-*-linux-*.tar.gz.asc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  # ------------------------------------------------------------------------------------------
+  # Publish, for a tag only. The one job that may write to the repository, and it holds no
+  # signing secret: it takes the files the job before it signed and puts them on the GitHub
+  # release of the tag (release/publish-github-linux.sh). The macOS and the Windows workflow
+  # publish on the same release; any of the three may be there first.
+  release:
+    name: Release
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.plan.outputs.mode == 'release' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'duckdb/dux' }}
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The signed files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dux-linux-release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish on the release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: release/publish-github-linux.sh dist
