@@ -1,0 +1,95 @@
+# The SQL editor, with a real pointer and real keys: what is typed is coloured and laid out as it is typed,
+# brackets come in pairs, Run runs the statement the cursor is in, Run All all of them, the statements that
+# were run are marked, an error is marked where it is, and the commands for formatting, comments, finding and
+# the size of the letters do what they say.
+size 1200 800
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+# Typed in lower case on one line; the editor writes it as DuckDB's formatter does (the Mac's does the same).
+type create table towns as select * from '{data}/cities.csv';
+key Enter
+type select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+wait Sql.Editor 5 (?s)^CREATE TABLE towns AS\r\s*SELECT \*\r\s*FROM '.*cities.csv';\rSELECT city, upper\(country\) AS land, population\rFROM towns\rWHERE population > 400000\rORDER BY population DESC;$
+wait Sql.EditorPaint 5 keyword 1\d string 1 number 1 comment 0 function 1 theme light
+# Nothing was run yet: the statement that makes a table has a hollow mark, and the query below needs it.
+wait Sql.RunMarks 5 ^1:needed$
+# Ctrl+Enter runs the statement the cursor is in: the query, whose table is not there yet.
+key Ctrl+Enter
+wait Sql.Error 20 Catalog Error
+wait Sql.EditorError 5 Table with name towns does not exist
+shot editor-error-light
+# Ctrl+Shift+Enter runs all of them, from the top.
+key Ctrl+Shift+Enter
+wait Sql.Status 30 ^Run · 5 rows · 3 columns
+wait Sql.RunMarks 5 ^1:run$
+rows Sql.Grid 5
+shot editor-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot editor-dark
+theme light
+clickat Sql.Editor
+focused Sql.Editor
+# What is selected is where the letters are (a picture, to look at).
+select Sql.Editor 54 4
+shot editor-selection-light
+# A bracket brings its partner, and the closing one is typed over.
+key Ctrl+End
+key Enter
+type select (1 + 2) * 3 as n;
+wait Sql.Editor 5 (?s)SELECT \(1 \+ 2\) \* 3 AS n;$
+key F5
+wait Sql.Status 30 ^Run · 1 row · 1 column
+# Ctrl+/ makes the line a comment and a line again.
+key Ctrl+Slash
+wait Sql.Editor 5 (?s)\r-- SELECT \(1 \+ 2\) \* 3 AS n;$
+key Ctrl+Slash
+wait Sql.Editor 5 (?s)\rSELECT \(1 \+ 2\) \* 3 AS n;$
+# Pasted statements are laid out; Ctrl+Z takes the layout back, and once more the paste.
+key Ctrl+End
+key Enter
+paste select city,country from towns where founded>1000;
+wait Sql.Editor 5 (?s)\rSELECT city, country\rFROM towns\rWHERE founded > 1000;$
+key Ctrl+Z
+wait Sql.Editor 5 (?s)\rselect city,country from towns where founded>1000;$
+# Format SQL (Ctrl+Shift+F) does it on demand, as one step.
+key Ctrl+Shift+F
+wait Sql.Editor 5 (?s)\rSELECT city, country\rFROM towns\rWHERE founded > 1000;$
+# Find (Ctrl+F): the places are counted and stepped through.
+key Ctrl+F
+focused Sql.Find
+type select
+wait Sql.FindCount 5 ^4 found$
+key Enter
+wait Sql.FindCount 5 of 4$
+shot editor-find-light
+key Escape
+focused Sql.Editor
+# Larger and smaller letters (Ctrl+Plus, Ctrl+Minus, Ctrl+0).
+key Ctrl+Plus
+key Ctrl+Plus
+wait Sql.EditorPaint 5 size 16
+shot editor-larger-light
+key Ctrl+0
+wait Sql.EditorPaint 5 size 14
+# Format All SQL (Shift+Alt+F) lays out what a taken-back paste left as it was.
+key Ctrl+End
+key Enter
+paste select 2 as two;
+wait Sql.Editor 5 (?s)\rSELECT 2 AS two;$
+key Ctrl+Z
+wait Sql.Editor 5 (?s)\rselect 2 as two;$
+key Shift+Alt+F
+wait Sql.Editor 5 (?s)\rSELECT 2 AS two;$
+# The Format button's menu says when the editor formats by itself: with "only with Format SQL" nothing moves.
+clickat Sql.Format
+screen editor-format-menu
+clickat Sql.FormatNever
+clickat Sql.Editor
+key Ctrl+End
+key Enter
+type select 3 as three;
+wait Sql.Editor 5 (?s)\rselect 3 as three;$
+clickat Sql.Format
+clickat Sql.FormatWhileTyping

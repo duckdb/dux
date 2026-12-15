@@ -1,0 +1,31 @@
+# After the scene before: the sidebar is hidden as it was left, and as wide as it was dragged when it is shown.
+size 1200 800
+mode SQL
+wait Sql.Editor 20 .*
+gone Sidebar.Tree
+wait Sidebar.Toggle 5 ^Show Sidebar$
+clickat Sidebar.Toggle
+wait Sidebar.Tree 5 Databases
+width Sidebar.Tree 330 346
+# In Ask the sidebar is there too.
+mode Ask
+wait Sidebar.Item.shop.main.orders 5 Table orders
+shot sidebar-ask-light
+# A small window (1024 by 768), and one as small as a window of 1280 by 960 is at a scale of 200 %: the
+# question's field, the start page's button and the sidebar's button stay in it.
+size 1024 768
+inside Ask.Input
+inside Ask.Send
+inside Ask.Start.Open
+inside Sidebar.Toggle
+shot small-1024-ask-light
+mode SQL
+inside Sql.Run
+shot small-1024-sql-light
+size 640 480
+mode Ask
+inside Ask.Input
+inside Ask.Send
+inside Ask.Start.Open
+inside Sidebar.Toggle
+shot small-640-ask-light

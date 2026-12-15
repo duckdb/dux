@@ -78,9 +78,14 @@ private final class Session: @unchecked Sendable {
 
     func type(_ text: String) { process.write(Array(text.utf8)) }
 
+    /// Seconds a test waits, at most, for a program to print or to end when it does not say how long: ten on a machine
+    /// that is free, a minute with DUCKDB_APP_TESTS_LOADED=1 (a machine that is busy or small, as a hosted runner's
+    /// three cores with many tests side by side: a shell that takes milliseconds took more than ten seconds there).
+    static let patience: Double = ProcessInfo.processInfo.environment["DUCKDB_APP_TESTS_LOADED"] == "1" ? 60 : 10
+
     /// Waits (up to `seconds`) until what was printed since `mark` contains `text`.
     @discardableResult
-    func expect(_ text: String, since mark: Int = 0, within seconds: Double = 10) -> Bool {
+    func expect(_ text: String, since mark: Int = 0, within seconds: Double = Session.patience) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if output(since: mark).contains(text) { return true }
@@ -89,7 +94,7 @@ private final class Session: @unchecked Sendable {
         return output(since: mark).contains(text)
     }
 
-    func waitForEnd(within seconds: Double = 10) -> PtyProcess.Ending? {
+    func waitForEnd(within seconds: Double = Session.patience) -> PtyProcess.Ending? {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if let ending { return ending }

@@ -44,7 +44,16 @@ A result is a grid. Rows are read as you scroll, so a large result opens at once
 - Click a value marked with a chevron to expand or collapse it in the grid. Expand a field or array element to see the next level. This works for JSON, VARIANT, STRUCT, LIST, ARRAY, MAP and UNION. You can also move through the fields with the up and down arrows and press Space to expand or collapse a branch; the right arrow expands and the left arrow collapses. Hold Option while you click or press the right arrow to expand every level at once.
 - A value that is not expanded is shown in short: its first fields or elements, with `…` for what is left out. A long list shows its first 50 elements; click the "… more" line under them for the next 200.
 - What you expanded stays with its row when you sort the result. A new run starts collapsed.
+- A GEOMETRY value is shown as a small sketch of its shape with a short label that says its kind and how many points or parts it has. Click the chevron or the sketch to show the shape on a map under its row; click again to hide it. Drag the map to move it, pinch or scroll with ⌘ held to zoom, and drag its lower edge to make it higher. The button at the right of the map's buttons opens it in a window of its own. The map is part of DUX and needs no network. See [Geometries on a map](help:editor#geometry).
 - Right-click a cell and choose {{ui:Inspect Value}} to open its inspector. Select a field or element and click {{ui:Copy path}} to copy its DuckDB expression.
+
+### Geometries on a map {#geometry}
+
+- Select several geometry cells, or whole rows, right-click and choose {{ui:Show on Map}} to see all of them on one map in a window. Up to {{map.cells}} cells are shown.
+- BLOB columns that hold WKB, and text columns that hold WKT or WKB as hexadecimal digits, are recognised from their first rows and shown the same way.
+- The map shows countries, states and provinces, lakes, rivers and cities. A column whose coordinate system is not longitude and latitude, for example `GEOMETRY('EPSG:28992')`, is shown on a plain grid in its own units, with a line that says why: DUX does not reproject.
+- With the keyboard: the right arrow shows the map of the selected geometry, the left arrow hides it, and Space does either. Click the map to give it the keyboard: + and − zoom, the arrows move, 0 fits the shape again, and Esc goes back to the grid.
+- Copying a geometry cell copies its text, as DuckDB writes it.
 
 To get a whole result out as a file, write it with SQL:
 

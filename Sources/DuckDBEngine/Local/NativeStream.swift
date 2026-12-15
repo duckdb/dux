@@ -13,6 +13,10 @@ struct NativeColumnType {
     var castFirst: String?
     /// The type's name for the user when it is not `sql`: the name of a type the store keeps as text.
     var display: String?
+    /// For a GEOMETRY: the coordinate system of the type, as DuckDB gives it (an identifier
+    /// like OGC:CRS84, or a definition in full); `nil` when the type has none. The store's
+    /// column is a plain GEOMETRY, so this is where the system stays known.
+    var crs: String?
 }
 
 enum NativeType {
@@ -82,7 +86,10 @@ enum NativeType {
         case DUCKDB_TYPE_TIME_NS: return known("TIME_NS")
         case DUCKDB_TYPE_TIMESTAMP_TZ_NS: return known("TIMESTAMPTZ_NS")
         case DUCKDB_TYPE_VARIANT: return known("VARIANT")
-        case DUCKDB_TYPE_GEOMETRY: return known("GEOMETRY")
+        case DUCKDB_TYPE_GEOMETRY:
+            var geometry = known("GEOMETRY")
+            if let crs = take(duckdb_geometry_type_get_crs(type)), !crs.isEmpty { geometry.crs = crs }
+            return geometry
         case DUCKDB_TYPE_DECIMAL: return known("DECIMAL(\(duckdb_decimal_width(type)),\(duckdb_decimal_scale(type)))")
         // What a table makes of a column that is only ever NULL.
         case DUCKDB_TYPE_SQLNULL: return known("\"NULL\"")
@@ -205,7 +212,7 @@ extension NativeConnection {
                 }
                 if duckdb_pending_execution_is_finished(state) { break }
                 // Nothing for this thread to do right now (the worker threads are busy): do not spin.
-                if state == DUCKDB_PENDING_NO_TASKS_AVAILABLE { usleep(500) }
+                if state == DUCKDB_PENDING_NO_TASKS_AVAILABLE { pause(microseconds: 500) }
             }
             var result = duckdb_result()
             defer { duckdb_destroy_result(&result) }

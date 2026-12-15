@@ -353,6 +353,7 @@ public final class CompletionController {
             let next = whole.character(at: cursor)
             if insert.hasSuffix("("), next == 0x28 { insert.removeLast() }
             if insert.hasSuffix(" "), next == 0x20 { insert.removeLast() }
+            if item.suggestion.kind == .file, insert.hasSuffix("'"), next == 0x27 { insert.removeLast() }      // the quote the opening one brought
         }
         if item.suggestion.kind == .directory, !insert.hasSuffix("/") { insert += "/" }
         history.record(item.suggestion)

@@ -17,7 +17,7 @@ public struct TextEdit: Equatable, Sendable {
 
     /// The text after the change (for tests and previews).
     public func applied(to text: String) -> String {
-        (text as NSString).replacingCharacters(in: range, with: replacement)
+        (text as NSString).replacingUnits(in: range, with: replacement)
     }
 }
 

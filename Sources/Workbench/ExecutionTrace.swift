@@ -109,7 +109,13 @@ public enum OperatorTree {
     static let knownKeys = ["Table", "Function", "Join Type", "Conditions", "Filters", "Groups", "Aggregates", "Order By", "Projections"]
 
     /// The most levels of a plan that are shown and worked on: what is below is one operator of this name.
+    /// (Fewer on Windows, where a thread has 1 MB of stack and not the 8 MB of a Mac's main thread: the rows and
+    /// the graph are made by going down the plan, and 400 levels of that did not fit there.)
+    #if os(Windows)
+    public static let deepest = 120
+    #else
     public static let deepest = 400
+    #endif
     public static let moreName = "MORE_OPERATORS"
 
     /// The plan with at most `limit` levels: under an operator at the last level stands one that says how many are

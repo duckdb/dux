@@ -119,11 +119,21 @@ public enum AskCommand {
             var options = InstanceOptions(readOnly: database != nil)
             options.autoinstallExtensions = false
             options.extensionDirectory = scratch.appendingPathComponent("extensions")
+            var packOptions = InstanceOptions()
+            #if os(Windows)
+            // DuckDB's library for Windows has no httpfs and no fts in it (on a Mac and on Linux they
+            // are part of the program): the build put them beside the program, and they are loaded
+            // from there on first use. A run installs nothing.
+            if let installed = LlamaRuntime.installedExtensions(environment: environment) {
+                options.extensionDirectory = installed
+                packOptions.extensionDirectory = installed
+            }
+            #endif
             let instance = try await engine.open(database.map { .file(URL(fileURLWithPath: $0)) } ?? .memory, options: options)
             let conversation = AskConversationModel()
             conversation.assistant = runtime.assistant
             if let pack = LlamaRuntime.docsPack(environment: environment) {
-                conversation.knowledge = KnowledgePack(engine: engine, file: pack)
+                conversation.knowledge = KnowledgePack(engine: engine, file: pack, options: packOptions)
                 print("documentation: \(pack.path)")
             }
             conversation.model = { entry }

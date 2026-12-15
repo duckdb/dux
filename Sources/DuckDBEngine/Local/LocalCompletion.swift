@@ -236,6 +236,9 @@ final class LocalCompletion: Completion, @unchecked Sendable {
                 let lower = !prefix.isEmpty && prefix == prefix.lowercased()
                 let word = lower ? label.lowercased() : label.uppercased()
                 add(Suggestion(kind: .keyword, label: word, insertText: word + space, replace: replace))
+            case .file:
+                // The engine closes the path's quote behind a file: it is shown by its name.
+                add(Suggestion(kind: .file, label: label.hasSuffix("'") ? String(label.dropLast()) : label, insertText: label, replace: replace))
             default:
                 add(Suggestion(kind: kind, label: label, insertText: label + space, replace: replace))
             }
@@ -245,7 +248,8 @@ final class LocalCompletion: Completion, @unchecked Sendable {
     }
 
     private static func kind(_ name: String) -> SuggestionKind {
-        switch name.replacingOccurrences(of: "SUGGEST_", with: "").replacingOccurrences(of: "_NAME", with: "").lowercased() {
+        // The engine writes these in either case ("SUGGEST_KEYWORD", "file_name").
+        switch name.lowercased().replacingOccurrences(of: "suggest_", with: "").replacingOccurrences(of: "_name", with: "") {
         case "keyword": return .keyword
         case "table": return .table
         case "column": return .column

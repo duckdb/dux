@@ -30,7 +30,7 @@ final class AskStartPageView: NSStackView {
     private(set) var recentCountForShots = 0
 
     init(hasData: Bool, recents: [RecentItem], sample: AskSample?, suggestions: [String], appName: String) {
-        let open = NSButton(title: "Open…", target: nil, action: nil)
+        let open = NSButton(title: AskStart.openTitle, target: nil, action: nil)
         dropArea = StartDropAreaView(open: open)
         self.sample = hasData ? nil : sample
         questions = suggestions
@@ -40,13 +40,13 @@ final class AskStartPageView: NSStackView {
         spacing = 12
         translatesAutoresizingMaskIntoConstraints = false
 
-        let heading = WorkbenchTheme.label("Tell me about my data", size: 22, weight: .semibold)
+        let heading = WorkbenchTheme.label(AskStart.heading, size: 22, weight: .semibold)
         addArrangedSubview(heading)
         // Beside the heading, outside the stack's own arrangement: the page is as tall and as wide as without it.
         let help = HelpButton(.askStart)
         addSubview(help)
         NSLayoutConstraint.activate([help.leadingAnchor.constraint(equalTo: heading.trailingAnchor, constant: 8), help.centerYAnchor.constraint(equalTo: heading.centerYAnchor, constant: 1)])
-        let words = "Ask questions about your data, in plain language. Your data and questions never leave this computer. Or just ask how something works in DuckDB."
+        let words = AskStart.words
         let subtitle = AskTheme.label(AskTheme.attributed([.text(words)], color: .secondaryLabelColor), selectable: false)
         subtitle.alignment = .center
         addArrangedSubview(subtitle)
@@ -141,8 +141,8 @@ final class StartDropAreaView: NSView {
             (words.superview as? NSStackView)?.setCustomSpacing(showsKinds ? 5 : 14, after: words)
         }
     }
-    private let words = WorkbenchTheme.label("Drop files or folders here", size: 14, color: .secondaryLabelColor)
-    private let kinds = WorkbenchTheme.label("CSV, Parquet, JSON, Excel, archives, DuckDB databases", size: 11.5, color: .tertiaryLabelColor)
+    private let words = WorkbenchTheme.label(AskStart.dropWords, size: 14, color: .secondaryLabelColor)
+    private let kinds = WorkbenchTheme.label(AskStart.dropKinds, size: 11.5, color: .tertiaryLabelColor)
     private let symbol = NSImageView(image: WorkbenchTheme.symbol("square.and.arrow.down", "Drop", size: 26, weight: .light))
 
     init(open: NSButton) {

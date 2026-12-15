@@ -97,11 +97,16 @@ public struct OpenPlan: Equatable, Sendable {
     /// What the window that comes forward says when a file was asked for that it has already, but not as the
     /// database it is named after: attached to it, or its own database under another of the file's names.
     public static func noteForFileHeld(name: String, windowFile: URL?, asked: URL) -> String {
+        #if os(Windows)
+        // (Foundation has no number of a file there.)
+        func identity(_ url: URL?) -> String? { url.flatMap { LocalEngine.identity(of: $0.path) } }
+        #else
         func identity(_ url: URL?) -> [NSNumber]? {
             guard let url, let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                   let volume = attributes[.systemNumber] as? NSNumber, let file = attributes[.systemFileNumber] as? NSNumber else { return nil }
             return [volume, file]
         }
+        #endif
         if let mine = identity(windowFile), mine == identity(asked) { return "“\(name)” is another name of the file this window has open." }
         return "“\(name)” is attached to this window’s database."
     }

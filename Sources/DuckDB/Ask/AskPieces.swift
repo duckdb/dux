@@ -254,7 +254,7 @@ final class ProseView: NSStackView {
         case .code(let language, let text):
             let box = CodeBoxView(syntax: syntax)
             // (An example the model wrote as a bare SELECT * FROM is drawn FROM-first, like the statements it runs.)
-            box.show(AskSQL.idiomaticBlock(text, language: language, syntax: syntax), isSQL: language?.lowercased() != "text" && language?.lowercased() != "sh")
+            box.show(AskSQL.idiomaticBlock(text, language: language, syntax: syntax), isSQL: AskSQL.isSQL(language: language))
             return box
         case .list(let ordered, let items, let start):
             let rows = items.enumerated().map { index, item -> NSView in

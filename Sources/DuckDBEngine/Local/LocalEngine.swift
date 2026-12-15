@@ -91,12 +91,13 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     /// Every instance that is open, with or without a file.
-    private var everyInstance: [WeakInstance] = []
+    private var everyInstance: [ObjectIdentifier: WeakInstance] = [:]
+    /// An instance is going (its `deinit`): it leaves the list itself. Nobody looks through the list for the ones
+    /// that are gone: looking at a weak reference holds the instance for that moment, and an instance that its
+    /// owner let go of in that moment would be taken down by whoever looked, with this lock held.
+    func forgetInstance(_ id: ObjectIdentifier) { lock.withLock { everyInstance[id] = nil } }
     func openInstances() -> [LocalInstance] {
-        lock.withLock {
-            everyInstance.removeAll { $0.instance == nil }
-            return everyInstance.compactMap { $0.instance }
-        }
+        lock.withLock { everyInstance.values.compactMap { $0.instance } }
     }
 
     public func shutdown() async {
@@ -139,9 +140,24 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     /// One spelling per file: symbolic links resolved, also for a file that does not exist yet.
+    /// On Windows with the drive's letter as a capital: "c:" and "C:" are one drive.
     static func key(_ file: URL) -> String {
         let directory = file.deletingLastPathComponent().resolvingSymlinksInPath()
-        return directory.appendingPathComponent(file.lastPathComponent).resolvingSymlinksInPath().standardizedFileURL.path
+        return withCapitalDrive(directory.appendingPathComponent(file.lastPathComponent).resolvingSymlinksInPath().standardizedFileURL.path)
+    }
+
+    /// A path that begins with a drive ("c:/data", "c:\data"), with that letter as a capital. On Windows; elsewhere the path as it is.
+    static func withCapitalDrive(_ path: String, windows: Bool = isWindows) -> String {
+        let start = Array(path.unicodeScalars.prefix(2))
+        guard windows, start.count == 2, start[1] == ":", ("a"..."z").contains(start[0]) else { return path }
+        return String(start[0]).uppercased() + path.dropFirst()
+    }
+    static var isWindows: Bool {
+        #if os(Windows)
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// The names of the databases of the instances that are open, lower case.
@@ -162,10 +178,14 @@ public final class LocalEngine: Engine, @unchecked Sendable {
 
     /// Which file a path is on its volume, whatever it is called: a file has one of these and may have several
     /// names (hard links). `nil` for a file that is not there.
-    static func identity(of path: String) -> String? {
+    public static func identity(of path: String) -> String? {
+        #if os(Windows)
+        return FileFacts.identity(path)
+        #else
         var status = stat()
         guard stat(path, &status) == 0 else { return nil }
         return "\(status.st_dev):\(status.st_ino)"
+        #endif
     }
 
     /// The instances that have the file, as their own database or attached: under this path, or under another
@@ -214,22 +234,40 @@ public final class LocalEngine: Engine, @unchecked Sendable {
         defer { lock.withLock { opening -= 1; if let key { _ = reserved.remove(key) } } }
         let configuration = self.configuration
         let syntax = localSyntax
-        let instance: LocalInstance = try await withCheckedThrowingContinuation { continuation in
+        // The thread that opens the instance puts it into `made` and only then says that it is done: it has no
+        // reference of its own left when the caller goes on. (Handed over through the continuation, the instance
+        // was still held by that thread for the moment after it had woken the caller, and a caller that let go of
+        // the instance at once found it alive: "the instance was let go of" was then not true yet.)
+        let made = Opened()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 // Known to the exit handler from the moment it exists: the handler waits for an
                 // opening that is under way, and then finds the instance among the ones to halt.
-                continuation.resume(with: Result { try ExitGuard.shared.during {
+                made.put(Result { try ExitGuard.shared.during {
                     let instance = try LocalInstance(engine: self, location: location, path: key, options: options, configuration: configuration, syntax: syntax)
                     ExitGuard.shared.watch(instance)
                     return instance
                 } })
+                continuation.resume()
             }
         }
+        let instance = try made.take()
         lock.withLock {
             if let key { instances[key] = WeakInstance(instance: instance) }
-            everyInstance.append(WeakInstance(instance: instance))
+            everyInstance[ObjectIdentifier(instance)] = WeakInstance(instance: instance)
         }
         return instance
+    }
+    /// What an opening made, from the thread that made it to the caller of `open`.
+    private final class Opened: @unchecked Sendable {
+        private let lock = NSLock()
+        private var result: Result<LocalInstance, Error>?
+        func put(_ result: Result<LocalInstance, Error>) { lock.withLock { self.result = result } }
+        func take() throws -> LocalInstance {
+            let result: Result<LocalInstance, Error>? = lock.withLock { defer { self.result = nil }; return self.result }
+            guard let result else { throw EngineError.closed }
+            return try result.get()
+        }
     }
     private var reserved: Set<String> = []
     /// Calls of `open` that have not returned yet: `shutdown` waits for them.
@@ -599,9 +637,9 @@ final class LocalInstance: Instance, @unchecked Sendable {
     var sourceFingerprint: String? {
         guard let path else { return nil }
         return [path, path + ".wal"].map { file -> String in
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: file) else { return "-" }
-            let size = (attributes[.size] as? Int) ?? 0
-            let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            guard let attributes = FileFacts.attributes(file) else { return "-" }
+            let size = attributes.size ?? 0
+            let modified = attributes.modified?.timeIntervalSince1970 ?? 0
             return "\(size)@\(String(format: "%.3f", modified))"
         }.joined(separator: "/")
     }
@@ -712,7 +750,7 @@ final class LocalInstance: Instance, @unchecked Sendable {
 
     /// The size of the store's file and its write-ahead log right now.
     var storeFileBytes: Int {
-        ["", ".wal"].reduce(0) { $0 + (((try? FileManager.default.attributesOfItem(atPath: storeFile.path + $1))?[.size] as? Int) ?? 0) }
+        ["", ".wal"].reduce(0) { $0 + (FileFacts.size(storeFile.path + $1) ?? 0) }
     }
     /// Free bytes on the volume of the result store.
     var freeDiskSpace: Int {
@@ -722,7 +760,7 @@ final class LocalInstance: Instance, @unchecked Sendable {
     var resultStoreByteSize: Int {
         var total = 0
         for suffix in ["", ".wal"] {
-            if let size = (try? FileManager.default.attributesOfItem(atPath: storeFile.path + suffix))?[.size] as? Int { total += size }
+            if let size = FileFacts.size(storeFile.path + suffix) { total += size }
         }
         return total
     }
@@ -811,6 +849,8 @@ final class LocalInstance: Instance, @unchecked Sendable {
     }
 
     deinit {
+        ExitGuard.shared.forget(ObjectIdentifier(self))
+        engine?.forgetInstance(ObjectIdentifier(self))
         // Not closed by its owner: release what can be released without waiting. (Not while
         // the process is leaving: the handler has halted the instance, and nothing is freed then.)
         if !closed, ExitGuard.shared.begin() {
@@ -996,7 +1036,9 @@ final class LocalCatalog: Catalog, @unchecked Sendable {
 final class ExitGuard: @unchecked Sendable {
     static let shared = ExitGuard()
     private let lock = NSLock()
-    private var instances: [() -> LocalInstance?] = []
+    private var instances: [ObjectIdentifier: () -> LocalInstance?] = [:]
+    /// An instance is going (its `deinit`): it leaves the list itself (see `LocalEngine.forgetInstance`).
+    func forget(_ id: ObjectIdentifier) { lock.withLock { instances[id] = nil } }
     private var syntaxes: [() -> LocalSyntax?] = []
     private var uses = 0
 
@@ -1019,8 +1061,7 @@ final class ExitGuard: @unchecked Sendable {
     }
     func watch(_ instance: LocalInstance) {
         lock.withLock {
-            instances.removeAll { $0() == nil }
-            instances.append { [weak instance] in instance }
+            instances[ObjectIdentifier(instance)] = { [weak instance] in instance }
             install()
         }
         // Opened while the process was already leaving (the handler gave up waiting for it):
@@ -1097,7 +1138,7 @@ final class ExitGuard: @unchecked Sendable {
         let depth = thread.threadDictionary[ExitGuard.depthKey] as? Int ?? 0
         if depth == 0, !begin() {
             // The process is on its way out; this thread has nothing left to do in it.
-            while true { sleep(1_000) }
+            while true { Thread.sleep(forTimeInterval: 1_000) }
         }
         thread.threadDictionary[ExitGuard.depthKey] = depth + 1
         defer {
@@ -1126,7 +1167,7 @@ final class ExitGuard: @unchecked Sendable {
         let until = Date(timeIntervalSinceNow: seconds)
         while working > 0, gate.wait(until: until) {}
         gate.unlock()
-        let (open, parsers) = lock.withLock { (instances.compactMap { $0() }, syntaxes.compactMap { $0() }) }
+        let (open, parsers) = lock.withLock { (instances.values.compactMap { $0() }, syntaxes.compactMap { $0() }) }
         for instance in open { instance.closeForExit(deadline: deadline) }
         for syntax in parsers { syntax.holdForExit(deadline: deadline) }
     }

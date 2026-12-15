@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The tests of the part of DUX for Windows that looks for updates: a program that runs them and says what
+       failed (scripts\build-windows.ps1 test-updates). No packages and no test framework: .NET alone. It is
+       built from the app's own files (Windows\DUX\Updates, the part without the window) and the feed tool's. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Dux.Tests</RootNamespace>
+    <AssemblyName>dux-tests</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- (The app is for Windows only; so is what is tested of it.) -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\DUX\Updates\UpdateFeed.cs" Link="UpdateFeed.cs" />
+    <Compile Include="..\DUX\Updates\Updater.cs" Link="Updater.cs" />
+    <Compile Include="..\UpdateFeed\FeedWriter.cs" Link="FeedWriter.cs" />
+    <Compile Include="..\UpdateFeed\LocalServer.cs" Link="LocalServer.cs" />
+  </ItemGroup>
+</Project>

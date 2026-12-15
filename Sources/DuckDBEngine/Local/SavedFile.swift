@@ -13,7 +13,12 @@ enum SavedFile {
     /// there is no such file). Only another process is ever named: the locks of this one are its own, and
     /// which files this one has open the engine knows. To be asked only of a file that no instance of this
     /// process has: closing the descriptor this looks through lets go of every such lock the process holds on it.
-    static func holder(of file: URL) -> pid_t? {
+    /// (Windows has no such lock to ask about and does not say who has a file open: there the answer is 0, "a
+    /// process", when the file is open for writing anywhere, which is how DuckDB has a database it may write.)
+    static func holder(of file: URL) -> Int32? {
+        #if os(Windows)
+        return FileFacts.isOpenForWriting(file.path) ? 0 : nil
+        #else
         let descriptor = open(file.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
@@ -23,6 +28,7 @@ enum SavedFile {
         probe.l_whence = Int16(SEEK_SET)
         guard fcntl(descriptor, F_GETLK, &probe) == 0, probe.l_type != Int16(F_UNLCK) else { return nil }
         return probe.l_pid
+        #endif
     }
 
     /// `staging` into the place of `destination`, in one step: what was there is there until the new file is,
@@ -34,13 +40,20 @@ enum SavedFile {
         let manager = FileManager.default
         let log = destination.path + ".wal", newLog = staging.path + ".wal"
         let aside = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).replaced.wal").path
-        let hadLog = manager.fileExists(atPath: log), hasLog = manager.fileExists(atPath: newLog)
+        let hadLog = FileFacts.exists(log), hasLog = FileFacts.exists(newLog)
         if hadLog { try manager.moveItem(atPath: log, toPath: aside) }
         var placedLog = false
         do {
             if lock.withLock({ failing.contains(destination.path) }) { throw CocoaError(.fileWriteUnknown) }
             if hasLog { try manager.moveItem(atPath: newLog, toPath: log); placedLog = true }
+            #if os(Windows)
+            // (A file that a program has open and does not share for removal cannot be replaced there.)
+            if let code = FileFacts.move(staging.path, replacing: destination.path) {
+                throw EngineError.failed("\(destination.lastPathComponent) could not be replaced: it is open in a program, or may not be changed. (Windows error \(code))")
+            }
+            #else
             guard rename(staging.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            #endif
         } catch {
             if placedLog { try? manager.moveItem(atPath: log, toPath: newLog) }
             if hadLog { try? manager.moveItem(atPath: aside, toPath: log) }

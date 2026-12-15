@@ -1,0 +1,21 @@
+# With a real pointer and real keys (as the system sees a mouse and a keyboard), not through the interface of
+# screen readers: a click puts the keyboard into the editor and into the terminal, and what is typed arrives.
+# The window is small enough to be whole on any screen.
+size 780 560
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+type SELECT 'typed' || ' by hand' AS proof;
+clickat Sql.Run
+wait Sql.Status 20 ^Run · 1 row
+rows Sql.Grid 1
+shot real-input-sql
+mode Terminal
+wait Terminal.Screen 30 D 
+clickat Terminal.Screen
+focused Terminal.Screen
+type SELECT upper('real') || ' keys' AS proof;
+key Enter
+wait Terminal.Screen 20 REAL keys
+focused Terminal.Screen
+shot real-input-terminal

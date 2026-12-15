@@ -335,7 +335,8 @@ private func cells(_ handle: ResultHandle?, rows: Int = 5) async -> [[String?]] 
         _ = outcome
         // (QA-18: a text of a preview is cut at 1 MiB, so this one is 200 MiB and done in time. What DuckDB cannot do is
         // stop inside a chunk: a preview whose chunk is expensive for another reason still runs that chunk to its end.)
-        #expect(seconds < TestTiming.bound(1.5), "took \(seconds) s")
+        // (On Windows that one chunk takes longer: 3.2 s were measured on sixteen cores that had nothing else to do.)
+        #expect(seconds < TestTiming.bound(OnWindows.isIt ? 6 : 1.5), "took \(seconds) s")
         await instance.close()
     }
 

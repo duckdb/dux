@@ -22,6 +22,8 @@ extern "C" {
 #endif
 // Every statically linked extension has duckdb_extension_<name>_describe; it is registered with
 // duckdb_register_static_extension before the first database is opened.
+// (On Windows the engine is DuckDB's shared library, duckdb.dll, which registers what is in it
+// itself: these are only declared there and never called. See Native.swift.)
 int32_t duckdb_extension_core_functions_describe(duckdb_extension_descriptor *);
 int32_t duckdb_extension_autocomplete_describe(duckdb_extension_descriptor *);
 int32_t duckdb_extension_icu_describe(duckdb_extension_descriptor *);

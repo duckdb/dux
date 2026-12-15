@@ -403,6 +403,7 @@ private func shop(_ scratch: QAScratch, _ location: DatabaseLocation = .memory, 
         #expect(ask.progressText?.hasPrefix("Running the query") == true)
         ask.cancel()
         await ask.waitUntilIdle()
-        #expect(ask.turns[0].state == .cancelled && ask.turns[0].dataBlocks.isEmpty && !ask.isRunning)
+        #expect(ask.turns[0].state == .cancelled && ask.turns[0].dataBlocks.isEmpty && !ask.isRunning,
+                "\(ask.turns[0].state), \(ask.turns[0].dataBlocks.count) blocks, \(ask.turns[0].failure ?? "no failure"), steps \(ask.turns[0].steps.map { ($0.sql ?? "") + " => " + ($0.outcome ?? "") })")
     }
 }

@@ -88,7 +88,7 @@ public extension AskSQL {
         guard depth == 0, let first = names.first else { return nil }
         var rewritten = sql
         for range in names.reversed() {
-            rewritten = (rewritten as NSString).replacingCharacters(in: NSRange(range), with: text.substring(with: NSRange(range)).lowercased())
+            rewritten = (rewritten as NSString).replacingUnits(in: NSRange(range), with: text.substring(with: NSRange(range)).lowercased())
         }
         // DuckDB's parser has the last word: it parses as before, is the same kind of statement, and its query has the same tree.
         let kind = syntax.kind(of: span.text)
@@ -126,6 +126,12 @@ public extension AskSQL {
               code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("select"),
               let rewritten = fromFirst(code, syntax: syntax) else { return code }
         return rewritten
+    }
+
+    /// Whether a block of code in an answer is coloured as SQL: every one but those the model marked as plain
+    /// text or as a shell's.
+    public static func isSQL(language: String?) -> Bool {
+        language?.lowercased() != "text" && language?.lowercased() != "sh"
     }
 
     /// `nil`: the statement is left alone.

@@ -6,6 +6,15 @@ import Foundation
 
 func monotonicSeconds() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
+/// A short wait of the calling thread. (Windows has no usleep; Foundation's sleep is the same wait there.)
+func pause(microseconds: UInt32) {
+    #if os(Windows)
+    Thread.sleep(forTimeInterval: Double(microseconds) / 1e6)
+    #else
+    usleep(microseconds)
+    #endif
+}
+
 /// "'it''s'": a SQL string literal.
 func sqlLiteral(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "''", options: .literal) + "'" }
 /// "\"my \"\"table\"\"\"": a SQL identifier, always quoted.
@@ -13,7 +22,14 @@ func sqlIdentifier(_ name: String) -> String { "\"" + name.replacingOccurrences(
 
 enum Native {
     /// Statically linked extensions are registered once, before the first database is opened.
+    /// On Windows the engine is DuckDB's own duckdb.dll (scripts/build-windows.ps1), which has
+    /// core_functions, autocomplete, icu, json and parquet in it and registers them itself, as
+    /// it does what INSTALL and LOAD need: there is nothing to register. httpfs and fts are not
+    /// in it; they are installed beside the program when it is built and loaded from there.
     static let registered: Bool = {
+        #if os(Windows)
+        return true
+        #else
         var ok = true
         ok = duckdb_register_static_extension(duckdb_extension_core_functions_describe) == 0 && ok
         ok = duckdb_register_static_extension(duckdb_extension_autocomplete_describe) == 0 && ok
@@ -25,6 +41,7 @@ enum Native {
         ok = duckdb_register_static_extension(duckdb_extension_loadable_extensions_describe) == 0 && ok
         ok = duckdb_register_static_extension(duckdb_extension_httplib_describe) == 0 && ok
         return ok
+        #endif
     }()
 
     /// "v2.0.1" as the library says it.
@@ -107,27 +124,56 @@ struct NativePrepared {
 }
 
 /// One connection. NOT thread-safe by itself: its owner calls it from one serial queue, except
-/// `interrupt()` and `progress()`, which DuckDB allows from any thread while a statement runs.
+/// `interrupt()` and `progress()`, which DuckDB allows from any thread while a statement runs,
+/// and `close()`, which may come from any thread at any time (an instance that is let go of
+/// without having been closed closes its connections on the thread that lets go of it).
 final class NativeConnection: @unchecked Sendable {
     private var handle: duckdb_connection?
-    /// Guards `handle` against a close while another thread interrupts or asks for progress.
+    /// Guards `handle`, `users` and `closing`.
     private let lock = NSLock()
+    /// How many calls are inside DuckDB with `handle` (`withHandle`).
+    private var users = 0
+    /// `close()` came while a call was inside: the connection takes no more, and the call that leaves last disconnects it.
+    private var closing = false
 
     init(_ handle: duckdb_connection?) { self.handle = handle }
 
+    /// Closes the connection: now, or, when a statement has it this moment (on another thread), once that
+    /// statement has left it. DuckDB frees a connection that is disconnected, and a statement looks at the
+    /// handle some time before DuckDB first uses it (a thread is started in between, see `DeepStack`):
+    /// disconnected in between, the statement was prepared on freed memory, which ended the process
+    /// (an access violation under duckdb_prepare; seen on Windows, where that time is longest).
     func close() {
         guard ExitGuard.shared.begin() else { return }
         defer { ExitGuard.shared.end() }
         lock.lock(); defer { lock.unlock() }
+        if users > 0 { closing = true; return }
         if handle != nil { duckdb_disconnect(&handle) }
     }
     deinit { close() }
 
-    var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return handle != nil }
-    /// For extensions of this class: the connection's handle, or "closed".
+    /// Whether the connection takes statements.
+    var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return handle != nil && !closing }
+
+    /// `body` with the connection's handle, which is the connection until `body` returns, whatever other
+    /// threads do meanwhile; or "closed". Every use of the handle but an interrupt and the progress is in here.
     func withHandle<T>(_ body: (duckdb_connection?) throws -> T) throws -> T {
-        guard handle != nil else { throw EngineError.closed }
+        lock.lock()
+        guard let handle, !closing else { lock.unlock(); throw EngineError.closed }
+        users += 1
+        lock.unlock()
+        defer { leave() }
         return try body(handle)
+    }
+
+    private func leave() {
+        lock.lock(); defer { lock.unlock() }
+        users -= 1
+        guard users == 0, closing, handle != nil else { return }
+        // (Not once the process is leaving: nothing is closed then, see `ExitGuard`.)
+        guard ExitGuard.shared.begin() else { return }
+        defer { ExitGuard.shared.end() }
+        duckdb_disconnect(&handle)
     }
 
     func interrupt() {
@@ -144,8 +190,8 @@ final class NativeConnection: @unchecked Sendable {
     }
 
     /// Prepares without running.
-    func prepare(_ sql: String) throws -> NativePrepared {
-        guard handle != nil else { throw EngineError.closed }
+    func prepare(_ sql: String) throws -> NativePrepared { try withHandle { try prepare($0, sql) } }
+    private func prepare(_ handle: duckdb_connection?, _ sql: String) throws -> NativePrepared {
         var statement: duckdb_prepared_statement?
         defer { duckdb_destroy_prepare(&statement) }
         guard try DeepStack.run({ duckdb_prepare(handle, sql, &statement) }) == DuckDBSuccess else {
@@ -172,7 +218,9 @@ final class NativeConnection: @unchecked Sendable {
     /// two of them `tick` is called: it returns false to have the statement interrupted. A
     /// statement cannot be stopped more gently than that; the error is then DuckDB's INTERRUPT.
     func execute(_ sql: String, maxRows: Int = .max, tick: (() -> Bool)? = nil) throws -> NativeRows {
-        guard handle != nil else { throw EngineError.closed }
+        try withHandle { try execute($0, sql, maxRows: maxRows, tick: tick) }
+    }
+    private func execute(_ handle: duckdb_connection?, _ sql: String, maxRows: Int, tick: (() -> Bool)?) throws -> NativeRows {
         var statement: duckdb_prepared_statement?
         defer { duckdb_destroy_prepare(&statement) }
         guard try DeepStack.run({ duckdb_prepare(handle, sql, &statement) }) == DuckDBSuccess else {
@@ -194,7 +242,7 @@ final class NativeConnection: @unchecked Sendable {
             // An interrupt that arrives before execution has properly started can be lost: ask again.
             if interrupted { duckdb_interrupt(handle) }
             // Nothing for this thread to do right now (the worker threads are busy): do not spin.
-            if state == DUCKDB_PENDING_NO_TASKS_AVAILABLE { usleep(500) }
+            if state == DUCKDB_PENDING_NO_TASKS_AVAILABLE { pause(microseconds: 500) }
         }
         var result = duckdb_result()
         defer { duckdb_destroy_result(&result) }
@@ -207,8 +255,9 @@ final class NativeConnection: @unchecked Sendable {
     /// The operators of the statement this connection completed last, when profiling is on
     /// (`SET enable_profiling = 'no_output'`). Only between statements: asked while one runs,
     /// DuckDB hands out a snapshot that it then keeps for good.
-    func profile() -> (operators: OperatorProfile, statistics: RunStatistics)? {
-        guard handle != nil, let root = duckdb_get_profiling_info(handle) else { return nil }
+    func profile() -> (operators: OperatorProfile, statistics: RunStatistics)? { (try? withHandle { profile($0) }) ?? nil }
+    private func profile(_ handle: duckdb_connection?) -> (operators: OperatorProfile, statistics: RunStatistics)? {
+        guard let root = duckdb_get_profiling_info(handle) else { return nil }
         var totals: [String: String] = [:]
         let tree = NativeConnection.profileNode(root, totals: &totals, isRoot: true)
         func seconds(_ names: String...) -> Double? { names.lazy.compactMap { totals[$0] }.compactMap(Double.init).first }
@@ -442,6 +491,38 @@ indirect enum ReadPlan {
 }
 
 extension NativeConnection {
+    /// Reads a statement of two columns, a BLOB and its length: the bytes of each row, or how
+    /// many there are where the BLOB is NULL and the length is not (`StoreResult.cellBytes`).
+    func executeBytes(_ sql: String) throws -> [CellBytes] {
+        var result = duckdb_result()
+        defer { duckdb_destroy_result(&result) }
+        try withHandle { handle in
+            guard try DeepStack.run({ duckdb_query(handle, sql, &result) }) == DuckDBSuccess else {
+                throw NativeError(text: duckdb_result_error(&result).map { String(cString: $0) } ?? "The statement failed.")
+            }
+        }
+        var out: [CellBytes] = []
+        guard duckdb_column_count(&result) == 2, duckdb_column_type(&result, 0) == DUCKDB_TYPE_BLOB, duckdb_column_type(&result, 1) == DUCKDB_TYPE_BIGINT else { return out }
+        while true {
+            var chunk = duckdb_fetch_chunk(result)
+            guard chunk != nil else { break }
+            defer { duckdb_destroy_data_chunk(&chunk) }
+            let size = Int(duckdb_data_chunk_get_size(chunk))
+            let blobs = duckdb_data_chunk_get_vector(chunk, 0), lengths = duckdb_data_chunk_get_vector(chunk, 1)
+            guard let blobData = duckdb_vector_get_data(blobs)?.assumingMemoryBound(to: duckdb_string_t.self),
+                  let lengthData = duckdb_vector_get_data(lengths)?.assumingMemoryBound(to: Int64.self) else { break }
+            let blobValidity = duckdb_vector_get_validity(blobs), lengthValidity = duckdb_vector_get_validity(lengths)
+            out.reserveCapacity(out.count + size)
+            for row in 0..<size {
+                if let lengthValidity, !duckdb_validity_row_is_valid(lengthValidity, idx_t(row)) { out.append(.null); continue }
+                if let blobValidity, !duckdb_validity_row_is_valid(blobValidity, idx_t(row)) { out.append(.tooLarge(byteCount: Int(lengthData[row]))); continue }
+                let length = Int(duckdb_string_t_length(blobData[row]))
+                out.append(.bytes(Data(bytes: duckdb_string_t_data(blobData + row), count: length)))
+            }
+        }
+        return out
+    }
+
     /// Reads columns projected with `TypeShape.castType` as one array of nested values per column.
     /// The shapes say how to read the vectors; the leaves' kinds come from the original types.
     func executeNested(_ sql: String, shapes: [TypeShape], bounds: NestedBounds) throws -> [[NestedValue]] {

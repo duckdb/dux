@@ -1,0 +1,53 @@
+# Beside the text: the signature of the call the cursor is in, with the argument that is being written in
+# bold; and what a name is, when the pointer rests on it or Shift+F1 asks. Esc takes either away.
+size 1200 800
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+paste create table ships (name varchar, tonnage integer, launched date);\n
+key Ctrl+Shift+Enter
+wait Sql.RunMarks 20 ^1:run$
+key Ctrl+End
+# The opening bracket of a call shows the function's signature; a comma moves on to the next argument.
+type select substr(
+wait Sql.Signature 5 ^substr\(.*, now: string VARCHAR$
+type name,
+wait Sql.Signature 5 ^substr\(.*, now: start BIGINT
+shot signature-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot signature-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# Esc takes the signature away; the text stays.
+key Escape
+gone Sql.Signature 5
+type  2) from ships
+wait Sql.Editor 5 (?s)SELECT substr\(name, 2\)\rFROM ships$
+# Shift+F1 asks what the name is that the cursor is in: the table, with its columns.
+select Sql.Editor 110 0
+key Shift+F1
+wait Sql.Signature 5 ships
+text Sql.Signature
+text Sql.SignatureText
+shot hover-table-light
+key Escape
+gone Sql.Signature 5
+# The function.
+select Sql.Editor 89 0
+key Shift+F1
+wait Sql.Signature 5 ^substr\(
+text Sql.SignatureText
+shot hover-function-light
+key Escape
+gone Sql.Signature 5
+# The pointer at rest on the table's name shows the same card; it goes when the pointer leaves.
+hoverat Sql.Editor 110
+wait Sql.Signature 5 ships
+shot hover-pointer-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot hover-pointer-dark
+theme light
+pointer Sql.Run
+gone Sql.Signature 5

@@ -33,6 +33,14 @@ public struct LlamaCatalogueModel: Sendable, Equatable {
     /// Of the file, as the repository's index states it (and as the downloaded bytes hashed).
     public var sha256: String
 
+    public init(entry: ModelEntry, repository: String, commit: String, file: String, sha256: String) {
+        self.entry = entry
+        self.repository = repository
+        self.commit = commit
+        self.file = file
+        self.sha256 = sha256
+    }
+
     /// Pinned: the commit is part of the address, so the bytes behind it never change.
     public var url: URL { URL(string: "https://huggingface.co/\(repository)/resolve/\(commit)/\(file)")! }
 }
@@ -356,15 +364,8 @@ public final class LlamaModelLibrary: ModelLibrary, LlamaModelFiles, @unchecked 
         if let model = catalogue.first(where: { $0.entry.id == id }) {
             let partial = LlamaModelDownload.partialFile(of: model, in: directory)
             // This copy's own download has stopped: a lock that is still held is another copy's, which is writing the file.
-            let descriptor = open(partial.path, O_WRONLY | O_CLOEXEC)
-            if descriptor >= 0 {
-                defer { close(descriptor) }
-                guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-                    throw ModelFailure.other("Another copy of \(AppName.display) is downloading this model.")
-                }
-                try? FileManager.default.removeItem(at: partial)
-            } else {
-                try? FileManager.default.removeItem(at: partial)
+            guard LlamaModelDownload.removePartial(partial) else {
+                throw ModelFailure.other("Another copy of \(AppName.display) is downloading this model.")
             }
         }
         let file = lock.withLock { found[id] }
@@ -414,7 +415,7 @@ public final class LlamaModelLibrary: ModelLibrary, LlamaModelFiles, @unchecked 
                 // is never taken for a model, and the file that was installed before stays until the new one is whole.
                 try? FileManager.default.removeItem(at: partial)
                 try FileManager.default.copyItem(at: file, to: partial)
-                guard rename(partial.path, target.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+                guard LlamaModelDownload.putInPlace(partial, as: target) == nil else { throw CocoaError(.fileWriteUnknown) }
             } catch {
                 try? FileManager.default.removeItem(at: partial)
                 publish(id, FileManager.default.fileExists(atPath: target.path) ? .ready : .notDownloaded)

@@ -41,8 +41,9 @@ public enum AppIdentity {
     /// says so in full: the app by its bundle's name, next to the DuckDB inside, which has a
     /// version of its own. The two versions are independent; without a DuckDB
     /// version (a build that does not record one) only the app's is said.
-    public static func versionLine(version: String?, build: String?, duckdb: String?) -> String {
-        let app = "\(bundleName) \(versionAndBuild(version: version, build: build))"
+    /// (`product`: what the app is called as a thing on disk; on Windows it is "DUX", there is no bundle.)
+    public static func versionLine(version: String?, build: String?, duckdb: String?, product: String = bundleName) -> String {
+        let app = "\(product) \(versionAndBuild(version: version, build: build))"
         guard let duckdb, !duckdb.isEmpty else { return app }
         return app + ", with DuckDB \(duckdb.hasPrefix("v") ? String(duckdb.dropFirst()) : duckdb) inside"
     }

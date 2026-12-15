@@ -108,6 +108,7 @@ enum HelpFigures {
             "preview.rows": Words.count(WorkbenchSettings.defaultPreviewRowLimit),
             "preview.time": budget < 1 ? "\(Int(budget * 1000)) ms" : "\(Int(budget)) s",
             "results.kept": kept >= 1024 ? "\(kept / 1024) GB" : "\(kept) MB",
+            "map.cells": Words.count(ResultGridViewController.mapCellLimit),
             "text.default": String(Int(AppSettings.defaultFontSize)),
             "text.smallest": String(Int(AppSettings.fontSizes.lowerBound)),
             "text.largest": String(Int(AppSettings.fontSizes.upperBound)),

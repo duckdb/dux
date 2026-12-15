@@ -1,0 +1,22 @@
+# The menu behind "More" in the title bar, in a copy that does not update itself (one built without an update
+# key, or not installed by the installer): it says so, and its commands are grey. With a real pointer, in a
+# window small enough to be whole on any screen.
+size 780 560
+mode SQL
+clickat App.More
+clickat Menu.DUX
+wait Update.Off 10 does not update itself
+wait Update.Version 5 ^DUX \d+\.\d+\.\d+ \(build \d+\)$
+screenshot updates-off
+key Escape
+key Escape
+sleep 400
+absent Update.Off
+theme dark
+clickat App.More
+clickat Menu.DUX
+wait Update.Off 10 does not update itself
+screenshot updates-off-dark
+key Escape
+key Escape
+theme light

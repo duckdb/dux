@@ -20,6 +20,13 @@
 // the environment and before a checkout's build/llama/out/linux-x86_64; the models are in
 // $XDG_DATA_HOME/duckdb-app/Models (~/.local/share/duckdb-app/Models), what is written goes to
 // $XDG_CACHE_HOME/duckdb-app (~/.cache/duckdb-app).
+//
+// On Windows (`duckdb-ask.exe`, scripts/build-windows.ps1) the same as on Linux, with the
+// places Windows has: the helper is llama-server.exe, a checkout has it in
+// build/llama/out/windows-<arm64|x86_64>; the models are in %LOCALAPPDATA%\DuckDB\Models
+// and what is written goes to %LOCALAPPDATA%\DuckDB\Cache. And one more thing beside the
+// program: `extensions`, where the build puts DuckDB's httpfs and fts (on a Mac and on
+// Linux they are part of the program; DuckDB's library for Windows comes without them).
 import Assistant
 import Foundation
 
@@ -27,7 +34,11 @@ public struct LlamaRuntime {
     public var assistant: LlamaAssistant
     public var library: LlamaModelLibrary
 
+    #if os(Windows)
+    public static let helperName = "llama-server.exe"
+    #else
     public static let helperName = "llama-server"
+    #endif
     public static let cheatSheetName = "duckdb-cheatsheet.md"
     public static let developmentModelsKey = "AssistantDevelopmentModels"
 
@@ -55,6 +66,10 @@ public struct LlamaRuntime {
     static var builtHelper: String {
         #if canImport(Darwin)
         return "build/llama/out/universal/\(helperName)"
+        #elseif os(Windows) && arch(arm64)
+        return "build/llama/out/windows-arm64/\(helperName)"
+        #elseif os(Windows)
+        return "build/llama/out/windows-x86_64/\(helperName)"
         #else
         #if arch(arm64)
         return "build/llama/out/linux-aarch64/\(helperName)"
@@ -107,6 +122,8 @@ public struct LlamaRuntime {
     public static func supportDirectory(home: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         #if canImport(Darwin)
         return URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Library/Application Support/DuckDB", isDirectory: true)
+        #elseif os(Windows)
+        return localAppData(home: home, environment: environment)
         #else
         return xdg("XDG_DATA_HOME", default: ".local/share", home: home, environment: environment)
         #endif
@@ -118,12 +135,34 @@ public struct LlamaRuntime {
         if let path = setting("CACHE_DIR", environment) { return URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("Assistant", isDirectory: true) }
         #if canImport(Darwin)
         return supportDirectory(home: home, environment: environment).appendingPathComponent("Assistant", isDirectory: true)
+        #elseif os(Windows)
+        return localAppData(home: home, environment: environment).appendingPathComponent("Cache/Assistant", isDirectory: true)
         #else
         return xdg("XDG_CACHE_HOME", default: ".cache", home: home, environment: environment).appendingPathComponent("Assistant", isDirectory: true)
         #endif
     }
 
-    #if !canImport(Darwin)
+    #if os(Windows)
+    /// The program's folder among the account's local application data: %LOCALAPPDATA%\DuckDB,
+    /// when the variable is set, else <home>\AppData\Local\DuckDB.
+    static func localAppData(home: String, environment: [String: String]) -> URL {
+        let base: URL
+        if let path = environment["LOCALAPPDATA"], !path.isEmpty { base = URL(fileURLWithPath: path, isDirectory: true) }
+        else { base = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("AppData/Local", isDirectory: true) }
+        return base.appendingPathComponent("DuckDB", isDirectory: true)
+    }
+
+    /// DuckDB's extensions that the build put beside the program (httpfs and fts, which the
+    /// library for Windows does not have in it): the folder, when it is there.
+    public static func installedExtensions(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        var candidates: [URL] = []
+        if let path = setting("EXTENSIONS_DIR", environment) { candidates.append(URL(fileURLWithPath: path, isDirectory: true)) }
+        if let besideProgram { candidates.append(besideProgram.appendingPathComponent("extensions", isDirectory: true)) }
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+    #endif
+
+    #if !canImport(Darwin) && !os(Windows)
     /// A folder of the XDG base directories, for this program: $<variable>/duckdb-app, when the
     /// variable is an absolute path (as the specification wants), else <home>/<default>/duckdb-app.
     static func xdg(_ variable: String, default fallback: String, home: String, environment: [String: String]) -> URL {

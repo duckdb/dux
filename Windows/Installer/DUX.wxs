@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DUX for Windows: the installer, a Windows Installer package for one person (no administrator, no question
+  about rights): the app's folder under %LOCALAPPDATA%\Programs\DUX, an entry in the Start menu, an entry in
+  Settings > Apps > Installed apps, and DUX among the programs "Open with" offers for databases and data files
+  (it takes no file type away from another program). Removing it removes all of that; models, settings and the
+  window's place (under %LOCALAPPDATA%\DuckDB) are the person's own and stay.
+
+  Written for WiX 5 (scripts\build-windows.ps1 installer fetches it as a tool of .NET and passes the variables):
+    AppDir       the folder of the app as scripts\build-windows.ps1 app made it
+    Version      the app's version and the build's number, a.b.c.d (Windows Installer holds a.b.c against what is installed)
+    AppVersion   the app's version, for texts
+    Arch         x64 | arm64
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="DUX" Manufacturer="DuckDB Foundation" Version="$(var.Version)" UpgradeCode="A42CD6B0-7C11-46B9-B720-607A522ADF44"
+           Scope="perUser" Language="1033" InstallerVersion="500" Compressed="yes">
+    <SummaryInformation Description="DUX $(var.AppVersion) ($(var.Arch))" Comments="DUX, the DuckDB User eXperience: ask, write SQL, or use the DuckDB client, in one window." Keywords="Installer,DUX,DuckDB,SQL" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <!-- A newer installer replaces an older one; so does a build of the same version (the fourth number is not compared). -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of DUX is already installed. Remove it first if you really want this older one." />
+
+    <!-- The installer for Intel and AMD processors does not install on a PC with an ARM processor, where the one for
+         ARM is the right one: DuckDB's programs for x64 did not run under Windows' emulation where it was tried.
+         (msiexec /i ... ALLOWEMULATION=1 installs it all the same.) The installer for ARM is refused on other
+         PCs by Windows Installer itself. -->
+    <?if $(var.Arch) = "x64" ?>
+    <Launch Condition="ALLOWEMULATION OR NOT (%PROCESSOR_ARCHITECTURE = &quot;ARM64&quot;)"
+            Message="This is DUX for PCs with an Intel or AMD processor. This PC has an ARM processor: please use DUX-windows-arm64.msi instead, from the page this installer came from." />
+    <?endif?>
+
+    <!-- Every file of the package is written, whatever is there: Windows Installer otherwise decides file by file,
+         before the older DUX is removed, that a file whose version is not above the one on disk need not be
+         written, then removes the older DUX with that file, and reports success with the file missing. (Seen with
+         a build installed over a later build of the same version; it would happen to any library whose own version
+         goes down from one release of DUX to the next.) The folder is DUX's alone, so nothing of another program
+         is written over. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <Icon Id="DUX.ico" SourceFile="$(var.AppDir)\Assets\DUX.ico" />
+    <Property Id="ARPPRODUCTICON" Value="DUX.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://duckdb.org/" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- msiexec /i DUX.msi LAUNCHAPP=0: do not open DUX after an installation with a window. -->
+    <Property Id="LAUNCHAPP" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="DUX" />
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Everything in the app's folder, as it is. -->
+    <ComponentGroup Id="App" Directory="INSTALLFOLDER">
+      <Files Include="$(var.AppDir)\**" />
+    </ComponentGroup>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="637920D8-BEA9-4DCD-8BF1-0596B7D5B707">
+        <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX" Name="Version" Type="string" Value="$(var.Version)" />
+        <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX" Name="Arch" Type="string" Value="$(var.Arch)" />
+        <!-- The shortcut carries the app's identity (Windows/DUX/App.xaml.cs), so that the windows on the task bar are its own. -->
+        <Shortcut Id="DUXShortcut" Name="DUX" Description="Ask, write SQL, or use the DuckDB client" Target="[INSTALLFOLDER]DUX.exe" WorkingDirectory="INSTALLFOLDER" Icon="DUX.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="DuckDB.DUX" />
+        </Shortcut>
+      </Component>
+    </StandardDirectory>
+
+    <!-- "Open with": DUX is offered for these files, and is no file's default. -->
+    <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="669493D3-39DE-4A30-A16D-C6A69F1B5A6F">
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX" Name="OpenWith" Type="integer" Value="1" KeyPath="yes" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe" Name="FriendlyAppName" Type="string" Value="DUX" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".duckdb" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".ddb" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".db" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".parquet" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".csv" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".tsv" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".json" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".jsonl" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".sql" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.duckdb\OpenWithProgids" Name="DuckDB.DUX.Database" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database" Type="string" Value="DuckDB database" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot;,0" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot; &quot;%1&quot;" />
+    </Component>
+
+    <Feature Id="Main" Title="DUX" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="App" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="OpenWith" />
+    </Feature>
+
+    <!-- After an installation with a window, DUX opens through its new shortcut, as it will later. No code of ours
+         runs in the installer; nothing runs in a silent installation (/qn). -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <SetProperty Id="EXPLOREREXE" Value="[WindowsFolder]explorer.exe" After="CostFinalize" />
+    <CustomAction Id="LaunchApp" Property="EXPLOREREXE" ExeCommand="&quot;[ProgramMenuFolder]DUX.lnk&quot;" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApp" After="InstallFinalize" Condition="(NOT Installed) AND (UILevel &gt;= 3) AND (LAUNCHAPP = &quot;1&quot;)" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

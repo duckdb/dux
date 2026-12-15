@@ -34,7 +34,8 @@ import Testing
         return (0..<page.rowCount).map { page.text(row: $0, column: 0) ?? "" }
     }
 
-    @Test func ftsIsBuiltInAndNothingIsInstalledForIt() async throws {
+    @Test(.disabled(if: OnWindows.isIt, "DuckDB's library for Windows has fts beside it as an extension, not in it"))
+    func ftsIsBuiltInAndNothingIsInstalledForIt() async throws {
         let scratch = try Scratch()
         // Automatic installs are off and the extension directory is empty: what works here is linked.
         let instance = try await scratch.open()

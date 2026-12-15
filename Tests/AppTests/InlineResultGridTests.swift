@@ -133,4 +133,50 @@ import Workbench
         grid.show(nil)
         await instance.close()
     }
+
+    /// Another result in the same grid (the statement run again, the next one of a script, an earlier result
+    /// chosen from the strip): none of its values is expanded, whatever was in the result before it.
+    @Test func anotherResultStartsWithNothingExpanded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try LocalEngine(configuration: .init(resultStoreDirectory: directory.appendingPathComponent("results"), threads: 2))
+        let instance = try await engine.open(.memory, options: .init(autoinstallExtensions: false))
+        let session = try instance.newSession()
+        func run(_ sql: String) async throws -> ResultHandle {
+            guard case .result(let result) = await session.run(sql, onProgress: nil).status else { throw CancellationError() }
+            return result
+        }
+        let first = try await run("SELECT i AS id, {'items': [i, i + 1], 'price': 1.50} AS payload FROM range(3) r(i)")
+        let second = try await run("SELECT i AS id, {'items': [i, i + 1], 'price': 2.50} AS payload FROM range(3) r(i)")
+        let third = try await run("SELECT i AS number, {'name': 'n' || i} AS other, i AS again FROM range(3) r(i)")
+        _ = NSApplication.shared
+        let grid = ResultGridViewController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentViewController = grid
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func show(_ result: ResultHandle) async throws {
+            grid.show(ResultSlot(result))
+            let deadline = ContinuousClock.now + .seconds(10)
+            while grid.cache?.isLoaded(row: 0) != true && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            grid.view.layoutSubtreeIfNeeded()
+        }
+        try await show(first)
+        let collapsed = grid.heightForChecks(ofRow: 1)
+        #expect(grid.toggleExpansion(at: GridCell(row: 0, column: 1)))
+        #expect(grid.heightForChecks(ofRow: 0) > collapsed && grid.displayedLineCount == 5)
+
+        // The same columns, and then other ones.
+        for result in [second, third] {
+            try await show(result)
+            #expect((0..<3).allSatisfy { grid.heightForChecks(ofRow: $0) == collapsed })
+            #expect(grid.displayedLineCount == 3 && grid.linesForChecks(row: 0, column: 1).isEmpty)
+            #expect(grid.toggleExpansion(at: GridCell(row: 0, column: 1)))
+            #expect(grid.heightForChecks(ofRow: 0) > collapsed)
+        }
+        #expect(grid.linesForChecks(row: 0, column: 1).last?.contains("name") == true)
+        grid.show(nil)
+        await instance.close()
+    }
 }

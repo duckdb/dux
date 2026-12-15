@@ -137,21 +137,26 @@ import DuckDBEngineMock
         let database = try #require(await session.run("ATTACH '\(directory.path)/gone.duckdb' AS gone (READ_ONLY)", onProgress: nil).error)
         // (DuckDB names a database by its resolved path: /private/var/... for /var/...)
         guard case .fileNotFound(let named) = database.cause else { Issue.record("\(database.cause) \(database)"); return }
-        #expect(named.hasSuffix("/files/gone.duckdb"))
+        #expect(named.replacingOccurrences(of: "\\", with: "/").hasSuffix("/files/gone.duckdb"))
 
-        // A file that may not be read.
+        // A file that may not be read. (Not on Windows: what a file may be done with is not said with the
+        // permissions of POSIX there, and a file made without them can be read.)
+        #if !os(Windows)
         let locked = directory.appendingPathComponent("locked.csv").path
         FileManager.default.createFile(atPath: locked, contents: Data("a\n1\n".utf8), attributes: [.posixPermissions: 0o000])
         for sql in ["SELECT * FROM '\(locked)'", "SELECT * FROM read_csv('\(locked)')", "SELECT content FROM read_text('\(locked)')"] {
             let denied = try await error(session, sql)
             #expect(denied.type == "IO" && denied.cause == .permissionDenied(locked), "\(sql): \(denied.cause) \(denied)")
         }
+        #endif
         // The engine's own look at files says it the same way.
         func cause(_ body: () async throws -> Void) async -> SQLError.Cause? {
             do { try await body(); return nil } catch let EngineError.sql(error) { return error.cause } catch { return nil }
         }
         #expect(await cause { _ = try await instance.peek(gone) } == .fileNotFound(gone))
+        #if !os(Windows)
         #expect(await cause { _ = try await instance.peek(locked) } == .permissionDenied(locked))
+        #endif
         #expect(await cause { _ = try await instance.listDirectory(directory.path + "/sub") } == .fileNotFound(directory.path + "/sub"))
 
         // Everything else about files is "other": a file that is there and is not what it is read as.

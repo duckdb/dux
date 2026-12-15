@@ -12,7 +12,7 @@ item of the update key) and the extension's `org.duckdb.DuckDB.QuickLook`, the e
 `# >>> DuckDB.app >>>` of the lines in a shell's startup file, `TERM_PROGRAM` (`DuckDB`), and
 the environment variables for tests that begin with `DUCKDB_APP_`. "DuckDB" without ".app" now
 always means the database inside. Where both are named in one breath: "DUX.app 0.1.14 (32),
-with DuckDB 2.0.1 inside". (`AppIdentity` in `Sources/LauncherCore`, `AppName` in
+with DuckDB 2.0.1 inside". (`AppIdentity` in `Sources/AppBasics`, `AppName` in
 `Sources/Assistant`.)
 
 A macOS application that is the DuckDB command line client in a window: drag `DUX.app`
@@ -239,7 +239,7 @@ of them: "Quit DUX? N sessions are still running." Both have a "Do not ask again
 Ticked and confirmed (Close, Quit), it switches off the setting "Confirm before closing a
 running session" (on by default), which Settings can switch on again; ticked and cancelled,
 it changes nothing.
-`CloseQuestion` in `Sources/LauncherCore` has the rules:
+`CloseQuestion` in `Sources/AppBasics` has the rules:
 
 - no question when DuckDB has already ended, and none when the window closes by itself
   because DuckDB was quit (if the sheet is up at that moment, it goes away with the window);
@@ -263,7 +263,7 @@ and Cmd-Shift-[ the next and the previous one. Which tab shows which setting is 
 exactly one tab, under its old key); the window marks each control with the key it changes,
 and scene g of `--render-shots` holds the views against that list. Every change applies
 at once, to all windows, and is kept in the app's preferences (`AppSettings` in
-`Sources/LauncherCore` is the model, unit-tested; `Sources/DuckDB/Settings.swift` is the window;
+`Sources/AppBasics` is the model, unit-tested; `Sources/DuckDB/Settings.swift` is the window;
 the settings of the database windows are `WorkbenchSettings` in `Sources/Workbench`, their
 controls `Sources/DuckDB/Window/WorkbenchSettingsRows.swift`). The terminal's settings:
 
@@ -1181,7 +1181,7 @@ What it keeps is where `duckdb-ask` keeps it: tabs, conversations and models und
 `$XDG_CACHE_HOME/duckdb-app`; the settings are Foundation's `UserDefaults`. `--no-state`
 keeps and restores nothing.
 
-**The targets** (all among the portable ones in `Package.swift`):
+**The targets** (`terminalTargets` in `Package.swift`: in the package everywhere but on Windows):
 
 | Target | What |
 | --- | --- |
@@ -1189,10 +1189,10 @@ keeps and restores nothing.
 | `DuxTerminal` | The windows. `App/`: the application with its menus and keys (`DuxApp`), the frame loop and the modals (`TUI`), colours (`Theme`), where things are (`AppEnvironment`). `Widgets/`: text editing without a view (`TextCore`), fields, menus, sheets, Open… and Save As… (`FileDialog`), prose in cells (`ProseLayout`). `SQL/`: the editor (`SQLEditor`, a `QueryEditing` like the Mac's, on `LiveQueryController`, `CompletionController`, `PreviewTargeting`, `EngineFormatter`), the grid, the sidebar, the results with the Column Explorer and the Execution view. `Ask/`: a conversation as a column of text (`AskView`), charts in cells (`ChartCanvas`: a Vega-Lite scene with quarter blocks and braille). `Terminal/`: the client on a pseudo-terminal (`PtyChild` on `CPty`) through SwiftTerm's engine without a view (`TerminalPane`). `Panels/`: the help, Settings, the models, Extensions, About. `Window/`: one database window (`DatabaseWindow`). |
 | `dux` | `Sources/DuxCommand`: the program (`DuxMain` reads the command line). |
 
-`CPty` and SwiftTerm are therefore not the Mac app's alone any more: `CPty` is a portable
-target (`<pty.h>` on Linux), and SwiftTerm is a dependency on every system (on Linux only its
-engine is compiled). `LauncherCore` stays the Mac app's: `DuxTerminal` does not use it, and
-repeats the two colour schemes of `DuckDBColors` (`Theme.swift` says so).
+`CPty` and SwiftTerm are therefore not the Mac app's alone any more: `CPty` is in the
+package on Linux as well (`<pty.h>` there), and SwiftTerm is a dependency on every system
+(off the Mac only its engine is compiled). `LauncherCore` stays the Mac app's: `DuxTerminal`
+does not use it, and repeats the two colour schemes of `DuckDBColors` (`Theme.swift` says so).
 
 **A frame.** Nothing is kept on screen between frames: `TUI` asks the screen (`DuxApp`) and
 the modals over it to draw themselves into a new `Surface`, and `Renderer` writes the cells
@@ -1292,6 +1292,171 @@ Mac inside a virtual machine, the 4B model took about four minutes for a first a
 the sample, most of it reading the instructions. The limits of a question (180 seconds of
 the model's own time, eight statements) are the Mac's.
 
+## The shared code on Windows
+
+The targets the Mac app shares with `duckdb-ask` (`DuckDBEngine`, `Workbench`, `Assistant`,
+`AssistantLlama`, `VegaLite`, `AskCommandLine`) build and run on Windows, x64 and ARM64, with
+swift.org's toolchain (**6.4.3**, the Linux build's version) and Visual Studio's C++ tools.
+Two things are made of them there: `duckdb-ask.exe`, as on Linux, and DUX for Windows, whose
+window is its own (`Windows/DUX`) over a core built from these targets (`Sources/DuxCore`);
+`docs/WINDOWS.md` describes the app. For the Mac and for Linux nothing changes: what is
+written for Windows is behind `#if os(Windows)`, or is a rule that takes the system as an
+argument.
+
+**What Windows gets differently**
+
+| | Mac, Linux | Windows |
+| --- | --- | --- |
+| The engine | DuckDB's static libraries, linked into the program | DuckDB's shared library: `duckdb.dll` beside the program, linked through `duckdb.lib` (`duckdb-shared-libs-windows-<amd64\|arm64>.tar.gz`, the same version). DuckDB's static libraries for Windows are built against the static C runtime (`/MT`); a Swift program uses the C runtime as a DLL, and two C runtimes in one program is not a thing to begin with |
+| core_functions, autocomplete, icu, json, parquet | registered by the program (`Native.registered`) | inside the DLL, which registers them itself |
+| httpfs, fts | linked into the program | not in the DLL. `build-windows.ps1 engine` downloads DuckDB's own builds of them for the version (`extensions.duckdb.org`, what `INSTALL` fetches) and the build puts them into `extensions\` beside the program. The program opens its databases with `extension_directory` there and DuckDB loads them on first use, checking their signatures. A run installs nothing and fetches nothing, as elsewhere |
+| The helper | `llama-server`, asked to end with a signal, killed after a moment; a watcher process ends it when the program dies | `llama-server.exe`; ended outright (`TerminateProcess`: Windows has no signals); a job object ends it when the program dies |
+| The helper's port | a socket bound to port 0 | the same through Winsock |
+| Archives | `/usr/bin/bsdtar` | `%SystemRoot%\System32\tar.exe`, which is bsdtar, with the same arguments |
+| Models, what is written | `~/Library/Application Support/DuckDB`; on Linux the XDG folders | `%LOCALAPPDATA%\DuckDB\Models`, `%LOCALAPPDATA%\DuckDB\Cache`. Unpacked archives, without `--cache`: `%TEMP%\org.duckdb.DuckDB\Unpacked` (Foundation's folder for caches is the temporary folder on Windows) |
+| The home folder, `~` | `$HOME` | `%USERPROFILE%`, written with `/` between its parts |
+| SHA-256 | CryptoKit; on Linux `Sources/SHA256Fallback` | `Sources/SHA256Fallback` |
+| A statement's thread | a thread with a deep stack (`DeepStack`: Foundation's `Thread`) | the same from `CreateThread`, which only reserves the stack's address space |
+
+**Where the code differs**
+
+- `Package.swift`: on Windows `CDuckDB` links `duckdb.lib` from `build/engine/lib` and
+  nothing else, and `duckdb.dll` is loaded when it is first called (`/DELAYLOAD`);
+  `SHA256Fallback` is used there as on Linux; the Mac app's targets are left out, and
+  `DuxCore` with what it draws with (`CWinGraphics`, GDI+) is built there only.
+- `DuckDBEngine`: nothing is registered on Windows (`Native.swift`); the short waits are
+  Foundation's; a directory is listed with Foundation instead of `opendir`
+  (`LocalExploring.swift`); the home folder is written with `/`; a path with a drive is a
+  file to the check that refuses a database a second window attaches
+  (`LocalSession.hasDrive`), and a drive's letter is written as a capital in the engine's key
+  for a file. `Local/SystemFacts.swift` holds what is asked of Windows itself: whether a
+  process that left result files behind is gone, and `FileFacts`: whether a file is there,
+  how large it is, which file it is on its volume, whether a program has it open for
+  writing, and the move of a file into another's place. These do not go through Foundation,
+  which opens a file to answer and is refused for a database that DuckDB has to itself.
+- `Workbench`: `Ask/AskPath.swift` says what an absolute path is (on Windows also `C:\…` and
+  `\\server\…`) and writes a path with `/`, and the places in Ask that asked for a leading
+  `/` ask it; a question may name `C:\data\file.csv`. It also has `AskPattern`, which
+  answers what `fnmatch` and `glob` answer, for Windows, which has neither. Archives:
+  `tar.exe`, the environment a program needs on Windows (`SystemRoot`), its lines' ends, and
+  a walk of the unpacked folder (Foundation's enumerator does not see a link that points at
+  nothing there). The session store writes with Foundation's file handle and moves its file
+  into place with `MoveFileExW` (`WindowsFiles.swift`).
+- `AssistantLlama`: the helper's life as in the table (`LlamaHelper.swift`: `HelperJob`, the
+  port, the environment handed to the helper: `SystemRoot`, the temporary folder, `PATH` and
+  CUDA's variables), where things are (`LlamaRuntime.swift`), and the partial file of a model
+  download (`LlamaModelDownload.swift`, `PartialFile`): Foundation's file handle where there
+  are no descriptors, the server's validator in a named stream of the file where there are
+  no extended attributes.
+- `AskCommandLine`, `DuckDBAsk`: `extensions\` beside the program, and `%USERPROFILE%`. The
+  program loads `duckdb.dll` itself before anything else (`DuckDBAsk/EngineLibrary.swift`): a
+  DLL that is missing or is for another processor is said in words, with status 1.
+- The tests: the stand-in for the model's helper is a program of the package on every system
+  (`Tests/FakeLlamaServer`, built with the tests), and it and the tests' web servers are made
+  of one small server on 127.0.0.1 (`Tests/TestServer`: the sockets of the Mac, of Linux, and
+  Winsock). The tests of the engine and of `Workbench` link httpfs and fts into their own
+  folders (`DUCKDB_APP_EXTENSIONS_DIR`, which the script's `test` step sets).
+
+Two kinds of lines can be tested on a Mac. *Rules that take `windows:` as an argument*
+(`AskPath`, `AskTools.underHome`) are tested there (`Tests/WorkbenchTests/AskPathTests.swift`).
+*Foundation instead of the C library* (the directory listing, the session store's write, the
+download's partial file, `AskPattern`, the walk of an unpacked archive): a Mac builds these
+halves too with `swift build -Xswiftc -DDUCKDB_PORTABLE_FILES` (use a `--scratch-path` of its
+own). The calls into Windows itself (`import WinSDK`) are only compiled on Windows.
+
+**What the shared code does not do on Windows**
+
+- *Named pipes that wait for a writer* (`WaitingPipes`): there are none to release; a path
+  that begins with `\\.\` is a special file to a preview and is not read.
+- *Who has a file open* (`SavedFile.holder`): Windows says that a program has the file open
+  for writing, not which one. A save over such a file is refused with that much.
+- *The validator of a partial download* is kept in a named stream, which only NTFS has: on
+  another file system a download that was cut off begins again from the start.
+- *POSIX permissions*: a file is not made unreadable by its mode; what is refused for a
+  file without permissions on a Mac is not tested there.
+- *Names of files* are compared as they are written but for the drive's letter (`C:\Data`
+  and `C:\data` are two keys for one file).
+- *Save As over a file that is open elsewhere* relies on Windows taking a removed file's
+  name away at once (Windows 10 1809 and later, NTFS); elsewhere the move fails and says so.
+- *Keeping the machine awake* during a download or a long statement, and *leaving the
+  models out of backups*, are the Mac's.
+- *The command line client* is not fetched by the scripts the tests use
+  (`theCommandLineClientTakesItOver` is skipped); the app's build fetches DuckDB's own.
+- The window models of the Mac app that are not used by the Windows core take a leading `/`
+  for "a path" in places (`CompletionContext`, `DatabaseWindowModel.subtitle`,
+  `WorkbenchSettings`).
+- *A plan's depth*: at most 120 levels of a statement's plan are shown, 400 on a Mac
+  (`OperatorTree.deepest`): a thread has 1 MB of stack there.
+- *A GPU for the helper* (`LLAMA_GPU=vulkan` or `cuda`) is written and has not been run.
+
+**The build** (`scripts/build-windows.ps1`, Windows PowerShell 5.1; the head of the script
+has the steps, the environment variables and what must be on the machine):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 check   # what is there, what is missing
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1         # toolchain, engine, llama, build
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 test
+```
+
+An administrator is needed twice, before the script, and the script does neither: for
+Visual Studio 2022 (Community or the Build Tools) with the C++ tools, a Windows 11 SDK and
+cmake, and for switching Developer Mode on (`check` says which commands do it). Everything
+else is for the account: Swift installs into `%LocalAppData%\Programs\Swift`, and the rest
+stays under `build\`. Git is needed for the documentation pack (`docs`), which is cut from
+the documentation's sources at the commit pinned in `scripts/build-docs-pack.sh` and comes
+out as the Mac's does. The helper is built for the processor only unless `LLAMA_GPU` says
+otherwise.
+
+`build\windows\duckdb-ask\` then holds `duckdb-ask.exe`, `duckdb.dll`, `llama-server.exe`,
+`extensions\`, `Assistant\` and the libraries the programs need that are not Windows' own:
+the build reads off every program and library in the folder what it imports
+(`llvm-readobj --coff-imports`, which comes with Swift), copies what is named and is not
+Windows' own, and stops over a name it cannot find. The C and C++ runtime is taken from
+Visual Studio's folder of what may be handed on before Swift's own copy, which is older: a
+program must not be given an older runtime than it was built with. `runtime-source.json`
+in the folder lists each file, where it came from, its version and what needed it. The
+options of the program are those of the Linux section; `DUCKDB_APP_EXTENSIONS_DIR` names
+another folder for the extensions.
+
+**The tests on Windows** (`build-windows.ps1 test` with `TEST_TEMP` naming a folder outside
+the home folder; without it tests of Ask fail which compare a path in the temporary folder
+with a text that shows it with `~`). The step runs half as many tests at a time as there
+are processors (`TEST_WIDTH`): with all of them busy, the tests that need their time fail.
+
+Skipped on Windows, each with its reason in the run's output:
+
+- `theCommandLineClientTakesItOver`: no command line client is fetched there.
+- `ftsIsBuiltInAndNothingIsInstalledForIt`, `aRemoteFileIsReadWithNothingInstalled`: httpfs
+  and fts are beside the engine's library, not in it.
+- `aPathIsAStringWithItsQuotesDoubledAndNothingOfItAPattern`,
+  `pathsWithEveryKindOfCharacterAreReadAsTheyAre`,
+  `aDataFileIsReadAndNotAnotherThatItsPathMatchesAsAPattern`: a file's name cannot have
+  `?`, `*`, `"` or a tab in it.
+
+Left out on Windows (`#if !os(Windows)`, with a comment):
+
+- *POSIX permissions* (a file or folder made without any, which is then refused):
+  the last lines of `theHeadOfAFileIsReadAndNoMore`, `aDirectoryIsListedWithSizesAndTimes`
+  and `filesThatAreNotThereAndFilesThatMayNotBeRead`.
+- *Named pipes*: the two tests of the engine that release a statement waiting for one, and
+  the suite `WhatIsNoFileIsNeverOpened`; `whatIsNoFileIsNotRead` asks for `\\.\` paths there.
+- *Copying a database that is attached* (refused there):
+  the end of `attachmentsAndTheDatabaseInUseComeBackWithTheWindow`.
+- *The watcher process* of the helper, which Windows replaces with a job object:
+  `leavingTheProcessEndsTheHelperWithoutWaitingForIt` checks the helper's end only.
+
+Tests that expect something else on Windows: which extensions are built in
+(`hasTheExtensionsOfTheOfficialClientBuiltIn`, `theListKnowsWhatIsBuiltInAndWhatIsAvailable`;
+`installLoadUpdateAndTheNotice` leaves httpfs and fts out of what an update of all names;
+`theyAreMadeListedAndDropped` loads httpfs before it asks for the kinds of secrets); the
+folders (`theRuntimeLooksWhereItSays`, `whatTheHelperWritesGoesWhereTheRunSays`:
+`%LOCALAPPDATA%\DuckDB`); a path that DuckDB gives back with `\` (`attachAndDetach`,
+`filesThatAreNotThereAndFilesThatMayNotBeRead`) or that begins with a drive
+(`itIsCapturedAndSaysWhatItLeavesOut`); a file's name without the star (`FileViewTests`,
+`aFileThatHasItsViewOrIsInAFolderOfTheConversationGetsNoSecondOne`); a file that is open
+elsewhere (`aFileThatIsOpenElsewhereIsThere`); and the bound of
+`aPreviewOfHugeValuesIsPausedWithinItsBudgetToo`, 6 seconds instead of 1.5.
+
 ## Releasing
 
 One command, on a Mac that has the signing identity and the keys (see the head of the script):
@@ -1350,6 +1515,8 @@ Keys and settings:
 ### Releasing with the workflow
 
 `.github/workflows/macos.yml` does the same on GitHub's own Macs, with the same scripts:
+(The Windows files of a release come from `.github/workflows/windows.yml`: `docs/WINDOWS.md`, "The
+workflow".)
 
 | when | what |
 | --- | --- |
@@ -1387,7 +1554,12 @@ is off unless `MACOS_SIGN_ON_MAIN` is `true` as well: it costs two notarizations
 required reviewers, an approval for every merge.
 
 The tests run with `DUCKDB_APP_TESTS_LOADED=1` there (the bounds of the tests that measure
-time are twenty times as wide: a hosted runner has three cores) and four at a time.
+time are twenty times as wide: a hosted runner has three cores) and six at a time (the
+repository variable `MACOS_TEST_WIDTH` sets another number), through
+`scripts/watched-swift-test.sh`: it passes every line on as it is written, and a run that
+writes nothing for ten minutes is ended with the tests that have no result and the stacks
+of the test process, so that a test that hangs is named in the log. The script works on a
+developer Mac the same way.
 
 Set up once, by somebody who administers the repository:
 
@@ -1410,7 +1582,7 @@ Set up once, by somebody who administers the repository:
 What the workflow builds from is fixed: `scripts/prepare-build.sh` fills `build/` from
 public sources, and every archive it downloads is listed with its SHA-256 in
 `scripts/build-inputs.lock` (DuckDB's client and libraries, the sources of httpfs, fts,
-OpenSSL and llama.cpp, the sample data); the Swift packages are pinned in
+OpenSSL and llama.cpp, the sample data, the Natural Earth archives of the world map); the Swift packages are pinned in
 `Package.resolved`, the documentation's commit in `scripts/build-docs-pack.sh`, the disk
 image's Python packages by hash in `release/dmg/requirements.txt`. A download that is not
 in the lock, or differs from it, stops the build. The same script works on a developer Mac
@@ -1511,6 +1683,47 @@ that is up, `!resize <width> <height>` gives the window that content size, `!wai
 nothing for one line's time. Give such a run a time limit from outside (a `sleep` and a
 `kill` of the app): a run whose first window is closed by a line still goes on, but one
 that waits for a sheet that never came would stay on the screen.
+
+### Geometries in the app
+
+The grid's geometry cells and maps have a scene of their own in the app's pictures, with
+checks of what the grid then says of itself (labels, heights, the keys, sorting, copying),
+one in Ask's, and a measurement:
+
+```
+DuckDB --render-shots <folder> --only y --home <scratch folder>                 # the cells, the map under a row and in a window, other systems, BLOB and text columns, the table summary
+DuckDB --render-shots <folder> --ask --only geometry --home <scratch folder>    # an answer whose rows have a geometry column
+DuckDB --render-shots <folder> --measure --only geometry --home <scratch folder> # 100,000 rows: scrolling, paging, sorting, maps in rows, a gesture on a map
+```
+
+Without `build/map/world.duxmap` the scene still passes: its pictures then carry
+`-no-map-file` in their names and show the shapes on a graticule. `DUCKDB_APP_MAP_FILE`
+names another map file (or one that is not there, to see that).
+
+### Geometries and the map, without the app
+
+`geometry-check` (`swift build --product geometry-check`) shows the geometry parts on their
+own; `ARCHITECTURE.md`, "Geometries and the map", says what they are.
+
+```
+scripts/build-map-data.sh                              # once: build/map/world.duxmap, from Natural Earth (31 MB fetched, 8 MB made)
+geometry-check shots <folder> --home <scratch folder>  # the pictures: cells in both appearances, the panel in a dozen situations
+geometry-check map <out.png> --sql "SELECT ..." [--dark] [--width n] [--height n] [--zoom f] [--center lon,lat]
+geometry-check map <out.png> --wkt "POINT (4.9 52.37)" | --country Italy | --test antimeridian
+geometry-check show --sql "SELECT ..." --home <scratch folder>   # the panel in a window, to pan and zoom by hand
+geometry-check measure --home <scratch folder>         # what a cell costs, and a drawing of the map at several depths
+```
+
+`--sql` runs the statement in a database in memory whose home, secrets and extensions are in
+the folder given with `--home` (nothing is installed by itself), and takes every GEOMETRY
+column, and every BLOB or VARCHAR column that holds geometries. The map file is found in
+`build/map`, or where `--map-file` or `DUCKDB_APP_MAP_FILE` say; without one the panel
+draws geometries on a graticule. `show` opens a window: start it with a home of its own like
+every other launch here.
+
+The archives of Natural Earth are pinned by their SHA-256. When the project publishes a new
+version under the same names the script stops and says which sum it got: look at what
+changed, then pin the new sums and the versions in `ThirdParty/natural-earth/NOTICE.md`.
 
 ### Measuring how fast the window is
 
@@ -1634,13 +1847,13 @@ archive come from, an update is only installed if it is signed with the key in t
 ## Layout of the repository
 
 ```
-Package.swift                              Sparkle and SwiftTerm, pinned; on Linux only the portable targets
+Package.swift                              Sparkle and SwiftTerm, pinned; on Linux and Windows only the portable targets
 Sources/TerminalKit/                       a terminal's screen, keys and mouse (for `dux`)
 Sources/DuxTerminal/                       `dux`: the app's windows in a terminal (Linux, SSH)
 Sources/DuxCommand/                        the program `dux`
 Sources/AskCommandLine/                    `--ask`: a conversation without a window (the app's and duckdb-ask's)
-Sources/DuckDBAsk/                         `duckdb-ask`, the Ask agent as a program of its own (Linux too)
-Sources/SHA256Fallback/                    SHA-256 where there is no CryptoKit (Linux)
+Sources/DuckDBAsk/                         `duckdb-ask`, the Ask agent as a program of its own (Linux too; prepared for Windows)
+Sources/SHA256Fallback/                    SHA-256 where there is no CryptoKit (Linux, Windows)
 Sources/ClientIdentity/                    the name the app gives itself on DuckDB's own requests (custom_user_agent)
 Sources/DuckDB/App.swift                   the app: launch, windows, menu, updater
 Sources/DuckDB/TerminalWindow.swift        one window: SwiftTerm's view, colours, the DuckDB in it
@@ -1656,13 +1869,21 @@ Sources/CPreviewSQLite/                    the system's SQLite for the preview o
 Sources/QuickLookPreview/                  the Quick Look extension's executable (Contents/PlugIns/QuickLook.appex)
 Sources/QuickLookCheck/                    `quicklook-check`: the previews' reading as a program, for the build's checks
 Tests/QuickLookTests/                      tests of the previews, without Quick Look
+Sources/Geometry/                          geometry values without a screen: WKB, WKT, the sketch, the map's arithmetic and file
+Sources/GeometryViews/                     the sketch drawn, and the map panel
+Sources/GeometryCheck/                     `geometry-check`: pictures, measurements, the panel in a window, the map file's builder
+Sources/Workbench/GeometryCells.swift      the geometries of one result for a grid: which columns, the sketches of the cells in sight, the open maps
+Sources/DuckDB/Window/GridGeometryMaps.swift   the map under a row of the grid, and the windows that show maps large
+Tests/GeometryTests/, GeometryViewsTests/  tests of both, without a window
 Sources/duckdb-path/duckdb-path.c          `duckdb` on the shell PATH (Contents/Helpers/bin/duckdb)
 Tests/LauncherCoreTests/                   unit tests of that logic and of the real CLI on a pseudo-terminal (swift test)
 Resources/                                 Info.plist, QuickLook-Info.plist (the extension's), AppIcon.icns
 scripts/fetch-duckdb.sh                    get and check the DuckDB CLI and the engine
+scripts/build-map-data.sh                  the world map of the geometry panel, from Natural Earth (build/map/world.duxmap)
 scripts/build-duckdb-dylib.sh              the engine's archives as one dynamic library (the Mac)
 scripts/build-app.sh                       build/DUX.app
 scripts/build-linux.sh                     duckdb-ask on Linux: toolchain, engine, llama-server with CUDA, the program
+scripts/build-windows.ps1                  duckdb-ask on Windows, the same steps in PowerShell
 scripts/make-icon.sh, make-icon.swift      regenerate the icon
 scripts/perf/timeline.py                   reads what the app noted with DUCKDB_APP_TEST_TIMELINE
 scripts/export-public.sh                   copies the public part of the repository into a folder and checks it

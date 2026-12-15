@@ -146,10 +146,10 @@ public enum AskListingHint {
     }
 
     static func words(forPath written: String, home: String?, fileManager: FileManager) -> String? {
-        let home = home ?? NSHomeDirectory()
-        var path = written
+        let home = AskPath.slashed(home ?? NSHomeDirectory())
+        var path = AskPath.slashed(written)
         if path == "~" { path = home } else if path.hasPrefix("~/") { path = home + String(path.dropFirst(1)) }
-        guard path.hasPrefix("/") else { return nil }
+        guard AskPath.isAbsolute(path) else { return nil }
         func shown(_ full: String) -> String { full == home ? "~" : (full.hasPrefix(home + "/") ? "~" + full.dropFirst(home.count) : full) }
         func isDirectory(_ full: String) -> Bool {
             var directory: ObjCBool = false
@@ -166,13 +166,14 @@ public enum AskListingHint {
         var parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         if let wild = parts.firstIndex(where: { $0.contains("*") || $0.contains("?") || $0.contains("[") }) { parts = Array(parts[..<wild]) }
         else if !isDirectory(path) { parts = Array(parts.dropLast()) }
-        var folder = "/" + parts.joined(separator: "/")
+        // (From the root; a path on Windows begins with its drive, "C:/…", and ends the walk at it.)
+        var folder = (path.hasPrefix("/") ? "/" : "") + parts.joined(separator: "/")
         var missing: String?
-        while folder != "/", !isDirectory(folder) {
+        while folder != "/", folder.contains("/"), !isDirectory(folder) {
             missing = folder
             folder = (folder as NSString).deletingLastPathComponent
         }
-        guard folder != "/" else { return nil }
+        guard folder != "/", folder.contains("/") else { return nil }
         let (folders, files) = entries(folder)
         if let missing {
             let what = folders.isEmpty && files.isEmpty ? "is empty" : "has: " + list(folders.map { $0 + "/" } + files)
@@ -214,11 +215,17 @@ public enum AskLargeCount {
     static func textFiles(of sql: String, home: String) -> [(path: String, bytes: Int64)] {
         var files: [(path: String, bytes: Int64)] = []
         for written in AskListingHint.paths(in: sql) {
-            var path = written
-            if path.hasPrefix("~/") { path = home + String(path.dropFirst(1)) }
-            guard path.hasPrefix("/") else { continue }
+            var path = AskPath.slashed(written)
+            if path.hasPrefix("~/") { path = AskPath.slashed(home) + String(path.dropFirst(1)) }
+            guard AskPath.isAbsolute(path) else { continue }
             let low = path.lowercased()
             guard [".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".txt"].contains(where: { low.contains($0) }) else { continue }
+            #if os(Windows) || DUCKDB_PORTABLE_FILES
+            // (No glob in the C library there: AskPattern, which answers the same.)
+            for name in AskPattern.expand(path) {
+                if let size = ((try? FileManager.default.attributesOfItem(atPath: name))?[.size] as? NSNumber)?.int64Value { files.append((name, size)) }
+            }
+            #else
             var found = glob_t()
             defer { globfree(&found) }
             guard glob(path, 0, nil, &found) == 0 else { continue }
@@ -228,6 +235,7 @@ public enum AskLargeCount {
                 var info = stat()
                 if stat(name, &info) == 0 { files.append((String(cString: name), Int64(info.st_size))) }
             }
+            #endif
         }
         return files.sorted { $0.path < $1.path }
     }
@@ -248,18 +256,30 @@ public enum AskLargeCount {
 public enum AskSplitRead {
     static let filesAfterStop = 2
 
-    static func expanded(_ path: String, home: String) -> String { path.hasPrefix("~/") ? home + String(path.dropFirst(1)) : path }
+    static func expanded(_ path: String, home: String) -> String {
+        let path = AskPath.slashed(path)
+        return path.hasPrefix("~/") ? AskPath.slashed(home) + String(path.dropFirst(1)) : path
+    }
     static func isPattern(_ path: String) -> Bool { path.contains("*") || path.contains("?") || path.contains("[") }
+
+    /// Whether a pattern covers a file's path, as the C library's fnmatch says it (AskPattern where there is none).
+    static func covers(_ pattern: String, _ file: String) -> Bool {
+        #if os(Windows) || DUCKDB_PORTABLE_FILES
+        return AskPattern.matches(pattern, file)
+        #else
+        return fnmatch(pattern, file, 0) == 0
+        #endif
+    }
 
     /// The file patterns a statement reads (paths with a wildcard), from the root.
     static func patterns(in sql: String, home: String) -> [String] {
-        AskListingHint.paths(in: sql).filter(isPattern).map { expanded($0, home: home) }.filter { $0.hasPrefix("/") }
+        AskListingHint.paths(in: sql).filter(isPattern).map { expanded($0, home: home) }.filter { AskPath.isAbsolute($0) }
     }
 
     /// The single files a statement names that one of the patterns covers.
     static func files(in sql: String, under patterns: [String], home: String) -> [String] {
         AskListingHint.paths(in: sql).filter { !isPattern($0) }.map { expanded($0, home: home) }
-            .filter { file in patterns.contains { fnmatch($0, file, 0) == 0 } }
+            .filter { file in patterns.contains { covers($0, file) } }
     }
 
     /// What stands under the stop of a bare count over many text files: the count of ONE of them, which the app has just
@@ -438,14 +458,24 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
     /// name invents the other half: measured, evaluation) and starts with `~` when it
     /// is under the home folder; other text is cut at 80 characters.
     func shownCell(_ text: String) -> String {
-        var text = text
-        let home = homeDirectory
-        if !home.isEmpty, home != "/", text.hasPrefix(home), text.count > home.count,
-           text[text.index(text.startIndex, offsetBy: home.count)] == "/" {
-            text = "~" + text.dropFirst(home.count)
-        }
-        let isPath = (text.hasPrefix("/") || text.hasPrefix("~/")) && !text.contains("\n")
+        let text = Self.underHome(text, home: homeDirectory)
+        let isPath = (AskPath.isAbsolute(text) || text.hasPrefix("~/")) && !text.contains("\n")
         return AskAdvice.cut(text, to: isPath ? 400 : 80)
+    }
+
+    /// A path under the home folder with `~` for that folder; anything else as it is. On
+    /// Windows DuckDB gives a path back with the strokes it was asked with, and what it found
+    /// for "~/…" with "\": such a path is compared, and shown, with "/".
+    static func underHome(_ text: String, home: String, windows: Bool = AskPath.isWindows) -> String {
+        let home = AskPath.slashed(home, windows: windows)
+        let path = windows && AskPath.isAbsolute(text, windows: true) && !text.contains("\n") ? AskPath.slashed(text, windows: true) : text
+        // ("c:" and "C:" are one drive.)
+        let sameBeginning = windows && AskPath.hasDrive(home) && AskPath.hasDrive(path)
+            ? path.prefix(1).lowercased() == home.prefix(1).lowercased() && path.dropFirst().hasPrefix(home.dropFirst())
+            : path.hasPrefix(home)
+        guard !home.isEmpty, home != "/", sameBeginning, path.count > home.count,
+              path[path.index(path.startIndex, offsetBy: home.count)] == "/" else { return text }
+        return "~" + path.dropFirst(home.count)
     }
 
     /// The columns of the files and tables a statement names, for the words under an error (`AskAdvice`): DESCRIBE of at
@@ -699,8 +729,8 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
 
     /// The app unpacks an archive for the model (AskArchive: listed first, behind its guards) and says what is inside.
     private func unpack(_ given: String) async -> ToolResult {
-        var path = given.trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
-        if path.hasPrefix("~") { path = homeDirectory + path.dropFirst() }
+        var path = AskPath.slashed(given.trimmingCharacters(in: CharacterSet(charactersIn: " '\"")))
+        if path.hasPrefix("~") { path = AskPath.slashed(homeDirectory) + path.dropFirst() }
         let name = (path as NSString).lastPathComponent
         guard FileManager.default.fileExists(atPath: path) else { return ToolResult(text: "There is no file at \(path).", isError: true) }
         guard AskArchive.isArchive(path) else {

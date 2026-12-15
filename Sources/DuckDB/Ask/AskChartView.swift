@@ -100,15 +100,4 @@ extension AskCharts {
     struct NoChart: LocalizedError {
         var errorDescription: String? { "No chart suggests itself for these columns." }
     }
-
-    /// Whether a result is worth offering the switch for, from what is known without reading its rows.
-    @MainActor
-    static func mayHaveChart(_ slot: ResultSlot) -> Bool {
-        let handle = slot.base
-        guard handle.rowCount > 1, handle.rowCount <= AskCharts.maxRows else { return false }
-        var columns = AskCharts.columns(of: handle.columns)
-        // How many values a text column has is not known yet: it is taken for a category here and counted when the switch is used.
-        for i in columns.indices where columns[i].kind == .text || columns[i].kind == .boolean { columns[i].distinct = min(handle.rowCount, 2) }
-        return ChartChooser.choose(columns: columns, rowCount: max(handle.rowCount, 8)) != nil
-    }
 }

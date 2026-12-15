@@ -68,6 +68,16 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
         await instance.close()
     }
 
+    /// From the root: a slash, or on Windows a drive.
+    static func isAbsolute(_ path: String) -> Bool {
+        #if os(Windows)
+        let start = Array(path.unicodeScalars.prefix(3))
+        return start.count == 3 && start[0].properties.isAlphabetic && start[1] == ":" && (start[2] == "\\" || start[2] == "/")
+        #else
+        return path.hasPrefix("/")
+        #endif
+    }
+
     /// While a query runs, the engine has insertion order on for the whole instance (its rows are read as they are
     /// produced), also when the person has switched it off. A state that is captured in another tab meanwhile says
     /// what the person chose, not what the engine has for the moment: otherwise the next launch has forgotten it.
@@ -116,7 +126,7 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
 
         #expect(state.attachments.map(\.name) == ["a", "c", "b"], "\(state.attachments)")
         #expect(state.attachments.map(\.readOnly) == [false, false, true])
-        #expect(state.attachments.allSatisfy { !$0.isRemote && $0.type == "duckdb" && $0.path.hasPrefix("/") })
+        #expect(state.attachments.allSatisfy { !$0.isRemote && $0.type == "duckdb" && Self.isAbsolute($0.path) })
         #expect(state.currentDatabase == "a" && state.currentSchema == "main" && state.searchPath == nil)
         #expect(state.globalSettings.contains(.init(name: "threads", value: "3")), "\(state.globalSettings)")
         #expect(state.globalSettings.contains(.init(name: "preserve_insertion_order", value: "false")))
@@ -171,7 +181,8 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
         await instance.close()
     }
 
-    @Test func theCommandLineClientTakesItOver() async throws {
+    @Test(.disabled(if: OnWindows.isIt, "the command line client is fetched by scripts/fetch-duckdb.sh, which is for a Mac and Linux"))
+    func theCommandLineClientTakesItOver() async throws {
         let client = try #require(commandLineClient(), "the command line client is fetched by scripts/fetch-duckdb.sh")
         let scratch = try Scratch()
         let instance = try await scratch.open()

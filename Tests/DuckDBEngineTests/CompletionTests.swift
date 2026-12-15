@@ -100,6 +100,20 @@ import Testing
         await instance.close()
     }
 
+    /// In a path the files of the folder are offered, as files, and its folders as folders.
+    @Test func inAPathFilesAndFoldersAreOffered() async throws {
+        let (scratch, instance) = try await Suggestions.prepared()
+        let folder = scratch.directory.appendingPathComponent("paths")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("citadel"), withIntermediateDirectories: true)
+        try "city,people\nUtrecht,361\n".write(to: folder.appendingPathComponent("cities.csv"), atomically: true, encoding: .utf8)
+        let items = await Suggestions.ask(instance, "SELECT * FROM '\(folder.path)/cit|").items
+        let file = try #require(items.first { $0.label == "cities.csv" }, "\(items.map { "\($0.kind) \($0.label)" })")
+        #expect(file.kind == .file)
+        #expect(file.insertText == "cities.csv'")                    // with the quote that ends the path
+        #expect(items.first { $0.label.hasPrefix("citadel") }?.kind == .directory)
+        await instance.close()
+    }
+
     /// A table or view of another database that is attached (the views of dropped files are in one, `files`): it is
     /// offered by its name where a table goes, and what is put in is the name that runs, `files.penguins`.
     @Test func aViewOfAnAttachedDatabaseIsOfferedWithItsDatabase() async throws {

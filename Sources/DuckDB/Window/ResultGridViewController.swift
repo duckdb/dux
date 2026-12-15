@@ -4,6 +4,8 @@
 // grid, not by the table (whose own row selection is off).
 import AppKit
 import DuckDBEngine
+import Geometry
+import GeometryViews
 import Workbench
 
 @MainActor
@@ -42,7 +44,17 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
     private var handle: ResultHandle?
     private(set) var cache: ResultPageCache?
     private var inlineGrid: InlineNestedGrid?
-    var displayedLineCount: Int { rowCount + (inlineGrid?.extraLineCount ?? 0) }
+    /// The geometries of the result: the sketches of its cells and which rows have their map open. `nil` for a
+    /// result that has no column that could hold any.
+    private var geometryCells: GeometryCells?
+    /// The maps that are open, by the row of the result; each is in its row's view while that row has one.
+    private var mapHosts: [Int: InlineMapView] = [:]
+    /// Rows that are higher than one line: with a value expanded, or with a map.
+    private var hasTallRows: Bool { (inlineGrid?.extraLineCount ?? 0) > 0 || geometryCells?.hasOpenMaps == true }
+    /// How many lines the rows take, the expanded values and the maps counted in lines.
+    var displayedLineCount: Int {
+        rowCount + (inlineGrid?.extraLineCount ?? 0) + Int(((geometryCells?.extraHeight ?? 0) / Double(Self.rowHeight)).rounded(.up))
+    }
     var onExpansionChange: (() -> Void)?
     private var focusedChild: Int? {
         didSet { if focusedChild != oldValue { refreshSelection() } }
@@ -67,6 +79,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
     /// The rows of the result before this one, shown until this one's first page has arrived.
     private var fallback: ResultPageCache?
     private var boundsObserver: NSObjectProtocol?
+    private var frameObserver: NSObjectProtocol?
     private var popover: NSPopover?
     private let copying = SelectionCopy()
     private let copyProgress = CopyProgressView()
@@ -82,6 +95,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
 
     deinit {
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
     }
 
     override func loadView() {
@@ -112,6 +126,14 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.wantVisibleRows() }
         }
+        // (A scroller that comes or goes, a window that is resized: the maps in the rows are as wide as the grid shows.)
+        scrollView.contentView.postsFrameChangedNotifications = true
+        frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.mapHosts.isEmpty else { return }
+                self.placeMaps()
+            }
+        }
         // The scroll view under a strip that is only there while a long copy runs.
         let root = NSView()
         root.addSubview(scrollView)
@@ -141,15 +163,17 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         // The same result in another order, or another result with the same columns (the next
         // preview of a query that is being typed): widths, the scroll position across and the
         // selection stay, and the old rows stay on screen until the new ones are there.
-        let sameColumns = new === slot || (!columns.isEmpty && newHandle.map { $0.columns == columns } == true)
-        fallback = sameColumns && new !== slot ? cache : nil
+        let sameSlot = new === slot
+        let sameColumns = sameSlot || (!columns.isEmpty && newHandle.map { $0.columns == columns } == true)
+        fallback = sameColumns && !sameSlot ? cache : nil
         popover?.close()
         cache?.cancel()
         contentToken += 1
+        let sameResult = new === slot
         slot = new
         handle = newHandle
         focusedChild = nil
-        if new === slot, let newHandle, let inlineGrid {
+        if sameSlot, let newHandle, let inlineGrid {
             // The same result in another order: what is expanded stays with its rows.
             inlineGrid.show(newHandle)
         } else {
@@ -160,6 +184,20 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
                 return self.cache?.rowID(row: row) ?? (self.handle === self.slot?.base ? row : nil)
             }
             inlineGrid?.onChange = { [weak self] cell in self?.expansionChanged(at: cell) }
+        }
+        if sameResult, let newHandle, let geometryCells {
+            // The same result in another order: the sketches and the maps stay with their rows.
+            geometryCells.show(newHandle)
+        } else {
+            for host in mapHosts.values { host.removeFromSuperview() }
+            mapHosts = [:]
+            geometryCells = newHandle.map { GeometryCells(handle: $0) }
+            if geometryCells?.mayHaveGeometries != true { geometryCells = nil }
+            geometryCells?.rowID = { [weak self] row in
+                guard let self else { return nil }
+                return self.cache?.rowID(row: row) ?? (self.handle === self.slot?.base ? row : nil)
+            }
+            geometryCells?.onChange = { [weak self] rows in self?.geometriesChanged(in: rows) }
         }
         if let newHandle {
             let cache = ResultPageCache(handle: newHandle)
@@ -327,6 +365,8 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         cache.want(rows: rows)
         if widthsFitted { growWidthsToVisibleRows() }
         updateViewedColumns()
+        // (The maps are as wide as the grid shows: they follow it sideways.)
+        if !mapHosts.isEmpty || geometryCells?.hasOpenMaps == true { placeMaps() }
     }
 
     private func loaded(_ rows: Range<Int>) {
@@ -348,6 +388,11 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         }
         // (In another order a row is known when its page is there: only now is it known which of these are expanded.)
         if let inlineGrid, inlineGrid.extraLineCount > 0, handle !== slot?.base { noteHeights(of: rows) }
+        if let geometryCells {
+            if geometryCells.hasOpenMaps, handle !== slot?.base { noteHeights(of: rows) }
+            // (Whether a BLOB or a text column holds geometries is seen from the first rows.)
+            if rows.lowerBound == 0, let cache { geometryCells.examine(rowCount: cache.rowCount) { cache.text(row: $0, column: $1) } }
+        }
         // Every row that has a view, in sight or not: a grid inside something that scrolls (an answer with several
         // tables) has rows that were made while they were out of sight, and they are not made again when the outer
         // view brings them in. Left to the rows in sight, those stayed placeholders for good.
@@ -356,12 +401,19 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         guard !shown.isEmpty else { return }
         for row in shown { configureRow(row) }
         if widthsFitted { growWidthsToVisibleRows() }
+        if geometryCells?.hasOpenMaps == true { placeMaps() }
     }
 
     /// The width a column needs for a cell, from its characters: close enough, and it takes
     /// microseconds for hundreds of columns.
     private func neededWidth(row: Int, column: Int, in cache: ResultPageCache) -> CGFloat {
         var characters = 0
+        if let geometryCells, geometryCells.isGeometry(column: column) {
+            // (What the cell shows is the sketch and a short label, not the text of the value.)
+            guard case .some(.some) = cache.text(row: row, column: column) else { return 4 * 7.2 + 18 }
+            characters = geometryCells.knownContent(row: row, column: column).map { CellText.length($0.label, upTo: 80) } ?? 20
+            return CGFloat(characters) * 7.2 + 18 + GridCellView.geometryLead
+        }
         if let nested = cache.nested(row: row, column: column) {
             characters = nested == .null ? 4 : NestedFormatter.standard.oneLine(nested, budget: 80).plainText.count
         } else if case .some(.some(let text)) = cache.text(row: row, column: column) {
@@ -433,7 +485,17 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        Self.rowHeight + CGFloat(inlineGrid?.lineCount(row: row) ?? 0) * GridCellView.treeLineHeight
+        Self.rowHeight + CGFloat(inlineGrid?.lineCount(row: row) ?? 0) * GridCellView.treeLineHeight + CGFloat(geometryCells?.map(row: row)?.height ?? 0)
+    }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        if geometryCells?.hasOpenMaps == true { placeMap(in: rowView, row: row) }
+    }
+
+    func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
+        guard !mapHosts.isEmpty else { return }
+        // (The view of a row that left the screen goes to another row: its map does not go with it.)
+        for case let host as InlineMapView in rowView.subviews { host.removeFromSuperview() }
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -462,7 +524,9 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         var widest = (tableView.tableColumns[column].headerCell as? GridHeaderCell)?.preferredWidth ?? 60
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.cellFont]
         for row in visibleRows {
-            if let nested = cache.nested(row: row, column: column - 1), nested != .null {
+            if let content = geometryCells?.knownContent(row: row, column: column - 1) {
+                widest = max(widest, (content.label as NSString).size(withAttributes: attributes).width + 18 + GridCellView.geometryLead)
+            } else if let nested = cache.nested(row: row, column: column - 1), nested != .null {
                 widest = max(widest, NestedPalette.attributed(NestedFormatter.standard.oneLine(nested, budget: 400), font: Self.cellFont).size().width + 18)
             } else if case .some(.some(let text)) = cache.text(row: row, column: column - 1) {
                 widest = max(widest, (String(text.prefix(400)) as NSString).size(withAttributes: attributes).width + 18)
@@ -475,6 +539,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         var disclosure: Bool?
         var lines: [InlineNestedLine] = []
         var header: String?
+        var branchWidth: CGFloat?
         cell.alignment = .left
         if tableColumn == 0 {
             cell.content = .gutter(Words.count(row + 1))
@@ -491,30 +556,46 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
             let current = cache?.isLoaded(row: row) == true
             let source = current ? cache : fallback
             let nested = source?.nested(row: row, column: column)
+            // (Given to the cell once: a cell that is given what it shows already is not drawn again.)
+            var content = GridCellView.Content.loading
             if let nested, nested != .null {
-                cell.content = .nested(NestedCell(row: row, column: column, token: contentToken, value: nested))
+                content = .nested(NestedCell(row: row, column: column, token: contentToken, value: nested))
             } else {
                 let isCut = source?.isCut(row: row, column: column) ?? false
                 switch source?.text(row: row, column: column) {
-                case .none: cell.content = .loading
-                case .some(.none): cell.content = .null
+                case .none: content = .loading
+                case .some(.none): content = .null
                 // A JSON object or array is said in short, as a struct or a list is; its text is its structure.
                 case .some(.some(let text)) where columns[column].typeName == "JSON" && Self.beginsContainer(text):
-                    cell.content = .nested(NestedCell(row: row, column: column, token: contentToken, value: .scalar(text: isCut ? text + "…" : text, kind: .json)))
-                case .some(.some(let text)): cell.content = .text(CellText.oneLine(text, truncated: isCut))
+                    content = .nested(NestedCell(row: row, column: column, token: contentToken, value: .scalar(text: isCut ? text + "…" : text, kind: .json)))
+                case .some(.some(let text)): content = .text(CellText.oneLine(text, truncated: isCut))
                 }
             }
             cell.alignment = columns[column].alignment == .trailing ? .right : .left
-            if let inlineGrid, inlineGrid.isExpanded(address) {
+            if current, let geometryCells, geometryCells.isGeometry(column: column), case .text(let text) = content {
+                // A geometry: its sketch and a label, when its bytes have been read; a moment before that, a placeholder.
+                cell.alignment = .left
+                if let known = geometryCells.content(row: row, column: column) {
+                    content = .geometry(GeometryCell(row: row, column: column, token: contentToken, content: known))
+                    if known.sketch?.isEmpty == false {
+                        disclosure = geometryCells.isMapOpen(address)
+                        branchWidth = GridCellView.geometryLead + 7
+                    }
+                } else {
+                    content = .geometryPending(text)
+                }
+            } else if let inlineGrid, inlineGrid.isExpanded(address) {
                 lines = inlineGrid.lines(address)
                 header = inlineGrid.header(address)
                 disclosure = true
             } else if current, columns[column].typeClass == .nested, canExpand(address, nested: nested) {
                 disclosure = false
             }
+            cell.content = content
             cell.isSelected = selection?.contains(row: row, column: column) ?? false
             cell.isFocus = selection?.focus == address
         }
+        cell.branchWidth = branchWidth
         cell.setTree(lines, header: header, disclosure: disclosure, focusedChild: cell.isFocus ? focusedChild : nil)
     }
 
@@ -597,7 +678,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
 
     fileprivate func movePage(_ direction: Int, extending: Bool) {
         let height = max(Self.rowHeight, tableView.visibleRect.height - Self.rowHeight)
-        guard let selection, let inlineGrid, inlineGrid.extraLineCount > 0 else {
+        guard let selection, let inlineGrid, hasTallRows else {
             return move(rows: direction * Int(height / Self.rowHeight), columns: 0, extending: extending)
         }
         let y = min(max(focusRect(selection.focus).midY + CGFloat(direction) * height, tableView.rect(ofRow: 0).minY), tableView.rect(ofRow: rowCount - 1).maxY - 1)
@@ -669,7 +750,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         guard handle != nil, isViewLoaded else { return nil }
         // (A grid that was given a state it has not yet come to, because its rows are not there: that state.)
         var origin = keptOrigin ?? scrollView.contentView.bounds.origin
-        if keptOrigin == nil, let inlineGrid, inlineGrid.extraLineCount > 0 {
+        if keptOrigin == nil, hasTallRows {
             let row = tableView.row(at: NSPoint(x: 0, y: origin.y))
             if row >= 0 {
                 let offset = min(origin.y - tableView.rect(ofRow: row).minY, Self.rowHeight - 1)
@@ -715,7 +796,7 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         guard var origin = keptOrigin else { return }
         keptOrigin = nil
         view.layoutSubtreeIfNeeded()
-        if let inlineGrid, inlineGrid.extraLineCount > 0, rowCount > 0 {
+        if hasTallRows, rowCount > 0 {
             let start = tableView.rect(ofRow: 0).minY
             let row = min(max(Int(floor((origin.y - start) / Self.rowHeight)), 0), rowCount - 1)
             origin.y += tableView.rect(ofRow: row).minY - start - CGFloat(row) * Self.rowHeight
@@ -787,6 +868,8 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         menu.addItem(.separator())
         let inspect = menu.addItem(withTitle: "Inspect Value", action: #selector(inspectValue(_:)), keyEquivalent: "")
         inspect.target = self
+        let map = menu.addItem(withTitle: "Show on Map", action: #selector(showOnMap(_:)), keyEquivalent: "")
+        map.target = self
         return menu
     }
 
@@ -796,6 +879,10 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
             return selection?.columns.count == 1
         case #selector(copyAs(_:)), #selector(copyWithHeaders(_:)), #selector(copy(_:)): return selection != nil
         case #selector(inspectValue(_:)): return selection != nil
+        case #selector(showOnMap(_:)):
+            // (Not in the menu of a result that has no geometries.)
+            menuItem.isHidden = geometryCells?.columns.isEmpty != false
+            return !selectedGeometryColumns.isEmpty
         default: return true
         }
     }
@@ -925,7 +1012,9 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
 
     @discardableResult
     func toggleExpansion(at cell: GridCell, child: Int? = nil, all: Bool = false) -> Bool {
-        guard let inlineGrid, columns.indices.contains(cell.column) else { return false }
+        guard columns.indices.contains(cell.column) else { return false }
+        if child == nil, geometryCells?.isGeometry(column: cell.column) == true { return toggleMap(at: cell) }
+        guard let inlineGrid else { return false }
         if let child {
             let lines = inlineGrid.lines(cell)
             guard lines.indices.contains(child), lines[child].hasChildren || lines[child].isMore else { return false }
@@ -943,6 +1032,11 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         return columns[column].typeClass == .nested
     }
 
+    fileprivate var focusedColumnIsGeometry: Bool {
+        guard let column = selection?.focus.column else { return false }
+        return geometryCells?.isGeometry(column: column) == true
+    }
+
     fileprivate func toggleFocusedExpansion() -> Bool {
         guard let cell = selection?.focus else { return false }
         return toggleExpansion(at: cell, child: focusedChild)
@@ -953,6 +1047,10 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
     /// collapse goes to the line it belongs to. `false` when there was nothing to do: the arrow then
     /// moves to the next cell.
     fileprivate func fold(opening: Bool, all: Bool) -> Bool {
+        // (A geometry: right shows its map, left hides it.)
+        if let cell = selection?.focus, let geometryCells, geometryCells.isGeometry(column: cell.column) {
+            return geometryCells.isMapOpen(cell) != opening && toggleMap(at: cell)
+        }
         guard let cell = selection?.focus, let inlineGrid, focusedColumnIsNested else { return false }
         let lines = inlineGrid.lines(cell)
         if let child = focusedChild, lines.indices.contains(child) {
@@ -970,6 +1068,169 @@ final class ResultGridViewController: NSViewController, NSTableViewDataSource, N
         if opening { return (all || !isExpanded) && toggleExpansion(at: cell, all: all) }
         return isExpanded && toggleExpansion(at: cell)
     }
+
+    // MARK: geometries
+
+    /// Sketches arrived for these rows; without rows, any row may show something else (a column turned out to hold geometries).
+    private func geometriesChanged(in rows: Range<Int>?) {
+        var shown: [Int] = []
+        tableView.enumerateAvailableRowViews { _, row in if rows?.contains(row) ?? true { shown.append(row) } }
+        for row in shown { configureRow(row) }
+        if rows == nil, geometryCells?.hasOpenMaps == true {
+            noteHeights(of: visibleRows)
+            placeMaps()
+        }
+        if widthsFitted { growWidthsToVisibleRows() }
+    }
+
+    /// Shows the map of a geometry cell under its row, or takes it away. False for a cell that has nothing to
+    /// show on a map (NULL, a value that cannot be read, one that is not read yet).
+    @discardableResult
+    func toggleMap(at cell: GridCell) -> Bool {
+        guard let geometryCells, geometryCells.isGeometry(column: cell.column) else { return false }
+        let isOpen = geometryCells.isMapOpen(cell)
+        guard isOpen || geometryCells.knownContent(row: cell.row, column: cell.column)?.sketch?.isEmpty == false else { return false }
+        guard geometryCells.toggleMap(cell) else { return false }
+        noteHeights(of: cell.row..<(cell.row + 1))
+        configureRow(cell.row)
+        placeMaps()
+        if !isOpen {
+            // The whole map in sight, if the grid is high enough for it; else its row at the top.
+            var rect = tableView.rect(ofRow: cell.row)
+            rect.size.height = min(rect.height, max(Self.rowHeight, tableView.visibleRect.height))
+            tableView.scrollToVisible(rect)
+        } else if view.window?.firstResponder is MapPanelView || !(view.window?.firstResponder is NSView) {
+            focus()
+        }
+        wantVisibleRows()
+        onExpansionChange?()
+        return true
+    }
+
+    /// Every row that has a view has its map, if one is open in it, where the grid shows it; maps that were closed are gone.
+    private func placeMaps() {
+        guard let geometryCells else { return }
+        var seen = Set<ObjectIdentifier>()
+        tableView.enumerateAvailableRowViews { rowView, row in
+            if let host = placeMap(in: rowView, row: row) { seen.insert(ObjectIdentifier(host)) }
+        }
+        for (id, host) in mapHosts where !seen.contains(ObjectIdentifier(host)) {
+            host.removeFromSuperview()
+            if !geometryCells.isMapOpen(rowID: id) { mapHosts[id] = nil }
+        }
+    }
+
+    @discardableResult
+    private func placeMap(in rowView: NSTableRowView, row: Int) -> InlineMapView? {
+        guard let geometryCells, let open = geometryCells.map(row: row), let id = geometryCells.rowID(row) else {
+            for case let host as InlineMapView in rowView.subviews { host.removeFromSuperview() }
+            return nil
+        }
+        let host = mapHosts[id] ?? {
+            let host = InlineMapView()
+            host.onResize = { [weak self, weak host] height in
+                guard let self, let host else { return }
+                let row = self.tableView.row(for: host)
+                guard row >= 0 else { return }
+                self.setMapHeight(height, row: row)
+            }
+            host.onLeave = { [weak self] in self?.focus() }
+            host.mapView.onOpenLarge = { [weak self, weak host] in
+                guard let self, let host, !host.items.isEmpty else { return }
+                // (Called by where its row is now: the rows may have been sorted since the map was opened.)
+                let row = self.tableView.row(for: host)
+                let title = row >= 0 && self.columns.indices.contains(host.column) ? "Map: \(self.columns[host.column].name), row \(Words.count(row + 1))" : host.title
+                GeometryMapWindows.show(host.items, crs: host.crs, title: title, near: self.view.window)
+            }
+            mapHosts[id] = host
+            return host
+        }()
+        if host.column != open.column { load(host, row: row, column: open.column) }
+        // From the row numbers to the right edge of what the grid shows, under the row's cells and what is expanded in them.
+        let rowRect = tableView.rect(ofRow: row), visible = tableView.visibleRect
+        let left = max(rowRect.minX + (tableView.tableColumns.first?.width ?? 0), visible.minX)
+        let top = rowRect.minY + Self.rowHeight + CGFloat(inlineGrid?.lineCount(row: row) ?? 0) * GridCellView.treeLineHeight
+        let frame = rowView.convert(NSRect(x: left, y: top, width: max(200, visible.maxX - left), height: CGFloat(open.height)), from: tableView)
+        // (Over the cells, also those the table made after it.)
+        if host.superview !== rowView || rowView.subviews.last !== host { rowView.addSubview(host, positioned: .above, relativeTo: nil) }
+        if host.frame != frame { host.frame = frame }
+        return host
+    }
+
+    private func load(_ host: InlineMapView, row: Int, column: Int) {
+        guard let geometryCells else { return }
+        host.column = column
+        host.title = "Map: \(columns[column].name), row \(Words.count(row + 1))"
+        host.showLoading()
+        let crs = geometryCells.columns[column]?.crs
+        let title = "\(columns[column].name), row \(Words.count(row + 1))"
+        Task { [weak host] in
+            do {
+                let geometry = try await geometryCells.geometry(row: row, column: column)
+                guard let host, host.column == column else { return }
+                if let geometry { host.show([MapPanelItem(geometry: geometry, title: title)], crs: crs) } else { host.fail("NULL") }
+            } catch {
+                guard let host, host.column == column else { return }
+                if case GeometryCells.ReadError.tooLarge(let count) = error {
+                    host.fail("\(ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)) is more than is read for a map")
+                } else {
+                    host.fail(GeometryLabel.failure(error))
+                }
+            }
+        }
+    }
+
+    private func setMapHeight(_ height: CGFloat, row: Int) {
+        guard let geometryCells, let before = geometryCells.map(row: row)?.height else { return }
+        geometryCells.setMapHeight(Double(height.rounded()), row: row)
+        guard geometryCells.map(row: row)?.height != before else { return }
+        noteHeights(of: row..<(row + 1))
+        if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) { placeMap(in: rowView, row: row) }
+        onExpansionChange?()
+    }
+
+    /// The geometry columns the selection reaches into.
+    private var selectedGeometryColumns: [Int] {
+        guard let selection, let geometryCells else { return [] }
+        return selection.columns.filter { geometryCells.isGeometry(column: $0) }
+    }
+
+    /// The most cells one map is given.
+    static let mapCellLimit = 5_000
+
+    /// The geometries of the selected cells on one map, in a window of its own.
+    @objc func showOnMap(_ sender: Any?) {
+        guard let selection, let geometryCells else { return }
+        let selected = selectedGeometryColumns
+        guard let first = selected.first else { return }
+        let rowLimit = max(1, Self.mapCellLimit / selected.count)
+        let rows = selection.rows.lowerBound..<min(selection.rows.upperBound + 1, selection.rows.lowerBound + rowLimit)
+        let cut = rows.count < selection.rows.count
+        let names = columns
+        Task { [weak self] in
+            var items: [MapPanelItem] = []
+            var skipped = 0
+            for column in selected {
+                guard let read = try? await geometryCells.geometries(rows: rows, column: column) else { continue }
+                skipped += read.skipped
+                for found in read.found {
+                    items.append(MapPanelItem(geometry: found.geometry, title: "\(names[column].name), row \(Words.count(found.row + 1))"))
+                }
+            }
+            guard let self else { return }
+            guard !items.isEmpty else { NSSound.beep(); return }
+            let title = items.count == 1 ? "Map: " + (items[0].title ?? names[first].name)
+                : GeometryMapWindows.title(count: items.count, column: selected.count == 1 ? names[first].name : "\(Words.count(selected.count)) columns", skipped: skipped, cut: cut)
+            GeometryMapWindows.show(items, crs: geometryCells.columns[first]?.crs, title: title, near: self.view.window)
+        }
+    }
+
+    // For the checks and the pictures.
+    func isMapOpenForChecks(row: Int, column: Int) -> Bool { geometryCells?.isMapOpen(GridCell(row: row, column: column)) ?? false }
+    func mapForChecks(row: Int) -> InlineMapView? { geometryCells?.rowID(row).flatMap { mapHosts[$0] } }
+    func geometryLabelForChecks(row: Int, column: Int) -> String? { geometryCells?.knownContent(row: row, column: column)?.label }
+    var geometryCellsForChecks: GeometryCells? { geometryCells }
+    func setMapHeightForChecks(_ height: CGFloat, row: Int) { setMapHeight(height, row: row) }
 
     // MARK: the inspector
 
@@ -1026,6 +1287,14 @@ private final class GridTableView: NSTableView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// Only while the window itself is resized by hand. A table view that is in a live resize keeps the rows it
+    /// has when it is scrolled to rows above them, and gives every row in between its cells: after a jump back
+    /// by fifty thousand rows that is a few hundred thousand views and gigabytes. AppKit also puts the views of
+    /// a split view's pane into a live resize while the pane slides in or out (the results area with a tab's
+    /// first result), until that animation has ended; and it does not end while nothing is displayed (the
+    /// display asleep, the screen locked, a run that draws windows nobody sees).
+    override var inLiveResize: Bool { window?.inLiveResize ?? false }
+
     private var clickedBranch: (cell: GridCell, line: Int, all: Bool, cache: ResultPageCache?)?
 
     override func mouseDown(with event: NSEvent) {
@@ -1044,9 +1313,10 @@ private final class GridTableView: NSTableView {
         // (With Option, every level inside is expanded as well.)
         guard event.modifierFlags.intersection([.shift, .command, .control]).isEmpty else { return }
         let all = event.modifierFlags.contains(.option)
-        if event.clickCount == 1, cell.isBranch(line) {
+        let x = cell.convert(point, from: self).x
+        if event.clickCount == 1, cell.isBranch(line, at: x) {
             clickedBranch = (GridCell(row: row, column: column - 1), line, all, grid?.cache)
-        } else if event.clickCount == 2, !all, grid?.focusedColumnIsNested == false {
+        } else if event.clickCount == 2, !all, grid?.focusedColumnIsNested == false, !cell.isBranch(line, at: x) {
             grid?.inspectValue(nil)
         }
     }
@@ -1056,7 +1326,7 @@ private final class GridTableView: NSTableView {
         let point = convert(event.locationInWindow, from: nil)
         guard let branch = clickedBranch, branch.cache === grid?.cache, row(at: point) == branch.cell.row, column(at: point) == branch.cell.column + 1,
               let cell = view(atColumn: branch.cell.column + 1, row: branch.cell.row, makeIfNecessary: false) as? GridCellView,
-              GridCellView.displayLine(at: cell.convert(point, from: self).y) == branch.line else { return }
+              GridCellView.displayLine(at: cell.convert(point, from: self).y) == branch.line, cell.isBranch(branch.line, at: cell.convert(point, from: self).x) else { return }
         _ = grid?.toggleExpansion(at: branch.cell, child: branch.line > 0 ? branch.line - 1 : nil, all: branch.all)
     }
 
@@ -1096,7 +1366,7 @@ private final class GridTableView: NSTableView {
         case 119: grid.move(rows: grid.rowCount, columns: 0, extending: extending)
         case 49, 36:
             // (A value with nothing inside, in a nested column too, is shown whole.)
-            if !grid.focusedColumnIsNested || !grid.toggleFocusedExpansion() { grid.inspectValue(nil) }
+            if !(grid.focusedColumnIsNested || grid.focusedColumnIsGeometry) || !grid.toggleFocusedExpansion() { grid.inspectValue(nil) }
         case 53: if grid.isCopying { grid.cancelCopy() } else { grid.onEscape?() }
         default: super.keyDown(with: event)
         }
@@ -1187,6 +1457,10 @@ final class GridCellView: NSView {
         case text(String)
         /// A list, struct, map or union, drawn from its structure.
         case nested(NestedCell)
+        /// A geometry: its sketch and its label.
+        case geometry(GeometryCell)
+        /// A geometry whose bytes are being read: the text the page has of it, for VoiceOver.
+        case geometryPending(String)
         case gutter(String)
         /// The empty column after the last one.
         case filler
@@ -1195,6 +1469,11 @@ final class GridCellView: NSView {
     static let inspectWidth: CGFloat = 18
     static let levelIndent: CGFloat = 10
     static let treeLineHeight: CGFloat = 19
+    /// The room the chevron and the sketch of a geometry take before its label.
+    static let geometryLead: CGFloat = inspectWidth - 4 + CGFloat(GeometryCells.sketchWidth) + 6
+    /// When set, only this much of the first line, from the left, expands the cell when it is clicked (a geometry:
+    /// its chevron and its sketch; the label selects the cell, as text does).
+    var branchWidth: CGFloat?
     private(set) var lines: [InlineNestedLine] = []
     private(set) var disclosure: Bool?
     private var treeHeader: String?
@@ -1227,6 +1506,12 @@ final class GridCellView: NSView {
         line == 0 ? disclosure != nil : lines.indices.contains(line - 1) && (lines[line - 1].hasChildren || lines[line - 1].isMore)
     }
 
+    /// The same for a click at `x`.
+    func isBranch(_ line: Int, at x: CGFloat) -> Bool {
+        if line == 0, let branchWidth, x > branchWidth { return false }
+        return isBranch(line)
+    }
+
     /// Only format the portion of a long tree that the scroll view can show.
     private func children(in rect: NSRect) -> Range<Int> {
         guard !lines.isEmpty, !rect.isEmpty, !rect.isNull else { return 0..<0 }
@@ -1237,7 +1522,11 @@ final class GridCellView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if disclosure != nil { addCursorRect(lineRect(0), cursor: .pointingHand) }
+        if disclosure != nil {
+            var rect = lineRect(0)
+            if let branchWidth { rect.size.width = min(rect.width, branchWidth) }
+            addCursorRect(rect, cursor: .pointingHand)
+        }
         for index in children(in: visibleRect) where lines[index].hasChildren || lines[index].isMore {
             addCursorRect(lineRect(index + 1), cursor: .pointingHand)
         }
@@ -1253,6 +1542,8 @@ final class GridCellView: NSView {
         return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
     }()
     private static let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+    /// The colour of a sketch in the light and in the dark appearance (the first of the map's colours for shapes).
+    private static let sketchColors = (light: GeometryTheme.standard(dark: false).shape(0), dark: GeometryTheme.standard(dark: true).shape(0))
     private static func style(_ alignment: NSTextAlignment) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
@@ -1313,6 +1604,26 @@ final class GridCellView: NSView {
             draw(text, font: ResultGridViewController.cellFont, color: .labelColor, paragraph: paragraph, in: inner)
         case .nested(let cell):
             draw(nestedText(cell, width: inner.width), in: inner)
+        case .geometry(let cell):
+            // (The labels of a column begin where they begin in a row that has a chevron.)
+            var area = inner
+            if disclosure == nil { area.origin.x += Self.inspectWidth - 4; area.size.width = max(0, area.width - Self.inspectWidth + 4) }
+            if let sketch = cell.content.sketch, let context = NSGraphicsContext.current?.cgContext {
+                context.saveGState()
+                context.clip(to: root)
+                let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                GeometrySketchRenderer.draw(sketch, in: context, at: CGPoint(x: area.minX, y: root.midY - CGFloat(sketch.height) / 2), color: dark ? Self.sketchColors.dark : Self.sketchColors.light)
+                context.restoreGState()
+                area.origin.x += CGFloat(sketch.width) + 6
+                area.size.width = max(0, area.width - CGFloat(sketch.width) - 6)
+                draw(cell.content.label, font: ResultGridViewController.cellFont, color: .labelColor, paragraph: Self.left, in: area)
+            } else {
+                draw(cell.content.label, font: ResultGridViewController.cellFont, color: .secondaryLabelColor, paragraph: Self.left, in: area)
+            }
+        case .geometryPending:
+            let bar = NSRect(x: inner.minX + Self.inspectWidth - 4, y: inner.midY - 3, width: max(0, min(inner.width - Self.inspectWidth + 4, 28)), height: 6)
+            NSColor.quaternaryLabelColor.setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 3, yRadius: 3).fill()
         case .gutter(let text):
             draw(text, font: Self.gutterFont, color: .tertiaryLabelColor, paragraph: Self.right, in: inner)
         case .filler:
@@ -1381,7 +1692,10 @@ final class GridCellView: NSView {
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .cell }
-    override func accessibilityHelp() -> String? { disclosure.map { $0 ? "Collapse" : "Expand" } }
+    override func accessibilityHelp() -> String? {
+        if case .geometry = content { return disclosure.map { $0 ? "Hide the map" : "Show on a map" } }
+        return disclosure.map { $0 ? "Collapse" : "Expand" }
+    }
     override func accessibilityPerformPress() -> Bool { press(line: 0) }
 
     private func press(line: Int) -> Bool {
@@ -1423,6 +1737,8 @@ final class GridCellView: NSView {
         case .null: return "NULL"
         case .text(let text), .gutter(let text): return text
         case .nested(let cell): return NestedFormatter.standard.oneLine(cell.value, budget: 200).plainText
+        case .geometry(let cell): return cell.content.spoken
+        case .geometryPending(let text): return text
         case .filler: return ""
         }
     }
@@ -1496,6 +1812,19 @@ struct NestedCell: Equatable {
     let value: NestedValue
 
     static func == (a: NestedCell, b: NestedCell) -> Bool {
+        a.row == b.row && a.column == b.column && a.token == b.token
+    }
+}
+
+/// A geometry in a cell, with what it shows of it. Two are the same when they are at the same
+/// place of the same content, as nested values are.
+struct GeometryCell: Equatable {
+    let row: Int
+    let column: Int
+    let token: Int
+    let content: GeometryCellContent
+
+    static func == (a: GeometryCell, b: GeometryCell) -> Bool {
         a.row == b.row && a.column == b.column && a.token == b.token
     }
 }

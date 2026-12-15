@@ -8,7 +8,8 @@ extension LocalInstance {
         let manager = FileManager.default
         if let own = location.fileURL, LocalEngine.key(own) == LocalEngine.key(url) { throw EngineError.failed("That is the file this window is on.") }
         if engine?.openInstance(at: url) != nil { throw EngineError.alreadyOpen(url) }
-        if manager.fileExists(atPath: url.path), !replacing { throw EngineError.failed("\(url.lastPathComponent) is there already.") }
+        // (Asked of `FileFacts`: on Windows a database file that a program has open is not there for Foundation.)
+        if FileFacts.exists(url.path), !replacing { throw EngineError.failed("\(url.lastPathComponent) is there already.") }
         // (Replaced under a program that has it open as a database, the file would be gone for that program and what it writes with it.)
         if SavedFile.holder(of: url) != nil { throw EngineError.failed("\(url.lastPathComponent) is open in another program. Close it there first, or save under another name.") }
 
@@ -92,7 +93,7 @@ extension LocalInstance {
             _ = try await run("DETACH \(alias)")
             try Task.checkCancellation()
             try SavedFile.place(staging, onto: url)
-            let bytes = ((try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
+            let bytes = FileFacts.size(url.path) ?? 0
             return SaveOutcome(file: url, byteSize: bytes, notCarried: missing)
         } catch {
             await cleanUp()
@@ -118,7 +119,7 @@ extension LocalEngine {
         let newIdentity = "file:" + LocalEngine.key(new)
         let from = ResultStoreFiles.file(for: "file:" + LocalEngine.key(old), in: directory), to = ResultStoreFiles.file(for: newIdentity, in: directory)
         let manager = FileManager.default
-        guard manager.fileExists(atPath: from.path) else { return false }
+        guard FileFacts.exists(from.path) else { return false }
         // Nobody may open either while they are moved.
         guard claimStore(from.path) else { throw EngineError.alreadyOpen(old) }
         defer { releaseStore(from.path) }
@@ -126,7 +127,7 @@ extension LocalEngine {
         defer { releaseStore(to.path) }
         ResultStoreFiles.remove(to)
         do {
-            if manager.fileExists(atPath: from.path + ".wal") { try manager.moveItem(atPath: from.path + ".wal", toPath: to.path + ".wal") }
+            if FileFacts.exists(from.path + ".wal") { try manager.moveItem(atPath: from.path + ".wal", toPath: to.path + ".wal") }
             try manager.moveItem(at: from, to: to)
         } catch {
             throw EngineError.failed("The kept results could not be moved: \(error.localizedDescription)")

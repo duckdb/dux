@@ -184,6 +184,6 @@ private let modelPath = ProcessInfo.processInfo.environment["DUCKDB_APP_MODEL_PA
         }
         let pid = helper.processIdentifier
         await helper.stop()
-        if let pid { #expect(kill(pid, 0) != 0, "the helper is still running") }
+        if let pid { #expect(!isAlive(pid), "the helper is still running") }
     }
 }

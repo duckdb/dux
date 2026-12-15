@@ -1,0 +1,17 @@
+# A window that was closed while a model was downloading: the next one finds what arrived, paused, in the list
+# of Settings, and Resume goes on from there to the end. What was chosen and what was imported are still there.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+wait Models.Status.slow 10 ^Paused at .* of 6 MB$
+wait Models.Status.breaks 5 ^In use$
+count Models.Row. 5
+shot models-kept-light
+click Models.Primary.slow
+wait Models.Status.slow 60 ^Ready$
+wait Models.Primary.slow 5 ^Use$
+key Escape
+gone Page.Title

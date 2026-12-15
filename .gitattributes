@@ -1,0 +1,4 @@
+# Files are checked out as they are stored, with the line ends they have, on every system. Git for Windows
+# otherwise writes CR LF into a checkout there, and the tests' fixtures, the scenes of scripts/windows-ui and
+# the shell scripts are read as they are.
+* -text

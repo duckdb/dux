@@ -375,7 +375,7 @@ extension LocalInstance {
             } else {
                 let file = URL(fileURLWithPath: attachment.path)
                 // A missing file would be created by ATTACH: an empty database under the old name.
-                guard FileManager.default.fileExists(atPath: file.path) else { item(.failed("The file \(attachment.path) is not there any more.")); continue }
+                guard FileFacts.exists(file.path) else { item(.failed("The file \(attachment.path) is not there any more.")); continue }
                 if otherHolder(of: file) != nil { item(.failed("\(file.lastPathComponent) is open in another window.")); continue }
             }
             item(await outcome(SessionState.attachSQL(attachment)))
@@ -449,11 +449,11 @@ extension LocalEngine {
         let manager = FileManager.default
         var out: [ScratchDatabase] = []
         for file in scratchFiles() {
-            guard let attributes = try? manager.attributesOfItem(atPath: file.path) else { continue }
+            guard let attributes = FileFacts.attributes(file.path) else { continue }
             let directory = file.deletingLastPathComponent()
             let inside = (try? manager.subpathsOfDirectory(atPath: directory.path)) ?? []
-            let bytes = inside.reduce(0) { $0 + (((try? manager.attributesOfItem(atPath: directory.appendingPathComponent($1).path))?[.size] as? Int) ?? 0) }
-            out.append(ScratchDatabase(file: file, modified: (attributes[.modificationDate] as? Date) ?? .distantPast, byteSize: bytes, isOpen: openInstance(at: file) != nil))
+            let bytes = inside.reduce(0) { $0 + (FileFacts.size(directory.appendingPathComponent($1).path) ?? 0) }
+            out.append(ScratchDatabase(file: file, modified: attributes.modified ?? .distantPast, byteSize: bytes, isOpen: openInstance(at: file) != nil))
         }
         return out.sorted { $0.modified > $1.modified }
     }
@@ -489,11 +489,11 @@ extension LocalEngine {
             }
             await instance.close()
         }
-        guard manager.fileExists(atPath: file.path) else { throw EngineError.failed("The scratch database has nothing in it yet.") }
+        guard FileFacts.exists(file.path) else { throw EngineError.failed("The scratch database has nothing in it yet.") }
         // Beside the destination first, then into its place in one step: a failure half-way leaves what was there.
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).saving")
         let wal = URL(fileURLWithPath: file.path + ".wal"), stagingWAL = URL(fileURLWithPath: staging.path + ".wal")
-        let hasWAL = manager.fileExists(atPath: wal.path)
+        let hasWAL = FileFacts.exists(wal.path)
         do {
             try manager.copyItem(at: file, to: staging)
             if hasWAL { try manager.copyItem(at: wal, to: stagingWAL) }

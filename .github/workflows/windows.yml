@@ -1,0 +1,778 @@
+name: Windows
+
+# What runs when:
+#
+#   pull request            build and test, for x64 and for ARM64. No secret, a read-only
+#                           token, nothing is written.
+#   push to main            build and test.
+#   "Run workflow" on main  build and test; then the same commit is built again and signed
+#                           (Azure Trusted Signing). The two installers are kept with the run
+#                           (Artifacts) for 14 days. Nothing is released. (Also for every
+#                           push to main, when the variable WINDOWS_SIGN_ON_MAIN is 'true'.)
+#   tag vX.Y.Z              build, sign and release: the installers and the update feed go to
+#                           the GitHub release of that tag, which is made if it is not there.
+#                           No tests: the tagged commit is one of main and was tested there.
+#
+# Nothing is signed before the variable WINDOWS_SIGNING_READY is 'true' (see the job `plan`).
+#
+# The build is scripts/build-windows.ps1, the same on a developer's machine. docs/WINDOWS.md,
+# "The workflow", has what has to be set up once and what is and is not tested.
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+# The token of every job reads the repository and nothing else. One job, `release`, asks for
+# more, and says so itself.
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run before it. Runs of main and of a tag are
+# never cancelled: a release that is half way must finish or fail on its own.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # .NET's tools say nothing about themselves and send nothing home.
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  # llama-server for every processor of the architecture, not for the one of the runner
+  # that happens to build it (scripts/build-windows.ps1, Step-Llama).
+  LLAMA_PORTABLE: "1"
+
+# The two machines. x64: Windows Server 2022, the image that has Visual Studio 2022, which
+# is what the build was written with. ARM64: Windows 11 on ARM64, built and tested on the
+# processor it is for; that image has a newer Visual Studio (the script takes the one that
+# is there). The labels name images, not versions: the step "Toolchain" prints what the run
+# really had.
+# Should the ARM64 image not do: put the x64 label in its place (`runner: windows-2022`).
+# The script then builds for ARM64 on x64, as it does on a developer's x64 machine, and the
+# tests of ARM64 are left out, since what is built that way cannot run there.
+# (The list is written twice, for `test` and for `build`: keep the two the same.)
+
+jobs:
+  # ------------------------------------------------------------------------------------------
+  # Build and test. This is all a pull request runs, also one from a fork: there is no secret
+  # in this job, its token only reads, and it uploads nothing but, when a test process
+  # crashed, its crash dump.
+  test:
+    name: Build and test (${{ matrix.name }})
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x64, arch: amd64, runner: windows-2022 }
+          - { name: arm64, arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env:
+      # What scripts/build-windows.ps1 builds for.
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ---- Checks that take seconds go first.
+      - name: Scripts parse, pins agree
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($file in @(Get-ChildItem -Path scripts\*.ps1, scripts\windows-ui\*.ps1 -ErrorAction SilentlyContinue)) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) { $bad++; Write-Host "::error file=scripts/$($file.Name),line=$($e.Extent.StartLineNumber)::$($e.Message)" }
+          }
+          # One DuckDB for every platform: the lock's and the Windows build's.
+          $lock = (Select-String -LiteralPath scripts\build-inputs.lock -Pattern '^duckdb (\d[\d.]*)$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $windows = (Select-String -LiteralPath scripts\build-windows.ps1 -Pattern "^\`$DuckDBVersionPinned = '([\d.]+)'" | Select-Object -First 1).Matches[0].Groups[1].Value
+          Write-Host "DuckDB: scripts/build-inputs.lock $lock, scripts/build-windows.ps1 $windows"
+          if ($lock -ne $windows) { $bad++; Write-Host "::error::scripts/build-inputs.lock pins DuckDB $lock, scripts/build-windows.ps1 pins ${windows}: bump them together." }
+          if ($bad) { exit 1 }
+
+      # ---- The tools the image does not have, or has in too many versions.
+      - name: Where things go
+        shell: bash
+        run: |
+          # Outside the checkout and outside the account's home folder: .NET's SDK, the
+          # packages of the window, and the tests' temporary folder (the head of
+          # scripts/build-windows.ps1 says why the tests want theirs outside the home folder).
+          {
+            printf 'DOTNET_INSTALL_DIR=%s\\dotnet\n' "$RUNNER_TEMP"
+            printf 'DOTNET=%s\\dotnet\\dotnet.exe\n' "$RUNNER_TEMP"
+            printf 'NUGET_PACKAGES=%s\\nuget\n' "$RUNNER_TEMP"
+            printf 'TEST_TEMP=%s\\dux-tests\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      # .NET's SDK 8.0 in a folder of its own, which the script is told (DOTNET): the image
+      # has several SDKs and `dotnet` would take the newest.
+      - name: .NET SDK 8.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      # Swift, of the version the script pins: swift.org's installer, whose signature the
+      # script checks. It is not kept between runs: the installer is two gigabytes, which
+      # the cache would hand back no faster than swift.org does, and it has to be run anyway.
+      - name: Swift toolchain
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 toolchain
+      # What the installer added to the account's settings reaches the steps after this one.
+      - name: Swift, for the steps that follow
+        shell: powershell
+        run: |
+          $have = @($env:Path -split ';')
+          $add = @()
+          foreach ($scope in @('Machine', 'User')) {
+            foreach ($folder in @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';')) {
+              if ($folder -and ($folder -match '\\Swift\\') -and ($have -notcontains $folder) -and ($add -notcontains $folder)) { $add += $folder }
+            }
+          }
+          # (Each line is put before what is there: written last to first, they keep their order.)
+          [array]::Reverse($add)
+          foreach ($folder in $add) { Write-Host "PATH += $folder"; [IO.File]::AppendAllText($env:GITHUB_PATH, "$folder`n") }
+          foreach ($name in @('SDKROOT', 'DEVELOPER_DIR')) {
+            $value = [Environment]::GetEnvironmentVariable($name, 'User')
+            if (-not $value) { $value = [Environment]::GetEnvironmentVariable($name, 'Machine') }
+            if ($value) { Write-Host "$name=$value"; [IO.File]::AppendAllText($env:GITHUB_ENV, "$name=$value`n") }
+          }
+          # The installer itself, two gigabytes, is not needed again: the runner's disk is small.
+          Remove-Item -Path build\windows\dl\swift-*.exe -Force -ErrorAction SilentlyContinue
+      - name: Toolchain
+        shell: cmd
+        run: |
+          ver
+          echo processors: %NUMBER_OF_PROCESSORS% (%PROCESSOR_ARCHITECTURE%)
+          swift --version || exit /b 1
+          cmake --version
+          "%DOTNET%" --list-sdks || exit /b 1
+          git --version
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 check
+
+      # ---- What a clean checkout needs before it builds: DuckDB's library, its client and
+      # the two extensions (downloads, each pinned by checksum in the script), llama-server
+      # (built from source, which takes the longest) and the documentation pack. They change
+      # only when a pin changes, so they are kept between runs. The key is the pins and the
+      # script that builds; a run whose script changed starts from the newest cache of the
+      # same pins, and the script checks what a cache gave it (version, platform, the
+      # switches llama-server was built with, the commit of the documentation) and makes
+      # anew what is not right.
+      # A cache written by a pull request is visible to that pull request only; the jobs
+      # that build what is signed restore no cache at all.
+      # Restored and kept in two steps, so that it is kept as soon as the parts are built:
+      # they are right whether or not the tests after them pass.
+      - name: Build inputs, from the cache
+        id: built
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/duckdb
+            build/llama/out
+            build/knowledge/docs.duckdb
+            build/windows/dl/duckdb-*
+          key: windows-built-${{ matrix.name }}-on-${{ runner.arch }}-${{ hashFiles('scripts/build-inputs.lock', 'scripts/build-llama.sh', 'scripts/build-docs-pack.sh') }}-${{ hashFiles('scripts/build-windows.ps1') }}
+          restore-keys: |
+            windows-built-${{ matrix.name }}-on-${{ runner.arch }}-${{ hashFiles('scripts/build-inputs.lock', 'scripts/build-llama.sh', 'scripts/build-docs-pack.sh') }}-
+      - name: Build inputs (DuckDB, httpfs, fts, llama-server, documentation pack)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 engine llama docs
+      - name: Build inputs, into the cache
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/duckdb
+            build/llama/out
+            build/knowledge/docs.duckdb
+            build/windows/dl/duckdb-*
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
+      # The tests of the core and of everything it is made of (swift test). On the machine
+      # they are for only: when ARM64 is built on an x64 runner (see the list of machines
+      # above) there is nothing here that could run them, and the step is left out.
+      # DUCKDB_APP_TESTS_LOADED=1 is the tests' own word for "this machine is busy or small":
+      # the few bounds that measure how long something took are twenty times as wide. What a
+      # test asserts is the same. How many tests run at once is the script's choice (half
+      # the processors).
+      #
+      # A test process that crashes or does not end must fail this step, soon, and say why:
+      #   - Windows shows no window about a crash and asks for no debugger (nobody is there
+      #     to answer, and the process would wait); it writes a small crash dump instead,
+      #     which the step after the next keeps with the run.
+      #   - TEST_MINUTES is the time the build of the tests and the tests may take
+      #     together. After it, what is still running is listed (which process it is tells
+      #     where the tests stopped) and stopped, with everything it started. The step's own
+      #     limit, a little above, is for the case that this did not work either.
+      #   - A crash fails the step also when swift test should say all is well.
+      # (PowerShell 7 holds the pipe: Windows PowerShell 5.1, which runs the script, turns
+      # the redirected error output of a program into errors of its own.)
+      - name: Swift test
+        if: ${{ matrix.arch == 'amd64' || runner.arch == 'ARM64' }}
+        shell: pwsh
+        timeout-minutes: 60
+        env:
+          DUCKDB_APP_TESTS_LOADED: "1"
+          TEST_MINUTES: "45"
+        run: |
+          try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+          $log = Join-Path $env:RUNNER_TEMP 'swift-test.log'
+          $stopped = Join-Path $env:RUNNER_TEMP 'swift-test.stopped'
+          $dumps = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+
+          # ---- a crash is an exit status, not a window
+          try {
+            $wer = 'HKCU:\Software\Microsoft\Windows\Windows Error Reporting'
+            if (-not (Test-Path $wer)) { New-Item -Path $wer -Force | Out-Null }
+            Set-ItemProperty -Path $wer -Name DontShowUI -Value 1 -Type DWord
+            $local = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+            if (-not (Test-Path $local)) { New-Item -Path $local -Force | Out-Null }
+            Set-ItemProperty -Path $local -Name DumpFolder -Value $dumps -Type ExpandString
+            Set-ItemProperty -Path $local -Name DumpType -Value 1 -Type DWord
+            Set-ItemProperty -Path $local -Name DumpCount -Value 5 -Type DWord
+            foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug')) {
+              if ((Test-Path $key) -and (Get-ItemProperty -Path $key -Name Debugger -ErrorAction SilentlyContinue)) {
+                Remove-ItemProperty -Path $key -Name Debugger
+                Write-Host "no debugger is offered at a crash any more ($key)"
+              }
+            }
+          } catch { Write-Host "::warning::The settings for crashes could not all be made: $($_.Exception.Message)" }
+          # (No window either for a library that is missing or a drive that is not there. What this
+          # process sets, the processes it starts have too. Not SEM_NOGPFAULTERRORBOX: with it
+          # Windows would write no crash dump.)
+          try {
+            $mode = Add-Type -Namespace Dux -Name ErrorMode -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+            [void]$mode::SetErrorMode(0x8001)
+          } catch { Write-Host "::warning::SetErrorMode: $($_.Exception.Message)" }
+
+          # ---- the time limit
+          $watch = Start-ThreadJob -ArgumentList $PID, ([int]$env:TEST_MINUTES), $stopped, $env:GITHUB_WORKSPACE -ScriptBlock {
+            param($me, $minutes, $stopped, $workspace)
+            Start-Sleep -Seconds ($minutes * 60)
+            [IO.File]::WriteAllText($stopped, "$minutes minutes`n")
+            $all = @(Get-CimInstance Win32_Process)
+            # Everything this step started, and everything that runs out of the checkout (a
+            # process whose parent is gone is no longer found by its parent).
+            $mine = @{}
+            $queue = New-Object System.Collections.Queue
+            $queue.Enqueue([uint32]$me)
+            while ($queue.Count) {
+              $parent = $queue.Dequeue()
+              foreach ($p in $all) { if ($p.ParentProcessId -eq $parent -and -not $mine.ContainsKey($p.ProcessId)) { $mine[$p.ProcessId] = $p; $queue.Enqueue($p.ProcessId) } }
+            }
+            foreach ($p in $all) { if ($p.ExecutablePath -and $p.ExecutablePath.StartsWith($workspace, [StringComparison]::OrdinalIgnoreCase)) { $mine[$p.ProcessId] = $p } }
+            $say = { param($text) [Console]::Out.WriteLine($text) }
+            & $say "::error::The tests did not end within $minutes minutes. They are stopped; the summary page names the tests that had no result."
+            & $say "##[group]What was running when the time was up (the last of these that is a test process is where the tests stopped)"
+            foreach ($p in ($mine.Values | Sort-Object CreationDate)) {
+              $command = "$($p.CommandLine)"
+              if ($command.Length -gt 300) { $command = $command.Substring(0, 300) + ' ...' }
+              & $say ("  {0,6} (parent {1,6}) since {2:HH:mm:ss}, {3} threads: {4}  {5}" -f $p.ProcessId, $p.ParentProcessId, $p.CreationDate, $p.ThreadCount, $p.Name, $command)
+            }
+            & $say "##[endgroup]"
+            foreach ($p in $all) { if ($p.ParentProcessId -eq $me) { & taskkill.exe /T /F /PID $p.ProcessId 2>&1 | Out-Null } }
+            foreach ($p in $mine.Values) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+          }
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 test 2>&1 |
+            ForEach-Object { "$_" } | Tee-Object -FilePath $log
+          $status = $LASTEXITCODE
+          if (Test-Path -LiteralPath $stopped) { Wait-Job -Job $watch -Timeout 60 | Out-Null; exit 124 }
+          Remove-Job -Job $watch -Force -ErrorAction SilentlyContinue
+          if (Select-String -LiteralPath $log -Pattern '^\*\*\* Program crashed' -Quiet) {
+            Write-Host "::error::A test process crashed (the summary page says where)."
+            if ($status -eq 0) { $status = 1 }
+          }
+          exit $status
+      - name: The tests of ARM64 did not run
+        if: ${{ !(matrix.arch == 'amd64' || runner.arch == 'ARM64') }}
+        shell: bash
+        run: |
+          WHY="DUX for ARM64 was built on an x64 runner: it is built, and its tests did NOT run."
+          echo "::warning::$WHY"
+          echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
+      # When the tests did not end well: which test process crashed and where, which did not
+      # end and with which tests under way, which tests failed
+      # (scripts/windows-test-report.ps1). Also on the run's summary page.
+      - name: What went wrong in the tests
+        if: failure()
+        shell: pwsh
+        run: |
+          $report = & .\scripts\windows-test-report.ps1 (Join-Path $env:RUNNER_TEMP 'swift-test.log') '${{ matrix.name }}' (Join-Path $env:RUNNER_TEMP 'swift-test.stopped')
+          $report | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      # The crash dumps Windows wrote, when there are any (small ones: the threads and
+      # where each was, no memory). The one thing this job ever uploads.
+      - name: Keep the crash dumps
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-windows-crash-dumps-${{ matrix.name }}
+          path: ${{ runner.temp }}\crash-dumps
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # ---- What a release ships, as far as it can be made without a certificate: the app's
+      # folder in the release configuration and its installer. Nothing here is signed.
+      # The packages of the window (NuGet), pinned by Windows/DUX/packages.lock.json, are
+      # kept between runs.
+      - name: The window's packages, from the cache
+        id: nuget
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\nuget
+          key: windows-nuget-${{ matrix.name }}-on-${{ runner.arch }}-${{ hashFiles('Windows/DUX/packages.lock.json', 'Windows/DUX/DUX.csproj') }}
+      - name: The release build, unsigned (the app's folder, the installer)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 app installer
+      - name: The window's packages, into the cache
+        if: steps.nuget.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\nuget
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
+
+  # ------------------------------------------------------------------------------------------
+  # Signing is switched on by two repository variables (Settings > Secrets and variables >
+  # Actions > Variables), both unset in a new repository:
+  #
+  #   WINDOWS_SIGNING_READY=true   the environment `windows-signing` is there and the three
+  #                                secrets of Azure Trusted Signing reach it (docs/WINDOWS.md,
+  #                                "The workflow"). Without it nothing is signed.
+  #   WINDOWS_SIGN_ON_MAIN=true    every push to main is signed too. Without it a push to
+  #                                main is built and tested, and signing is for "Run
+  #                                workflow" on main and for tags.
+  #
+  # This job only speaks when signing was asked for and is not set up: a notice for
+  # "Run workflow", a failure for a tag, which is a release that then does not happen.
+  # (A job that names an environment that does not exist would make it, without any rule,
+  # and then fail for want of secrets: so the signing job is not started at all.)
+  signing-not-set-up:
+    name: Signing is not set up
+    if: >-
+      ${{ github.repository == 'duckdb/dux'
+      && vars.WINDOWS_SIGNING_READY != 'true'
+      && ( startsWith(github.ref, 'refs/tags/v')
+           || ( github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ) ) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say so
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          WHY="The repository variable WINDOWS_SIGNING_READY is not 'true': nothing is signed. Set up the environment windows-signing and its secrets (docs/WINDOWS.md, \"The workflow\"), then set the variable."
+          echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          case "$REF" in
+            refs/tags/*) echo "::error::$WHY The Windows files of this tag were not released: when signing is set up, run this workflow run again."; exit 1 ;;
+            *) echo "::notice::$WHY" ;;
+          esac
+
+  # ------------------------------------------------------------------------------------------
+  # Whether this run signs, and what it makes. Never for a pull request, and only in the
+  # repository the releases are made in. For a tag, for "Run workflow" on main, and for
+  # pushes to main when WINDOWS_SIGN_ON_MAIN is 'true'. The three jobs after this one run
+  # when this one passed, and not otherwise.
+  #
+  # A tag is a release, and is checked before anything is built or any secret is used: the
+  # tag is the version of release/release.env, the window has that version too, the commit
+  # is one of main, the notes are written. Anything else is a snapshot: signed like a
+  # release, never published.
+  plan:
+    name: What this run makes
+    needs: test
+    if: >-
+      ${{ !cancelled()
+      && github.repository == 'duckdb/dux'
+      && github.event_name != 'pull_request'
+      && vars.WINDOWS_SIGNING_READY == 'true'
+      && ( startsWith(github.ref, 'refs/tags/v')
+           || ( needs.test.result == 'success'
+                && github.ref == 'refs/heads/main'
+                && ( github.event_name == 'workflow_dispatch' || vars.WINDOWS_SIGN_ON_MAIN == 'true' ) ) ) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.what.outputs.mode }}
+      version: ${{ steps.what.outputs.version }}
+      build: ${{ steps.what.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: What this run makes
+        id: what
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          SETTINGS="$(release/load-env.sh)"
+          VERSION="$(printf '%s\n' "$SETTINGS" | sed -n 's/^APP_VERSION=//p')"
+          BUILD="$(printf '%s\n' "$SETTINGS" | sed -n 's/^APP_BUILD=//p')"
+          # The version the window and the installer carry (scripts/build-windows.ps1 reads it there).
+          WINDOW="$(sed -n 's/^.*<Version>\([0-9][0-9.]*\)<\/Version>.*$/\1/p' Windows/DUX/DUX.csproj | head -1)"
+          [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "::error::APP_BUILD of release/release.env is not a number"; exit 1; }
+          case "$REF" in
+            refs/tags/v*)
+              [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$REF_NAME is not a release tag (vX.Y.Z)"; exit 1; }
+              if [ "$REF_NAME" != "v$VERSION" ]; then
+                echo "::error::The tag is $REF_NAME, release/release.env of the tagged commit says APP_VERSION=$VERSION (build $BUILD). Raise APP_VERSION and APP_BUILD on main first, then tag that commit."
+                exit 1
+              fi
+              if [ "$WINDOW" != "$VERSION" ]; then
+                echo "::error::Windows/DUX/DUX.csproj says <Version>$WINDOW</Version>, release/release.env says APP_VERSION=$VERSION: a release has one version. Bring the two to the same on main, then tag that commit."
+                exit 1
+              fi
+              git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "::error::The tagged commit is not on main: a release is made from a commit of main."
+                exit 1
+              fi
+              if [ ! -s "release/notes/$VERSION.md" ]; then
+                echo "::error::release/notes/$VERSION.md is missing: the notes of a release are written before its tag."
+                exit 1
+              fi
+              echo "mode=release" >> "$GITHUB_OUTPUT"
+              echo "Release $REF_NAME for Windows: version $VERSION, build $BUILD" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              if [ "$WINDOW" != "$VERSION" ]; then
+                echo "::warning::Windows/DUX/DUX.csproj says <Version>$WINDOW</Version>, release/release.env says APP_VERSION=$VERSION. The installers of this run carry $WINDOW; a tag is refused until the two are the same."
+              fi
+              echo "mode=snapshot" >> "$GITHUB_OUTPUT"
+              echo "Snapshot of $(git rev-parse --short HEAD) for Windows: version $WINDOW, build $BUILD (not a release)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          esac
+          echo "version=$WINDOW" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------------------------------
+  # What is signed is built here, on its own: from nothing, with no cache restored (every
+  # download is checked against its pin), and in a job that has no secret and no
+  # environment. It hands the app's folder, unsigned, to the job after it.
+  build:
+    name: Build for signing (${{ matrix.name }})
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x64, arch: amd64, runner: windows-2022 }
+          - { name: arm64, arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      ARCH: ${{ matrix.arch }}
+      # The number of this build, the program's fourth number: the same one the job `sign`
+      # gives the installer, which the script refuses to make from an app of another number.
+      # (The job `test` gives none, to the app and to the installer alike.)
+      DUX_BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Where things go
+        shell: bash
+        run: |
+          {
+            printf 'DOTNET_INSTALL_DIR=%s\\dotnet\n' "$RUNNER_TEMP"
+            printf 'DOTNET=%s\\dotnet\\dotnet.exe\n' "$RUNNER_TEMP"
+            printf 'NUGET_PACKAGES=%s\\nuget\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      - name: .NET SDK 8.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Swift toolchain
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 toolchain
+      - name: Swift, for the steps that follow
+        shell: powershell
+        run: |
+          $have = @($env:Path -split ';')
+          $add = @()
+          foreach ($scope in @('Machine', 'User')) {
+            foreach ($folder in @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';')) {
+              if ($folder -and ($folder -match '\\Swift\\') -and ($have -notcontains $folder) -and ($add -notcontains $folder)) { $add += $folder }
+            }
+          }
+          [array]::Reverse($add)
+          foreach ($folder in $add) { Write-Host "PATH += $folder"; [IO.File]::AppendAllText($env:GITHUB_PATH, "$folder`n") }
+          foreach ($name in @('SDKROOT', 'DEVELOPER_DIR')) {
+            $value = [Environment]::GetEnvironmentVariable($name, 'User')
+            if (-not $value) { $value = [Environment]::GetEnvironmentVariable($name, 'Machine') }
+            if ($value) { Write-Host "$name=$value"; [IO.File]::AppendAllText($env:GITHUB_ENV, "$name=$value`n") }
+          }
+          # The installer itself, two gigabytes, is not needed again: the runner's disk is small.
+          Remove-Item -Path build\windows\dl\swift-*.exe -Force -ErrorAction SilentlyContinue
+      - name: Toolchain
+        shell: cmd
+        run: |
+          ver
+          swift --version || exit /b 1
+          cmake --version
+          "%DOTNET%" --list-sdks || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 check
+      - name: Build inputs (DuckDB, httpfs, fts, llama-server)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 engine llama
+      - name: The app's folder (core, window, documentation pack, runtime)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 app
+      # (build\windows\DUX, or DUX-arm64 when ARM64 was built on an x64 runner.)
+      - name: Hand the app's folder on, unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-windows-unsigned-app-${{ matrix.name }}
+          path: build/windows/DUX${{ (matrix.arch == 'arm64' && runner.arch != 'ARM64') && '-arm64' || '' }}
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+
+  # ------------------------------------------------------------------------------------------
+  # Sign: the programs and libraries of the two app folders, then the installer of each,
+  # which is made here from the signed folder. One job for both architectures, on x64 (a
+  # signature is put on a file, whatever machine the file is for), so that the two
+  # installers and the feed that names them come out of one folder, the way
+  # scripts/build-windows.ps1 makes them on a developer's machine.
+  #
+  # The signing is Azure Trusted Signing, with the account and the certificate profile that
+  # sign DuckDB itself. The secrets are those of the environment `windows-signing`. With
+  # required reviewers on the environment, somebody has to approve each run of this job
+  # before a secret is handed out; with its branch rule (main, and tags v*), no other branch
+  # gets them at all. Nothing is compiled in this job, no cache is restored, and each secret
+  # goes to the two steps that sign and to no other.
+  sign:
+    name: Sign
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    environment: windows-signing
+    env:
+      AZURE_CODESIGN_ENDPOINT: https://eus.codesigning.azure.net/
+      AZURE_CODESIGN_ACCOUNT: duckdb-signing-2
+      AZURE_CODESIGN_PROFILE: duckdb-certificate-profile
+      # The number of this build (the installer's fourth number, and what the feed says).
+      DUX_BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Where things go
+        shell: bash
+        run: |
+          {
+            printf 'DOTNET_INSTALL_DIR=%s\\dotnet\n' "$RUNNER_TEMP"
+            printf 'DOTNET=%s\\dotnet\\dotnet.exe\n' "$RUNNER_TEMP"
+            printf 'NUGET_PACKAGES=%s\\nuget\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      # (For WiX, which makes the installers and is a tool of .NET.)
+      - name: .NET SDK 8.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      # The two folders, where the script has them on an x64 machine: its own architecture
+      # in build\windows\DUX, the other one in build\windows\DUX-arm64.
+      - name: The app's folder, x64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dux-windows-unsigned-app-x64
+          path: build/windows/DUX
+      - name: The app's folder, ARM64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dux-windows-unsigned-app-arm64
+          path: build/windows/DUX-arm64
+
+      # The two halves of the update key, before anything is signed: the public one is in
+      # release/release.env and in the apps, the private one is a secret of this environment.
+      #   neither       the apps of this tree do not update themselves and the feed is not
+      #                 signed. Said on the summary page; a release is still made.
+      #   both          the feed is signed (the script checks it against the public key).
+      #   one of them   stops here: the script would stop at the feed, after all the signing
+      #                 (`verify-signed` wants a signed feed once the apps have a key, and
+      #                 `feed` wants the public key once it is given the private one).
+      # (Only whether the secret is there comes into this step, not the secret.)
+      - name: The update key
+        shell: bash
+        env:
+          HAVE_SIGNING_KEY: ${{ secrets.WINDOWS_UPDATE_SIGNING_KEY != '' }}
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          PUBLIC="$(release/load-env.sh | sed -n 's/^WINDOWS_UPDATE_PUBLIC_KEY=//p')"
+          if [ -z "$PUBLIC" ] && [ "$HAVE_SIGNING_KEY" != "true" ]; then
+            WHY="No update key (WINDOWS_UPDATE_PUBLIC_KEY in release/release.env is empty): the apps of this $MODE do not update themselves, and dux-update-windows.json is not signed. docs/WINDOWS.md, \"Updates\", says how the key is made."
+            echo "::warning::$WHY"
+            echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -z "$PUBLIC" ]; then
+            echo "::error::The secret WINDOWS_UPDATE_SIGNING_KEY is set, but WINDOWS_UPDATE_PUBLIC_KEY in release/release.env is empty: no app could check the feed. Put the public key into release/release.env."
+            exit 1
+          elif [ "$HAVE_SIGNING_KEY" != "true" ]; then
+            echo "::error::The apps are built with an update key (WINDOWS_UPDATE_PUBLIC_KEY in release/release.env), but the secret WINDOWS_UPDATE_SIGNING_KEY of the environment windows-signing is not set: the feed could not be signed, and no installed app would take it."
+            exit 1
+          else
+            echo "The feed will be signed with the update key."
+          fi
+
+      # Which files need a signature: every program and library that carries no valid one
+      # (ours, and what arrives unsigned from others). What its publisher signed is left alone.
+      - name: The files to sign
+        shell: cmd
+        run: |
+          set "ARCH=amd64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 sign-list || exit /b 1
+          set "ARCH=arm64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 sign-list || exit /b 1
+      - name: The files to sign, as one list
+        id: app
+        shell: powershell
+        run: |
+          $all = @()
+          foreach ($name in @('x64', 'arm64')) {
+            $files = @(Get-Content -LiteralPath "build\windows\sign-files-$name.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            if ($files.Count -eq 0) { Write-Host "::error::Nothing to sign for ${name}: not even DUX.exe, which nobody signed before."; exit 1 }
+            foreach ($file in $files) {
+              if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or ($file -match '[,\r\n]')) { Write-Host "::error::Not a file that can be signed: $file"; exit 1 }
+            }
+            $all += $files
+          }
+          Write-Host "$($all.Count) files to sign"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "files=$($all -join ',')`n")
+
+      # ---- From here on the job uses secrets. Each goes to the step that signs.
+      # (The action keeps nothing between runs here: cache-dependencies is off.)
+      - name: Sign the programs and libraries
+        uses: Azure/artifact-signing-action@1d365fec12862c4aa68fcac418143d73f0cea293 # v0.5.11
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_CODESIGN_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CODESIGN_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CODESIGN_CLIENT_SECRET }}
+          endpoint: ${{ env.AZURE_CODESIGN_ENDPOINT }}
+          trusted-signing-account-name: ${{ env.AZURE_CODESIGN_ACCOUNT }}
+          certificate-profile-name: ${{ env.AZURE_CODESIGN_PROFILE }}
+          files: ${{ steps.app.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      # Everything in the two folders is signed and time-stamped now, or the run stops here.
+      # Then the installers, each from its folder as it is: making one must not change a file
+      # of the folder, and the script checks that it did not.
+      - name: Every program and library is signed
+        shell: cmd
+        run: |
+          set "ARCH=amd64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 verify-signed || exit /b 1
+          set "ARCH=arm64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 verify-signed || exit /b 1
+      - name: The installers
+        shell: cmd
+        run: |
+          set "ARCH=amd64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 installer || exit /b 1
+          set "ARCH=arm64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 installer || exit /b 1
+      - name: The installers to sign
+        id: installers
+        shell: powershell
+        run: |
+          # (The ones named by their version. Their copies under the fixed names are made anew from the signed ones.)
+          $files = @(Get-ChildItem -Path build\windows\dist\DUX-*-windows-*.msi | ForEach-Object { $_.FullName })
+          $files | ForEach-Object { Write-Host $_ }
+          if ($files.Count -ne 2) { Write-Host "::error::Expected two installers (x64 and arm64), found $($files.Count)."; exit 1 }
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "files=$($files -join ',')`n")
+      - name: Sign the installers
+        uses: Azure/artifact-signing-action@1d365fec12862c4aa68fcac418143d73f0cea293 # v0.5.11
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_CODESIGN_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CODESIGN_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CODESIGN_CLIENT_SECRET }}
+          endpoint: ${{ env.AZURE_CODESIGN_ENDPOINT }}
+          trusted-signing-account-name: ${{ env.AZURE_CODESIGN_ACCOUNT }}
+          certificate-profile-name: ${{ env.AZURE_CODESIGN_PROFILE }}
+          files: ${{ steps.installers.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      # The copies under the fixed names and the feed, from the signed installers; then the
+      # check a release must pass: every program, every library and both installers carry a
+      # valid signature with a time stamp, and, when the apps have an update key, the feed
+      # is signed with it and describes these installers.
+      # The feed is signed here, with the private key of WINDOWS_UPDATE_PUBLIC_KEY (the
+      # secret WINDOWS_UPDATE_SIGNING_KEY of the environment): the last secret of this job.
+      - name: The feed, and everything is signed
+        shell: cmd
+        env:
+          DUX_UPDATE_SIGNING_KEY: ${{ secrets.WINDOWS_UPDATE_SIGNING_KEY }}
+        run: |
+          set "ARCH=amd64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 sign-installer verify-signed || exit /b 1
+          set "ARCH=arm64"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 verify-signed || exit /b 1
+      # ---- No secret is used after this line.
+
+      - name: What was made
+        shell: powershell
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          $feed = Get-Content -Raw -Encoding UTF8 -LiteralPath build\windows\dist\dux-update-windows.json | ConvertFrom-Json
+          $lines = @("### DUX $($feed.app_version) for Windows (build $($feed.build))$(if ($env:MODE -ne 'release') { ', snapshot: not a release' })", '',
+                     "commit ``$($env:COMMIT)``", '', '| file | bytes | sha256 | signed by |', '|---|---:|---|---|')
+          foreach ($arch in @('x64', 'arm64')) {
+            $installer = $feed.installers.$arch
+            if (-not $installer -or -not $installer.signer) { Write-Host "::error::The feed names no signed installer for $arch."; exit 1 }
+            $lines += "| $($installer.file) | $($installer.size) | ``$($installer.sha256)`` | $($installer.signer) |"
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n")
+      # The signed files, kept with the run. For a tag this is what the next job publishes.
+      - name: Keep the signed files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dux-windows-${{ needs.plan.outputs.mode }}-${{ needs.plan.outputs.version }}
+          path: |
+            build/windows/dist/DUX-*.msi
+            build/windows/dist/dux-update-windows.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  # ------------------------------------------------------------------------------------------
+  # Publish, for a tag only. The one job that may write to the repository, and it holds no
+  # signing secret: it takes the files the job before it signed, checks them against the
+  # feed, and puts them on the GitHub release of the tag (release/publish-github-windows.sh).
+  # The macOS workflow publishes on the same release; either may be there first.
+  release:
+    name: Release
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.plan.outputs.mode == 'release' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'duckdb/dux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The signed files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dux-windows-release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish on the release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: release/publish-github-windows.sh dist

@@ -27,11 +27,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run before it. Runs of main and of a tag are
-# never cancelled: a release that is half way must finish or fail on its own.
+# A newer push to a pull request or to main replaces the run before it (a run of main that
+# waited for the one before it stood in the queue for the better part of an hour). A run of
+# a tag and a run that was started by hand are never cancelled: a release that is half way
+# must finish or fail on its own.
 concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: macos-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 env:
   # Python and pip leave nothing outside the workspace and read no user's settings.
@@ -51,7 +53,8 @@ jobs:
     # (Swift 6.4). The label names an image, not a version: the step "Toolchain" prints what
     # the run really had.
     runs-on: xcode-27
-    timeout-minutes: 90
+    # (Without the cache the build inputs alone take 45 to 50 minutes.)
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,22 +136,28 @@ jobs:
 
       - name: Swift build
         run: swift build
-      # At most four tests at a time. Swift Testing starts every test at once, and many of
+      # At most six tests at a time. Swift Testing starts every test at once, and many of
       # these run on the main actor or wait on timers: with several hundred taking turns on
       # the three cores of a hosted runner, a test that depends on "this happens within a
-      # second" fails now and then. The variable is Swift Testing's own and marked
-      # experimental: should a later toolchain drop it, the tests run all at once again and
-      # nothing else changes.
+      # second" fails now and then. (Six is what has passed here; with four the tests of
+      # the model's helper stood still on the hosted runner in three runs of four, and on
+      # no other machine. The repository variable MACOS_TEST_WIDTH sets another number.)
+      # The variable is Swift Testing's own and marked experimental: should a later
+      # toolchain drop it, the tests run all at once again and nothing else changes.
       # DUCKDB_APP_TESTS_LOADED=1 is the tests' own word for "this machine is busy or small":
       # the few bounds that measure how long something took are twenty times as wide
       # (TestTiming.bound). What a test asserts is the same.
+      # scripts/watched-swift-test.sh passes every line on as it is written and ends a run
+      # that has written nothing for ten minutes, or takes more than forty, with the tests
+      # that have no result and the stacks of the test process: a test that hangs is named
+      # in the log, and the job goes on to its end instead of into its time limit.
       - name: Swift test
         env:
-          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: ${{ vars.MACOS_TEST_WIDTH || '6' }}
           DUCKDB_APP_TESTS_LOADED: "1"
-        run: |
-          set -o pipefail
-          swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+          SWIFT_TEST_QUIET_SECONDS: "600"
+          SWIFT_TEST_TOTAL_SECONDS: "2400"
+        run: scripts/watched-swift-test.sh
       # When the tests did not end well: which tests were started and never said how they
       # ended. A run that hangs or whose process dies has no failed test to point at; the
       # test that was under way is among these.

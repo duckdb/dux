@@ -10,6 +10,7 @@
 #   overview.png, ask.png, models.png   DuckDB --render-shots <dir> --readme --only ask
 #   sql.png, terminal.png               DuckDB --render-shots <dir> --readme --only sql
 #   settings.png                        DuckDB --render-shots <dir> --readme --only settings
+#   geometry.png                        DuckDB --render-shots <dir> --readme --only geometry
 #   quicklook.png                       quicklook-check --render <the database the sql scene made> <file>
 #
 # With what: the sample data of the start page (scripts/build-demo-data.sh, run here when build/demo is empty)
@@ -57,7 +58,7 @@ QUICKLOOK_CHECK_SCRATCH="$WORK/quicklook" "$BIN/quicklook-check" --render "$RUN/
 sips --matchTo "/System/Library/ColorSync/Profiles/sRGB Profile.icc" "$OUT/quicklook.png" >/dev/null
 
 mkdir -p docs/images
-for name in overview ask models sql terminal quicklook settings; do
+for name in overview ask models sql terminal quicklook settings geometry; do
   file="$OUT/$name.png"
   [ -f "$file" ] || fail "$name.png was not drawn"
   size="$(stat -f %z "$file")"

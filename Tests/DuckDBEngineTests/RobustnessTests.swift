@@ -159,9 +159,10 @@ import DuckDBEngineMock
         let started = Date()
         session.interrupt()                                     // ends the first, cancels the second where it waits
         async let third = session.preview("SELECT 3 AS three", policy: policy)
-        guard case .interrupted = await first else { Issue.record("the first preview was not interrupted"); return }
-        guard case .interrupted = await second else { Issue.record("the second preview ran"); return }
-        guard case .result(let handle) = await third else { Issue.record("the third preview did not run"); return }
+        let (one, two, three) = await (first, second, third)
+        guard case .interrupted = one else { Issue.record("the first preview was not interrupted: \(one)"); return }
+        guard case .interrupted = two else { Issue.record("the second preview ran: \(two)"); return }
+        guard case .result(let handle) = three else { Issue.record("the third preview did not run: \(three)"); return }
         #expect(try await handle.page(offset: 0, count: 1).text(row: 0, column: 0) == "3")
         #expect(Date().timeIntervalSince(started) < TestTiming.patience)           // the second did not run (it would for two minutes)
         // A run that waits behind a preview is not cancelled by an interrupt: the preview gives way to it.

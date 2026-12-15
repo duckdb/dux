@@ -20,10 +20,30 @@ final class Scratch {
         var configuration = LocalEngine.Configuration(resultStoreDirectory: directory.appendingPathComponent("results"), inMemoryRowLimit: inMemoryRowLimit, threads: TestTiming.threads)
         if let minimumFreeDiskSpace { configuration.minimumFreeDiskSpace = minimumFreeDiskSpace }
         engine = try LocalEngine(configuration: configuration)
+        #if os(Windows)
+        // On Windows httpfs and fts are not in the engine's library: scripts\build-windows.ps1 fetches them beside it and
+        // says where (DUCKDB_APP_EXTENSIONS_DIR). They are linked into this folder, where the tests' databases look for
+        // extensions, so that what needs them is tested there as well. (Nothing is installed: the files are there already.)
+        if let beside = ProcessInfo.processInfo.environment["DUCKDB_APP_EXTENSIONS_DIR"], let names = FileManager.default.subpaths(atPath: beside) {
+            for name in names where name.hasSuffix(".duckdb_extension") {
+                let link = extensionDirectory.appendingPathComponent(name)
+                try? FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? FileManager.default.linkItem(at: URL(fileURLWithPath: beside).appendingPathComponent(name), to: link)) != nil { linkedExtensions.append(name) }
+            }
+        }
+        #endif
     }
     deinit { try? FileManager.default.removeItem(at: directory) }
 
     var extensionDirectory: URL { directory.appendingPathComponent("extensions") }
+    /// The extension files that were put there before any test ran (Windows only: see `init`), as paths in that folder.
+    private(set) var linkedExtensions: [String] = []
+    /// The extension files that are in the folder now and were not put there by `init`: what a test fetched.
+    var fetchedExtensions: [String] {
+        let all = (try? FileManager.default.subpathsOfDirectory(atPath: extensionDirectory.path)) ?? []
+        let linked = Set(linkedExtensions.map { $0.replacingOccurrences(of: "\\", with: "/") })
+        return all.filter { $0.hasSuffix(".duckdb_extension") && !linked.contains($0.replacingOccurrences(of: "\\", with: "/")) }
+    }
 
     /// The only options tests open a database with: extensions, home and secrets inside the
     /// scratch directory, and no automatic installs.
@@ -56,6 +76,15 @@ final class Scratch {
 ///   rather than what it happened to be doing. `DUCKDB_APP_TESTS_LOADED=1` (for a release
 ///   run on a machine that is busy) widens those bounds twentyfold: still a bound against
 ///   a regression of an order of magnitude, no longer a measurement.
+/// Windows, where a few tests are left out or expect something else: each says why.
+enum OnWindows {
+    #if os(Windows)
+    static let isIt = true
+    #else
+    static let isIt = false
+    #endif
+}
+
 enum TestTiming {
     static let isLoaded = ProcessInfo.processInfo.environment["DUCKDB_APP_TESTS_LOADED"] == "1"
     /// The bound of a timing test: as written on a machine that is free, twenty times that with DUCKDB_APP_TESTS_LOADED=1.
@@ -147,7 +176,12 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let instance = try await scratch.open()
         let session = try instance.newSession()
         let builtIn = try await scalar(session, "SELECT string_agg(extension_name, ',' ORDER BY extension_name) FROM duckdb_extensions() WHERE install_mode = 'STATICALLY_LINKED'")
+        #if os(Windows)
+        // (DuckDB's library for Windows has httpfs and fts beside it, as extensions that are loaded, not in it.)
+        #expect(builtIn == "autocomplete,core_functions,icu,json,parquet")
+        #else
         #expect(builtIn == "autocomplete,core_functions,fts,httpfs,icu,json,parquet")
+        #endif
         await instance.close()
     }
 
@@ -430,11 +464,12 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let error = try #require(await session.run("SELECT ST_Point(1, 2)", onProgress: nil).error)
         #expect(error.kind == .missingExtension)
         #expect(error.missingExtension == "spatial")
-        let downloaded = (try? FileManager.default.subpathsOfDirectory(atPath: scratch.extensionDirectory.path)) ?? []
-        #expect(downloaded.filter { $0.hasSuffix(".duckdb_extension") }.isEmpty)
+        #expect(scratch.fetchedExtensions.isEmpty)
         await instance.close()
     }
 
+    // (Two tests that are not for Windows: its folders hold no named pipes.)
+    #if !os(Windows)
     /// A named pipe nobody writes to: opening it waits for a writer, inside DuckDB, where its interrupt does not reach.
     @Test(.timeLimit(.minutes(2))) func anInterruptEndsAStatementThatWaitsForANamedPipe() async throws {
         let scratch = try Scratch()
@@ -498,6 +533,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         #expect(try await scalar(session, "SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'fed%'") == "0")
         await instance.close()
     }
+    #endif
 
     /// A statement that still waits its turn behind another when the stop comes is not begun: it ends as a stopped one.
     @Test(.timeLimit(.minutes(2))) func anInterruptTakesAStatementThatWaitsItsTurnOutOfTheQueue() async throws {
@@ -832,7 +868,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
                         stopped.signal()
                     }
                 }
-                usleep(20_000)
+                Thread.sleep(forTimeInterval: 0.02)
                 session.endGuard()
                 asking.finish()
                 stopped.wait()
@@ -1020,7 +1056,8 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let snapshot = try await instance.catalog.snapshot()
         #expect(snapshot.databases.map(\.name) == ["memory", "second"])
         #expect(snapshot.databases[1].isReadOnly)
-        #expect(snapshot.databases[1].path?.hasSuffix(other.path) == true)        // DuckDB reports /private/var/... for /var/...
+        // (DuckDB reports /private/var/... for /var/..., and on Windows the path with backslashes.)
+        #expect(snapshot.databases[1].path?.replacingOccurrences(of: "\\", with: "/").hasSuffix(other.path) == true)
         #expect(snapshot.databases[1].schemas.first { $0.name == "main" }?.tables.map(\.name) == ["things"])
         let session = try instance.newSession()
         #expect(try await scalar(session, "SELECT count(*) FROM second.things") == "0")
@@ -1109,6 +1146,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
     }
 }
 
+#if !os(Windows)
 /// Opens a named pipe for writing and closes it again, so that a reader that waits for one wakes.
 private func pokePipe(_ path: String) {
     #if canImport(Darwin)
@@ -1119,3 +1157,4 @@ private func pokePipe(_ path: String) {
     if writer >= 0 { Glibc.close(writer) }
     #endif
 }
+#endif

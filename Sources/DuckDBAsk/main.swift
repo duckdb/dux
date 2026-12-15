@@ -14,12 +14,25 @@
 import AskCommandLine
 import Foundation
 
+#if os(Windows)
+if let problem = EngineLibrary.problem() {
+    FileHandle.standardError.write(Data("failed: \(problem)\n".utf8))
+    exit(1)
+}
+#endif
+
 var arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == AskCommand.argument { arguments.removeFirst() }
 
 // The home folder in effect, as the app has it (Surroundings.home): what the environment
 // says, when it is a path; else the account's.
 let environment = ProcessInfo.processInfo.environment
+#if os(Windows)
+// (On Windows the account's folder is %USERPROFILE%; written with "/" between its parts, as
+// the rest of Ask writes paths. DuckDB and Foundation read both strokes there.)
+let home = (environment["USERPROFILE"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()).replacingOccurrences(of: "\\", with: "/")
+#else
 let home = ["CFFIXED_USER_HOME", "HOME"].lazy.compactMap { environment[$0] }.first { $0.hasPrefix("/") } ?? NSHomeDirectory()
+#endif
 
 AskCommand.run(arguments, home: home, program: "duckdb-ask")

@@ -10,7 +10,9 @@
 // Scenes (`--only`): ask (overview.png: a chart that was asked for; ask.png: an answer with its result and the
 // steps that led to it; models.png: the list of models), sql (sql.png: the editor on a database file, a result
 // and the Column Explorer; terminal.png: the same window in Terminal mode; the database file stays in the home of
-// the run as penguins.duckdb, for the Quick Look picture), settings (settings.png: the SQL Editor pane).
+// the run as penguins.duckdb, for the Quick Look picture), settings (settings.png: the SQL Editor pane),
+// geometry (geometry.png: a result with a geometry column, the sketches in its cells and a row's map; a few
+// places written into the statement, no sample data).
 //
 // The files are written for a web page: in sRGB whatever the display of the Mac that drew them, and with 64 levels
 // for each colour instead of 256, which the eye does not tell apart and which makes the files a good third smaller.
@@ -20,6 +22,7 @@ import UniformTypeIdentifiers
 import Assistant
 import AssistantLlama
 import DuckDBEngine
+import GeometryViews
 import LauncherCore
 import Workbench
 
@@ -127,13 +130,16 @@ enum ReadmeShots {
         }
         NSApp.appearance = NSAppearance(named: .aqua)
         let environment = try Shots.environment(options, appSettings: AppSettings(store: .standard))
-        guard let sample = AskSample.penguins(resources: Bundle.main.resourceURL) else {
-            throw Shots.Failure(description: "readme: no sample data: run scripts/build-demo-data.sh and name its folder in DUCKDB_APP_DEMO_DATA")
-        }
         let wants: (String) -> Bool = { options.only.isEmpty || options.only.contains($0) }
-        if wants("ask") { try await ask(options, environment, sample) }
-        if wants("sql") { try await sql(options, environment, sample) }
+        if wants("ask") || wants("sql") {
+            guard let sample = AskSample.penguins(resources: Bundle.main.resourceURL) else {
+                throw Shots.Failure(description: "readme: no sample data: run scripts/build-demo-data.sh and name its folder in DUCKDB_APP_DEMO_DATA")
+            }
+            if wants("ask") { try await ask(options, environment, sample) }
+            if wants("sql") { try await sql(options, environment, sample) }
+        }
         if wants("settings") { try await settings(options) }
+        if wants("geometry") { try await geometry(options, environment) }
     }
 
     private static func ask(_ options: Shots.Options, _ environment: WorkbenchEnvironment, _ sample: AskSample) async throws {
@@ -214,6 +220,33 @@ enum ReadmeShots {
         await controller.performSwitch(to: .editor)
         await Shots.pause(0.5)
         await AskShots.close(controller)
+        await controller.closing?.value
+    }
+
+    /// A result with a geometry column: the route's row with its map.
+    private static func geometry(_ options: Shots.Options, _ environment: WorkbenchEnvironment) async throws {
+        guard WorldMapFile.shared != nil else { throw Shots.Failure(description: "readme: no world map: run scripts/build-map-data.sh") }
+        let controller = DatabaseWindowController(environment: environment, location: .memory, readOnly: false, mode: .editor, neighbour: nil)
+        // (A little smaller than the other pictures: a map has more in it than a table, and the file is to stay under the limit for the README's pictures.)
+        Shots.place(controller.window, size: NSSize(width: 1140, height: 730))
+        try await controller.start()
+        guard let session = controller.model.selectedTab?.session else { throw Shots.Failure(description: "readme: no session") }
+        if case .failed(let error) = await session.run("CREATE TABLE places AS " + Shots.placesQuery, onProgress: nil).status { throw Shots.Failure(description: "readme: the places: \(error)") }
+        controller.model.refreshCatalog()
+        await controller.model.waitForCatalog()
+        if let tab = controller.model.selectedTab { controller.model.rename(tab, to: "Places") }
+        Shots.setText(controller, "-- Cities, a country and a route, in a GEOMETRY column\nFROM places;")
+        try await Shots.runAndWait(controller)
+        try await Shots.waitForRows(controller)
+        controller.results.isExplorerWanted = false
+        let grid = controller.results.grid
+        try await Shots.waitForSketches(grid, column: 2)
+        guard grid.toggleMap(at: GridCell(row: 5, column: 2)) else { throw Shots.Failure(description: "readme: no map for the route") }
+        try await Shots.waitForMap(grid, row: 5)
+        grid.scroll(toRow: 2)
+        await Shots.pause(0.5)
+        try picture(controller.window, "geometry", in: options)
+        controller.window.close()
         await controller.closing?.value
     }
 

@@ -1,0 +1,28 @@
+# SQL mode: a statement, its grid, its chart, and the same in the dark.
+size 1200 800
+mode SQL
+set Sql.Editor CREATE OR REPLACE TABLE towns AS FROM '{data}/cities.csv';\nSELECT * FROM towns ORDER BY population DESC;
+# (Run runs the statement the cursor is in; both of them are Run All's.)
+click Sql.RunAll
+wait Sql.Status 30 ^Run · 6 rows · 4 columns
+rows Sql.Grid 6
+shot sql-grid-light
+click Sql.ChartToggle
+wait Sql.Chart 20 marks
+shot sql-chart-light
+theme dark
+shot sql-chart-dark
+click Sql.ChartToggle
+sleep 800
+shot sql-grid-dark
+set Sql.Editor SELECT * FROM no_such_table;
+click Sql.Run
+wait Sql.Error 20 Catalog Error
+shot sql-error-dark
+theme light
+# Values that are lists, structs and maps: shown as DuckDB writes them, each in its cell.
+set Sql.Editor SELECT [1, 2, 3] AS numbers, {'a': 1, 'b': ['x', NULL]} AS parts, MAP {'k': [{'n': 1}]} AS by_key, [[1, 2], [3]] AS nested FROM range(3);
+click Sql.Run
+wait Sql.Status 30 ^Run · 3 rows · 4 columns
+rows Sql.Grid 3
+shot sql-nested-light

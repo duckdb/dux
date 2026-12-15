@@ -106,6 +106,33 @@ func collect(_ stream: AsyncStream<AssistantEvent>) async -> [AssistantEvent] {
         #expect(await library.state(of: "abacus-4b") == .ready)
     }
 
+    /// A download that has ended is over, however soon it ended: the next one of that model begins.
+    /// (One that ended before `download` had noted it was kept as if it still ran, and the next was never begun:
+    /// a test that waited for the first change of that next download waited for good.)
+    @Test func aDownloadThatEndsAtOnceIsOverAndTheNextOneBegins() async {
+        var stuck = 0
+        for _ in 0..<4_000 {
+            let library = MockModelLibrary()
+            library.failAt["abacus-4b"] = 1_300_000_000
+            await library.download("abacus-4b")
+            await library.waitForDownload("abacus-4b")
+            await library.download("abacus-4b")
+            await library.waitForDownload("abacus-4b")
+            if await library.state(of: "abacus-4b") != .ready { stuck += 1 }
+        }
+        #expect(stuck == 0, "\(stuck) of 4000 downloads were not begun")
+        // And it is in its last state by the time it is over.
+        var early = 0
+        for _ in 0..<4_000 {
+            let library = MockModelLibrary()
+            library.corrupt = ["abacus-4b"]
+            await library.download("abacus-4b")
+            await library.waitForDownload("abacus-4b")
+            if await library.state(of: "abacus-4b") != .failed(.verification, received: 0) { early += 1 }
+        }
+        #expect(early == 0, "\(early) of 4000 downloads were over before their last state")
+    }
+
     @Test func aSlowDownloadCanBePausedAndResumed() async throws {
         let library = MockModelLibrary(bytesPerSecond: 2_600_000_000)
         await library.download("abacus-4b")

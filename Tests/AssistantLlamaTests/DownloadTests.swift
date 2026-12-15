@@ -666,6 +666,18 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
 /// goes away once as at a quit and is taken up by a new library, lets it verify, and
 /// removes everything. `DUCKDB_APP_DOWNLOAD_CHECK_MINUTES` (20) is how long it may take.
 /// Without the variable nothing here touches the network.
+@Suite struct TheSystemsSentenceAboutADownload {
+    private struct Said: LocalizedError { let errorDescription: String? }
+
+    @Test func itIsTheRestOfASentenceAndEndsLikeOne() {
+        #expect(LlamaModelDownload.words(for: Said(errorDescription: "The network connection was lost.")) == "the network connection was lost.")
+        #expect(LlamaModelDownload.words(for: Said(errorDescription: "The Internet connection appears to be offline.")) == "the Internet connection appears to be offline.")
+        // (Foundation on Windows: no full stop, and "… are kept." follows.)
+        #expect(LlamaModelDownload.words(for: Said(errorDescription: "end of response with 1048576 bytes missing")) == "end of response with 1048576 bytes missing.")
+        #expect(LlamaModelDownload.words(for: Said(errorDescription: "")) == "the connection broke.")
+    }
+}
+
 @Suite struct DownloadingFromTheRealHost {
     static let wanted = ProcessInfo.processInfo.environment["DUCKDB_APP_DOWNLOAD_CHECK"] ?? ""
 

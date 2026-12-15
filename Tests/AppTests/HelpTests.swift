@@ -156,6 +156,44 @@ private enum TheApp {
         #expect(UserDefaults.standard.persistentDomain(forName: untouchedSuite) == nil)
     }
 
+    /// The list of commands the window for Windows is made from (Workbench's AppCommands) is the Mac's menu bar:
+    /// every command there with its key is in the list, and the list names none that the menu bar does not have.
+    @Test func theListOfCommandsIsTheMenuBar() {
+        let listed = AppCommands.macMenu
+        for item in listed.items {
+            let real = TheApp.menu.item(item.written)
+            #expect(real != nil, "the list of commands has \(item.written), which the menu bar does not have")
+            if let real { #expect(real.keys == item.keys, "\(item.written) is \(real.keys ?? "without a key") in the menu bar and \(item.keys ?? "without a key") in the list") }
+        }
+        // (Query > Earlier Results is a list the window fills with a tab's results, not commands of its own.)
+        for item in TheApp.menu.items where listed.item(item.written) == nil && Array(item.path.prefix(2)) != ["Query", "Earlier Results"] {
+            Issue.record("the menu bar has \(item.written), which the list of commands does not know")
+        }
+    }
+
+    /// The settings as lines (Workbench's SettingsOutline) are the Settings window's: the same lines in the same
+    /// panes, under the same names in the preferences, in the same words.
+    @Test func theLinesOfTheSettingsAreTheWindows() {
+        let outline = SettingsOutline(store: UserDefaults(suiteName: untouchedSuite)!, platform: .mac)
+        for pane in SettingsPane.allCases {
+            let names = TheApp.settings[pane] ?? []
+            for row in outline.rows(for: pane) {
+                if row.control != .models, row.control != .place, row.key != SettingsOutline.clearUnpacked {
+                    #expect(pane.keys.contains(row.key), "\(row.key) is not a key of the \(pane.title) pane")
+                }
+                if let label = row.label { #expect(names.contains(label), "the \(pane.title) pane has no \"\(label)\"") }
+                switch row.control {
+                case .toggle: #expect(names.contains(row.title), "the \(pane.title) pane has no switch \"\(row.title)\"")
+                case .button(let title): #expect(names.contains(title), "the \(pane.title) pane has no button \"\(title)\"")
+                default: break
+                }
+            }
+            let known = Set(outline.rows(for: pane).map(\.key))
+            for key in pane.keys { #expect(known.contains(key), "the lines of \(pane.title) do not have \(key)") }
+        }
+        #expect(UserDefaults.standard.persistentDomain(forName: untouchedSuite) == nil)
+    }
+
     @Test func theFiguresAreTheAppsOwn() throws {
         let values = TheApp.values.values
         // The model the help speaks of: the one a Mac with the least memory that is offered a model gets.

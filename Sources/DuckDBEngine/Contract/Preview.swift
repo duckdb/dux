@@ -287,15 +287,22 @@ public struct PreviewPolicy: Sendable, Equatable {
     /// A path written out in the statement that is there and is neither a file nor a folder: a named pipe, a device,
     /// a socket. DuckDB opens what it is told to read, and opening a pipe waits for whoever writes to it, for ever,
     /// where no interrupt reaches. (Only what is written with its whole path, or from the home folder; no pattern.)
+    /// (Windows keeps such things out of its folders: there it is a path into the namespace of devices, "\\.\…",
+    /// where pipes and consoles are, and nothing is asked of the disk.)
     func specialFile(in sql: String, syntax: SQLSyntax) -> String? {
         let text = sql as NSString
         for token in syntax.tokens(in: sql) where token.kind == .string || token.kind == .identifier {
+            #if os(Windows)
+            guard let inner = PreviewPolicy.quotedText(text.substring(with: NSRange(token.range))) else { continue }
+            if inner.replacingOccurrences(of: "/", with: "\\").hasPrefix("\\\\.\\") { return inner }
+            #else
             guard let inner = PreviewPolicy.quotedText(text.substring(with: NSRange(token.range))), inner.hasPrefix("/") || inner.hasPrefix("~/"), inner.utf8.count < 1024 else { continue }
             let path = inner.hasPrefix("~") ? NSHomeDirectory() + inner.dropFirst() : inner
             var info = stat()
             guard stat(path, &info) == 0 else { continue }
             let kind = info.st_mode & S_IFMT
             if kind != S_IFREG, kind != S_IFDIR { return inner }
+            #endif
         }
         return nil
     }

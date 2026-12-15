@@ -1,0 +1,91 @@
+# A conversation about a database: the question typed with real keys, the steps with their statements, the
+# answer with its value and its table, the statement behind it, the chart, a proposal that is run by a click,
+# a repaired statement, a failure. (Sentences from ask-script.json; statements, rows and charts are the engine's.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+wait Ask.Start.Suggestion.1 5 What is in here
+clickat Ask.Input
+focused Ask.Input
+type What is the revenue per city?
+key Enter
+wait Ask.Question.1 20 revenue per city
+wait Ask.Caption.r2 60 ^4 rows
+gone Ask.Stop
+# (A sum of amounts is shown as the amount it is: no 91900.26999999999.)
+wait Ask.Value.r1 5 ^275,035\.0$
+rows Ask.Grid.r2 4
+wait Ask.Log.1 5 Looked at 1 table . ran 2 queries
+wait Ask.Step.Sql.1.5 5 GROUP BY ALL
+shot ask-answer-light
+theme dark
+shot ask-answer-dark
+theme light
+clickat Ask.Sql.r2
+wait Ask.Sql.Text.r2 5 GROUP BY ALL
+shot ask-sql-light
+clickat Ask.Sql.r2
+gone Ask.Sql.Text.r2
+# The log folds away and comes back; a step shows its rows.
+wheel Ask.Caption.r2 5
+clickat Ask.Log.1
+gone Ask.Step.1.5
+clickat Ask.Log.1
+wait Ask.Step.1.5 5 Ran a query
+clickat Ask.Step.Rows.1.5
+wait Ask.Step.Rows.1.5 5 ^Hide rows$
+clickat Ask.Step.Rows.1.5
+wait Ask.Step.Rows.1.5 5 ^Rows$
+wheel Ask.Step.1.5 -8
+clickat Ask.ChartToggle.r2
+wait Ask.Chart.r2 20 4 marks
+shot ask-chart-light
+theme dark
+shot ask-chart-dark
+theme light
+clickat Ask.Input
+type Please remove the small orders.
+key Enter
+wait Ask.Proposal.Run.2.1 30 Run This
+wait Ask.Value.r3 20 ^55$
+gone Ask.Stop
+shot ask-proposal-light
+theme dark
+shot ask-proposal-dark
+theme light
+clickat Ask.Proposal.Run.2.1
+wait Ask.Proposal.Status.2.1 20 You ran this. 55 rows changed
+shot ask-proposal-run-light
+clickat Ask.Input
+type Revenue by weekday?
+key Enter
+wait Ask.Question.3 20 weekday
+wait Ask.Caption.r4 30 ^7 rows
+wait Ask.Step.3.2 5 Repaired the query and ran it again
+wait Ask.Attempts.3 5 1 attempt that failed is not shown
+clickat Ask.Attempts.3
+wait Ask.Attempts.3 5 ^Hide the attempts that failed$
+wait Ask.Step.3.1 5 ^Ran a query
+shot ask-repair-light
+clickat Ask.Input
+type This one needs more memory.
+key Enter
+wait Ask.Question.4 20 memory
+wait Ask.Failure.4 20 does not fit into this computer.s memory
+shot ask-failure-light
+theme dark
+shot ask-failure-dark
+theme light
+# A second proposal is turned down.
+clickat Ask.Input
+type Remove the small orders again.
+key Enter
+wait Ask.Proposal.Dismiss.5.1 30 Dismiss
+gone Ask.Stop
+clickat Ask.Proposal.Dismiss.5.1
+wait Ask.Proposal.Status.5.1 5 ^Dismissed. It was not run.$
+gone Ask.Proposal.Run.5.1
+# The statement of an answer goes to the editor by a click.
+clickat Ask.Sql.Open.r5
+wait Sql.Editor 10 small_orders
+shot ask-opened-in-editor-light

@@ -9,12 +9,18 @@
 // without writing anything: the open inside DuckDB returns, finds the end of the file or the interrupt, and the
 // statement ends as an interrupted one. Repeated while the statement is still there (DuckDB may open the file
 // more than once), for a few seconds at most.
+//
+// Not on Windows: a file system there has no such pipes (its named pipes live under \\.\pipe, and opening one
+// to read does not wait for a writer), so no statement is ever found waiting and nothing is let go.
 import Foundation
 
 enum WaitingPipes {
     /// The named pipes among the paths written out in `sql` (whole paths, paths from the home folder, and
     /// paths from the folder the process is in).
     static func named(in sql: String, syntax: SQLSyntax) -> [String] {
+        #if os(Windows)
+        return []
+        #else
         let text = sql as NSString
         var found: [String] = []
         for token in syntax.tokens(in: sql) where token.kind == .string || token.kind == .identifier {
@@ -25,15 +31,18 @@ enum WaitingPipes {
             found.append(path)
         }
         return found
+        #endif
     }
 
     /// Lets go of whoever waits to read `pipes`: a writer that comes and leaves at once. Nothing happens to a pipe
     /// nobody waits for (the open fails), and nothing is written.
     static func release(_ pipes: [String]) {
+        #if !os(Windows)
         for pipe in pipes {
             let writer = open(pipe, O_WRONLY | O_NONBLOCK)
             if writer >= 0 { close(writer) }
         }
+        #endif
     }
 
     private static let queue = DispatchQueue(label: "org.duckdb.app.waiting-pipes", qos: .userInitiated)

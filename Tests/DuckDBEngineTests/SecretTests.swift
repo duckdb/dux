@@ -21,6 +21,12 @@ import DuckDBEngineMock
         let scratch = try Scratch()
         let instance = try await scratch.open()
         // What can be made without installing anything: httpfs is built in.
+        #if os(Windows)
+        // (Not on Windows, where it is beside the library and its kinds of secret are known once it is loaded.)
+        let first = try instance.newSession()
+        #expect(await first.run("LOAD httpfs", onProgress: nil).error == nil)
+        first.close()
+        #endif
         let types = try await instance.secretTypes()
         #expect(Set(types.map(\.type)).isSuperset(of: ["s3", "r2", "gcs", "http", "huggingface"]) && !types.contains { $0.type == "azure" })
         #expect(types.first { $0.type == "s3" }?.extensionName == "httpfs" && types.first { $0.type == "http" }?.extensionName == "")

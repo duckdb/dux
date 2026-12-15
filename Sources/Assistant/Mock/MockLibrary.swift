@@ -77,38 +77,50 @@ public final class MockModelLibrary: ModelLibrary, @unchecked Sendable {
         }
         guard let start else { return }
         publish(id, .downloading(received: start.received, total: start.total, isPaused: false))
-        let task = Task { [weak self] in
-            var received = start.received
-            while received < start.total {
-                guard let self, !Task.isCancelled else { return }
-                if let pace = self.bytesPerSecond {
-                    try? await Task.sleep(nanoseconds: 50_000_000)
-                    guard !Task.isCancelled else { return }
-                    received = min(start.total, received + max(1, pace / 20))
-                } else {
-                    // At once, but still in two steps, so that a failure in the middle has a middle.
-                    received = received < start.total / 2 ? start.total / 2 : start.total
+        // Noted before it can end (it takes the lock to say that it has): a download without a pace ends at once,
+        // and one that was noted after its end stayed there as if it still ran, so that the next was never begun.
+        lock.withLock {
+            transfers[id] = Task { [weak self] in
+                var received = start.received
+                while received < start.total {
+                    guard let self, !Task.isCancelled else { return }
+                    if let pace = self.bytesPerSecond {
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                        guard !Task.isCancelled else { return }
+                        received = min(start.total, received + max(1, pace / 20))
+                    } else {
+                        // At once, but still in two steps, so that a failure in the middle has a middle.
+                        received = received < start.total / 2 ? start.total / 2 : start.total
+                    }
+                    let stop: Int64? = self.lock.withLock {
+                        guard let at = self.failAt[id], received >= at else { return nil }
+                        self.failAt[id] = nil
+                        return at
+                    }
+                    if let stop {
+                        self.end(id, .failed(.network("The network connection was lost."), received: stop))
+                        return
+                    }
+                    self.publish(id, .downloading(received: received, total: start.total, isPaused: false))
                 }
-                let stop: Int64? = self.lock.withLock {
-                    guard let at = self.failAt[id], received >= at else { return nil }
-                    self.failAt[id] = nil
-                    return at
-                }
-                if let stop {
-                    self.lock.withLock { self.transfers[id] = nil }
-                    self.publish(id, .failed(.network("The network connection was lost."), received: stop))
-                    return
-                }
-                self.publish(id, .downloading(received: received, total: start.total, isPaused: false))
+                guard let self else { return }
+                self.publish(id, .verifying)
+                if self.verifySeconds > 0 { try? await Task.sleep(nanoseconds: UInt64(self.verifySeconds * 1e9)) }
+                let bad = self.lock.withLock { self.corrupt.remove(id) != nil }
+                self.end(id, bad ? .failed(.verification, received: 0) : .ready)
             }
-            guard let self else { return }
-            self.publish(id, .verifying)
-            if self.verifySeconds > 0 { try? await Task.sleep(nanoseconds: UInt64(self.verifySeconds * 1e9)) }
-            self.lock.withLock { self.transfers[id] = nil }
-            let bad = self.lock.withLock { self.corrupt.remove(id) != nil }
-            self.publish(id, bad ? .failed(.verification, received: 0) : .ready)
         }
-        lock.withLock { transfers[id] = task }
+    }
+
+    /// A download is over, in this state: both at once. (Over first and in its last state a moment later, whoever
+    /// waited for its end in between found the state before the last.)
+    private func end(_ id: String, _ state: ModelState) {
+        let all: [AsyncStream<ModelChange>.Continuation] = lock.withLock {
+            transfers[id] = nil
+            states[id] = state
+            return Array(listeners.values)
+        }
+        for listener in all { listener.yield(ModelChange(id: id, state: state, listChanged: false)) }
     }
 
     /// For tests: the download of this model has ended one way or the other.

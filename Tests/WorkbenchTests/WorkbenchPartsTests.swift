@@ -285,18 +285,23 @@ import DuckDBEngineMock
         #expect(threads.main == 0 && threads.other == 6)
         // From the main actor: the work is elsewhere, progress and the end come back here.
         let model = SelectionCopy()
+        // (On the main actor: the main thread on a Mac. Where the main thread is given up to the main queue (Linux, Windows),
+        // the main actor's work is on that queue, on whichever thread serves it.)
         final class Seen: @unchecked Sendable { var onMain = true; var states: [SelectionCopy.State] = [] }
         let seen = Seen()
+        let mainQueueMark = DispatchSpecificKey<Bool>()
+        DispatchQueue.main.setSpecific(key: mainQueueMark, value: true)
         let everything = try #require(GridSelection.all(rowCount: min(handle.rowCount, 60_000), columnCount: 4))
         let outcome: CopyOutcome = await withCheckedContinuation { continuation in
             Task { @MainActor in
-                model.onChange = { seen.states.append(model.state); seen.onMain = seen.onMain && Thread.isMainThread }
+                model.onChange = { seen.states.append(model.state); seen.onMain = seen.onMain && (Thread.isMainThread || DispatchQueue.getSpecific(key: mainQueueMark) != nil) }
                 model.start(everything, of: handle, as: .csv, includeHeader: true, pageSize: 500) { continuation.resume(returning: $0) }
             }
         }
         guard case .text(let text) = outcome else { Issue.record("\(outcome)"); return }
         #expect(text.split(separator: "\r\n").count == everything.rows.count + 1)
-        #expect(seen.onMain && seen.states.first == .running(done: 0, total: everything.rows.count) && seen.states.last == .idle && seen.states.count > 3)
+        #expect(seen.onMain, "a change was told off the main actor")
+        #expect(seen.states.first == .running(done: 0, total: everything.rows.count) && seen.states.last == .idle && seen.states.count > 3, "\(seen.states.prefix(3)) … \(seen.states.suffix(2))")
         #expect(!model.isRunning)
 
         // Stopped in the middle: nothing on the clipboard, the model idle again; a second
@@ -1148,13 +1153,14 @@ import DuckDBEngineMock
         tab.text = "SELECT i, i * 2 AS twice FROM range(1000) r(i)"
         tab.run(spans(sandbox.engine, "SELECT i, i * 2 AS twice FROM range(1000) r(i); SELECT 42 AS answer"))
         await tab.waitForRun()
+        try #require(tab.history.entries.count == 2)
         tab.history.setPinned(tab.history.entries[1], true)
         try await Task.sleep(nanoseconds: 200_000_000)                 // the pin is written by a task
         await model.close()                                            // the window closes: its tab comes back, so do its results
 
         model = try await window()
         tab = try #require(model.selectedTab)
-        #expect(tab.history.entries.map(\.sql) == ["SELECT 42 AS answer", "SELECT i, i * 2 AS twice FROM range(1000) r(i)"])
+        try #require(tab.history.entries.map(\.sql) == ["SELECT 42 AS answer", "SELECT i, i * 2 AS twice FROM range(1000) r(i)"])
         #expect(tab.history.entries.map(\.isPinned) == [false, true])
         // The result that was on screen (the last statement's) is on screen again, as a kept one with its date.
         #expect(tab.history.entries.map(\.isFromPreviousSession) == [true, true] && tab.history.viewed === tab.history.entries[0])
@@ -1247,11 +1253,14 @@ import DuckDBEngineMock
         if case .grid(let slot) = tab.paneState().body { #expect(slot.current.rowCount == 1) } else { Issue.record("FROM orders did not run") }
         // The one that is missing is tried again next time, until it is removed or found.
         #expect(model.savedAttachments.map(\.name) == ["sales", "old"])
+        // (Not on Windows: a database file that is attached cannot be copied there, DuckDB has it to itself.)
+        #if !os(Windows)
         try FileManager.default.copyItem(at: sales, to: archive)
         let notice = try #require(model.restoreNotices.first)
         // (A copy of a file that is attached already is another file: DuckDB takes it.)
         await model.locate(notice, at: archive)
         #expect(model.restoreNotices.isEmpty && model.catalog.databases.map(\.name) == ["w", "old", "sales"])
+        #endif
         await model.close()
 
         // Switched off, nothing is attached and nothing is forgotten either.

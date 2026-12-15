@@ -54,7 +54,7 @@ private func write(_ text: String, _ url: URL) throws {
         #expect(AskFileViews.unique("ducks", taken: ["ducks"]) == "ducks_2" && AskFileViews.unique("ducks", taken: ["ducks", "ducks_2"]) == "ducks_3")
     }
 
-    @Test func aPathIsAStringWithItsQuotesDoubledAndNothingOfItAPattern() {
+    @Test(.disabled(if: OnWindows.isIt, OnWindows.names)) func aPathIsAStringWithItsQuotesDoubledAndNothingOfItAPattern() {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("views-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let odd = scratch.appendingPathComponent("o'neill [2024]/what?*.csv")
@@ -122,6 +122,8 @@ private func write(_ text: String, _ url: URL) throws {
     }
 }
 
+// (Not on Windows: its folders hold no such things.)
+#if !os(Windows)
 /// A named pipe, a device, a socket: opening one waits for whoever writes to it, for ever.
 @Suite(.serialized) @MainActor struct WhatIsNoFileIsNeverOpened {
     private func pipe(_ url: URL) throws {
@@ -168,6 +170,7 @@ private func write(_ text: String, _ url: URL) throws {
         await window.close()
     }
 }
+#endif
 
 @Suite(.serialized) @MainActor struct TheFilesOfAConversationAreViewsInTheEditor {
     private func pond(_ scratch: QAScratch) throws -> URL {
@@ -390,7 +393,7 @@ private func write(_ text: String, _ url: URL) throws {
         await two.close()
     }
 
-    @Test func pathsWithEveryKindOfCharacterAreReadAsTheyAre() async throws {
+    @Test(.disabled(if: OnWindows.isIt, OnWindows.names)) func pathsWithEveryKindOfCharacterAreReadAsTheyAre() async throws {
         let scratch = try QAScratch()
         let window = try await scratch.window()
         let instance = try #require(window.instance)
@@ -967,7 +970,12 @@ private final class Counter: @unchecked Sendable {
         let scratch = try QAScratch()
         let window = try await scratch.window()
         let folder = try pond(scratch), p = folder.path
+        #if os(Windows)
+        // (A file's name cannot have a star in it there.)
+        let odd = scratch.file("it's [1] duck.csv")
+        #else
         let odd = scratch.file("it's [1] duck*.csv")
+        #endif
         try write("id\n1\n2\n", odd)
         let ask = conversation(window)
         ask.investigate([folder, odd])

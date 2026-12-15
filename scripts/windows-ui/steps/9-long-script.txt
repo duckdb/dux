@@ -1,0 +1,10 @@
+# A script of 5,000 lines (opened as a file): typing in it stays quick, and only what is on screen is coloured.
+size 1200 800
+wait Sql.EditorPaint 20 ^lines 1-\d\d keyword
+clickat Sql.Editor
+focused Sql.Editor
+key Ctrl+End
+wait Sql.EditorPaint 10 ^lines 49\d\d-5001
+type select count(*) as how_many, min(n) as least from numbers where n between 10 and 20;
+wait Sql.Editor 10 (?s)\rSELECT count\(\*\) AS how_many, min\(n\) AS least\rFROM numbers\rWHERE n BETWEEN 10 AND 20;$
+shot editor-long-script

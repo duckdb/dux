@@ -1,0 +1,23 @@
+# The installer on the server is not the released one (one byte of it was changed): the app fetches it, sees that
+# it is not the file the signed feed describes, and installs nothing.
+size 780 560
+mode SQL
+clickat App.More
+clickat Menu.DUX
+clickat Update.Check
+wait Update.Text 30 build {new}\) is available
+clickat PrimaryButton
+wait Update.Problem 120 is not DUX-.*\.msi as it was released
+size 1200 800
+shot update-refused
+theme dark
+shot update-refused-dark
+theme light
+size 780 560
+clickat CloseButton
+sleep 500
+clickat App.More
+clickat Menu.DUX
+wait Update.Version 10 \(build {old}\)$
+key Escape
+key Escape

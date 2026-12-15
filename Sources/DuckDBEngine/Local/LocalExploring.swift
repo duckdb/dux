@@ -272,7 +272,12 @@ extension LocalInstance {
     /// the instance was opened with one, else the home of the user the app runs as.
     var homeDirectory: String {
         if let set = options.settings["home_directory"], !set.isEmpty { return set }
+        #if os(Windows)
+        // (With "/" between its parts, as the app writes paths; DuckDB reads both strokes there.)
+        return NSHomeDirectory().replacingOccurrences(of: "\\", with: "/")
+        #else
         return NSHomeDirectory()
+        #endif
     }
 
     func expandingHome(_ path: String) -> String {
@@ -318,6 +323,9 @@ extension LocalInstance {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { throw ioError("No directory found at \"\(path)\".", .fileNotFound(path)) }
         guard isDirectory.boolValue else { throw ioError("\"\(path)\" is a file, not a directory.") }
+        #if os(Windows) || DUCKDB_PORTABLE_FILES
+        return try listWithFoundation(path, limit: limit, timeBudget: timeBudget, started: started)
+        #else
         guard let directory = opendir(path) else {
             throw errno == EACCES || errno == EPERM ? ioError("Permission denied: \"\(path)\" may not be read.", .permissionDenied(path)) : ioError("Cannot read \"\(path)\": \(String(cString: strerror(errno)))")
         }
@@ -339,6 +347,30 @@ extension LocalInstance {
             #endif
             let modified = Date(timeIntervalSince1970: Double(changed.tv_sec) + Double(changed.tv_nsec) / 1e9)
             entries.append(DirectoryEntry(name: name, path: full, isDirectory: isFolder, size: isFolder ? 0 : Int(info.st_size), modified: modified, isHidden: name.hasPrefix(".")))
+        }
+        entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return DirectoryListing(path: path, entries: entries, isComplete: complete)
+        #endif
+    }
+
+    /// The same listing with Foundation alone, for where there is no opendir (Windows). The
+    /// names are read at once there, so in a very large directory the time can run over
+    /// before the first entry is looked at; the limit and the time hold from then on.
+    static func listWithFoundation(_ path: String, limit: Int, timeBudget: TimeInterval, started: Double = monotonicSeconds()) throws -> DirectoryListing {
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: path) } catch { throw ioError(error, path: path, directory: true) }
+        var entries: [DirectoryEntry] = []
+        var complete = true
+        for name in names {
+            if entries.count >= limit || monotonicSeconds() - started > timeBudget { complete = false; break }
+            let full = (path as NSString).appendingPathComponent(name)
+            // A link is what it points to, or itself when it points nowhere.
+            let target = (try? FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: full).resolvingSymlinksInPath().path))
+            guard let attributes = target ?? (try? FileManager.default.attributesOfItem(atPath: full)) else { continue }
+            let isFolder = (attributes[.type] as? FileAttributeType) == .typeDirectory
+            let modified = (attributes[.modificationDate] as? Date) ?? Date(timeIntervalSince1970: 0)
+            let size = isFolder ? 0 : ((attributes[.size] as? NSNumber)?.intValue ?? 0)
+            entries.append(DirectoryEntry(name: name, path: full, isDirectory: isFolder, size: size, modified: modified, isHidden: name.hasPrefix(".")))
         }
         entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return DirectoryListing(path: path, entries: entries, isComplete: complete)

@@ -27,14 +27,27 @@ public struct ResultColumn: Sendable, Equatable {
     /// DuckDB's name of the type: "BIGINT", "DECIMAL(12,2)", "STRUCT(a INTEGER, b VARCHAR)".
     public var typeName: String
     public var typeClass: ColumnClass
+    /// For a GEOMETRY column: the coordinate system of its type as DuckDB gives it (an
+    /// identifier like "OGC:CRS84", or a definition in full, PROJJSON or WKT); `nil` when the
+    /// type has none, for every other type, and for a result kept from an earlier session.
+    public var coordinateSystem: String?
     /// Numbers are set flush right, everything else flush left.
     public var alignment: ColumnAlignment { typeClass == .number ? .trailing : .leading }
 
-    public init(name: String, typeName: String, typeClass: ColumnClass) {
+    public init(name: String, typeName: String, typeClass: ColumnClass, coordinateSystem: String? = nil) {
         self.name = name
         self.typeName = typeName
         self.typeClass = typeClass
+        self.coordinateSystem = coordinateSystem
     }
+}
+
+/// The bytes of one cell (`ResultHandle.cellBytes`).
+public enum CellBytes: Sendable, Equatable {
+    case null
+    case bytes(Data)
+    /// The value is longer than the limit that was asked for: how many bytes it has.
+    case tooLarge(byteCount: Int)
 }
 
 /// A window of a result as display text. Value type; safe to hand to the main thread.
@@ -185,6 +198,14 @@ public protocol ResultHandle: AnyObject, Sendable {
     /// in brackets, a struct in braces with its field names). `NULL` for NULL.
     func cellSQLText(row: Int, column: Int) async throws -> String
 
+    /// The values of one column in rows `rows` of this handle's order, as bytes, one entry a
+    /// row: a GEOMETRY as well-known binary (ISO WKB, what `ST_AsWKB` gives), a BLOB as it
+    /// is, text as its UTF-8. A value of more than `limit` bytes is not carried: its entry
+    /// says how long it is, and it is asked for by itself with a larger limit when it is
+    /// wanted. Pages never carry these bytes: a grid asks for the cells it shows.
+    /// Throws `EngineError.unavailable` for a column of another type.
+    func cellBytes(rows: Range<Int>, column: Int, limit: Int) async throws -> [CellBytes]
+
     /// The same rows in another order, as a new handle that shares the data of this one (it
     /// stays valid after this one is disposed of). An empty list of keys is the original order.
     /// NULLs sort last.
@@ -264,6 +285,7 @@ public extension ResultHandle {
         return .scalar(text: text, kind: TypeShape.scalarKind(columns[column].typeName))
     }
     func cellSQLText(row: Int, column: Int) async throws -> String { try await cell(row: row, column: column).sqlText }
+    func cellBytes(rows: Range<Int>, column: Int, limit: Int) async throws -> [CellBytes] { throw EngineError.unavailable("The bytes of a cell") }
     func inspectedCell(row: Int, column: Int) async throws -> NestedValue { try await cell(row: row, column: column) }
 }
 

@@ -1,0 +1,12 @@
+# Ask on a computer that has no model yet: what there is to download, which one is recommended for this
+# computer, and how much memory it has. (Nothing is downloaded: the scene only looks.)
+size 1200 800
+mode Ask
+wait Ask.Input 30 .*
+sleep 3000
+some Model.Download.
+ids Model.
+shot ask-models-light
+theme dark
+shot ask-models-dark
+theme light

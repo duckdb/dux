@@ -50,13 +50,20 @@ import Testing
         let own = LlamaRuntime.stateDirectory(home: "/home/of/someone", environment: [:])
         #if canImport(Darwin)
         #expect(own.path == "/home/of/someone/Library/Application Support/DuckDB/Assistant")
+        #elseif os(Windows)
+        // (Among the account's local application data: where %LOCALAPPDATA% says, else under the home folder.)
+        let folder = { (path: String) in URL(fileURLWithPath: path, isDirectory: true).path }
+        #expect(own.path == folder("/home/of/someone/AppData/Local/DuckDB/Cache/Assistant"))
+        #expect(LlamaRuntime.stateDirectory(home: "/home/of/someone", environment: ["LOCALAPPDATA": "D:\\data\\local"]).path == folder("D:\\data\\local\\DuckDB\\Cache\\Assistant"))
+        #expect(LlamaRuntime.supportDirectory(home: "/home/of/someone", environment: ["LOCALAPPDATA": "D:\\data\\local"]).path == folder("D:\\data\\local\\DuckDB"))
+        #expect(LlamaRuntime.supportDirectory(home: "/home/of/someone", environment: [:]).path == folder("/home/of/someone/AppData/Local/DuckDB"))
         #else
         #expect(own.path == "/home/of/someone/.cache/duckdb-app/Assistant")
         #expect(LlamaRuntime.stateDirectory(home: "/home/of/someone", environment: ["XDG_CACHE_HOME": "/var/cache/mine"]).path == "/var/cache/mine/duckdb-app/Assistant")
         #expect(LlamaRuntime.supportDirectory(home: "/home/of/someone", environment: ["XDG_DATA_HOME": "/data"]).path == "/data/duckdb-app")
         #expect(LlamaRuntime.supportDirectory(home: "/home/of/someone", environment: [:]).path == "/home/of/someone/.local/share/duckdb-app")
         #endif
-        #expect(LlamaRuntime.stateDirectory(home: "/home/of/someone", environment: ["DUCKDB_APP_CACHE_DIR": "/scratch/run"]).path == "/scratch/run/Assistant")
+        #expect(LlamaRuntime.stateDirectory(home: "/home/of/someone", environment: ["DUCKDB_APP_CACHE_DIR": "/scratch/run"]).path == URL(fileURLWithPath: "/scratch/run/Assistant", isDirectory: true).path)
     }
 
     @Test func theHelperIsStartedOnceAndTheUsageIsReported() async throws {
@@ -149,7 +156,7 @@ import Testing
         let rig = try Rig()
         _ = await rig.events(request())
         let pid = try #require(rig.helper.processIdentifier)
-        kill(pid, SIGKILL)
+        endOutright(pid)
         #expect(await waitUntil { await !rig.helper.isRunning })
         #expect(await rig.events(request()).last == .statement("SELECT 42 AS answer"))
         #expect(await rig.helper.starts == 2)
@@ -201,7 +208,8 @@ import Testing
         let rig = try Rig()
         _ = await rig.events(request())
         let pid = try #require(rig.helper.processIdentifier)
-        #expect(isAlive(pid) && FileManager.default.fileExists(atPath: rig.folder.appendingPathComponent("run/llama-server.pid").path))
+        #expect(isAlive(pid) && FileManager.default.fileExists(atPath: rig.folder.appendingPathComponent("run/llama-server.pid").path),
+                "in the folder: \(String(describing: try? FileManager.default.subpathsOfDirectory(atPath: rig.folder.path)))")
         rig.assistant.unload()
         #expect(await waitUntil { !isAlive(pid) })
         #expect(await rig.helper.isRunning == false && !FileManager.default.fileExists(atPath: rig.folder.appendingPathComponent("run/llama-server.pid").path))
@@ -215,8 +223,14 @@ import Testing
         let rig = try Rig(mode: "deaf")
         _ = await rig.events(request())
         let pid = try #require(rig.helper.processIdentifier)
-        let watchers = { Self.children(of: getpid()).filter { $0.command.contains("kill \"$0\"") && $0.command.hasSuffix(" \(pid)") } }
-        #expect(isAlive(pid) && watchers().count == 1, "\(Self.children(of: getpid()))")
+        #if os(Windows)
+        // (No watcher there: the helper is in a job that Windows ends with this process.)
+        let watchers = { [(pid: Int32, command: String)]() }
+        #expect(isAlive(pid))
+        #else
+        let watchers = { Self.children(of: ProcessInfo.processInfo.processIdentifier).filter { $0.command.contains("kill \"$0\"") && $0.command.hasSuffix(" \(pid)") } }
+        #expect(isAlive(pid) && watchers().count == 1, "\(Self.children(of: ProcessInfo.processInfo.processIdentifier))")
+        #endif
         let began = Date()
         rig.helper.endForExit()
         let took = Date().timeIntervalSince(began)
@@ -228,6 +242,8 @@ import Testing
         await rig.close()
     }
 
+    // (Not on Windows: there is no watcher there, a job of the system ends the helper, and ending is outright.)
+    #if !os(Windows)
     /// A quit while a helper is being stopped (it was idle long enough, another model was chosen): the helper is asked
     /// to end and waited for, for two seconds, and one that does not listen must not outlive the app in that time.
     @Test func leavingWhileTheHelperIsBeingStoppedStillEndsIt() async throws {
@@ -263,8 +279,12 @@ import Testing
             return (pid, String(parts[3]))
         }
     }
+    #endif
     /// Ended, and only its entry is left for the parent to read.
     static func isZombie(_ pid: Int32) -> Bool {
+        #if os(Windows)
+        return false
+        #else
         let ps = Process(), output = Pipe()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
         ps.arguments = ["-o", "stat=", "-p", "\(pid)"]
@@ -273,6 +293,7 @@ import Testing
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         ps.waitUntilExit()
         return text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("Z")
+        #endif
     }
 
     @Test func twoThatAskWhileTheModelLoadsGetTheSameHelper() async throws {

@@ -1,0 +1,83 @@
+# An installed copy (build {old}) finds the update by itself, is told to skip it, is asked by hand, shows the
+# release notes, fetches and checks the installer, installs it and comes back as build {new}. Every choice is
+# made with a real click, in a window small enough to be whole on any screen; the pictures are of the window
+# at its usual size.
+size 780 560
+mode SQL
+# By itself, a little after the window is there.
+wait Update.Text 40 is available\. You have .*build {old}
+wait Update.Notes 5 \S
+size 1200 800
+shot update-offered
+size 780 560
+clickat SecondaryButton
+sleep 800
+absent Update.Text
+# By hand: Check for Updates… offers a skipped version all the same.
+clickat App.More
+clickat Menu.DUX
+clickat Update.Check
+wait Update.Text 30 build {new}\) is available
+size 1200 800
+theme dark
+shot update-offered-dark
+theme light
+size 780 560
+# Install Update: the installer is fetched and checked against the signed feed.
+clickat PrimaryButton
+wait Update.Status 120 is downloaded and checked
+size 1200 800
+shot update-ready
+theme dark
+shot update-ready-dark
+theme light
+size 780 560
+# Install and Relaunch: the app closes, Windows Installer runs, and the new version opens.
+clickat PrimaryButton
+gone 60
+attach 240
+size 780 560
+# (The new copy's window is there before its editor is: the scene waits for the editor, as at its own start.)
+mode SQL
+wait Sql.Editor 30 .*
+clickat App.More
+clickat Menu.DUX
+wait Update.Version 10 \(build {new}\)$
+key Escape
+key Escape
+# Asked again, the new version says that it is the newest.
+clickat App.More
+clickat Menu.DUX
+clickat Update.Check
+wait Update.Text 30 is the newest version there is
+size 1200 800
+shot update-current
+theme dark
+shot update-current-dark
+theme light
+size 780 560
+clickat CloseButton
+# The checks can be switched off, and on again.
+clickat App.More
+clickat Menu.DUX
+toggled Update.Automatic on
+screenshot update-menu
+clickat Update.Automatic
+sleep 800
+clickat App.More
+clickat Menu.DUX
+toggled Update.Automatic off
+key Escape
+key Escape
+theme dark
+clickat App.More
+clickat Menu.DUX
+screenshot update-menu-dark
+clickat Update.Automatic
+theme light
+sleep 800
+clickat App.More
+clickat Menu.DUX
+toggled Update.Automatic on
+key Escape
+key Escape

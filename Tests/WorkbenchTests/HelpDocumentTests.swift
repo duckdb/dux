@@ -122,7 +122,8 @@ private let values = HelpValues(menu: menu, values: ["size": "5.7 GB"])
         let directory = try #require(HelpContent.directory(resources: nil))
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         // Every file in the folder is a topic (a file nobody lists would never be shown), and every topic has its file.
-        #expect(Set(names) == Set(HelpTopic.allCases.map { $0.rawValue + ".md" }))
+        // (Beside them, in a folder of their own: the pages of the window for Windows, AroundTheModesTests.swift.)
+        #expect(Set(names) == Set(HelpTopic.allCases.map { $0.rawValue + ".md" } + ["windows"]))
         let documents = HelpContent.documents(values: HelpValues(), in: directory)
         var links = 0
         for topic in HelpTopic.allCases {

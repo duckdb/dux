@@ -1,0 +1,234 @@
+<Window x:Class="Dux.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Window.SystemBackdrop><MicaBackdrop /></Window.SystemBackdrop>
+  <Grid x:Name="Root" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="48" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <!-- The sidebar (SidebarPane.cs, put here by the window), the line it is made wider and narrower with, and the mode's view. -->
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="SidebarColumn" Width="0" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- The title bar: the sidebar's button, the database, and the three modes of the window. -->
+    <Grid x:Name="TitleBarArea" Grid.ColumnSpan="3">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <!-- The sidebar's button, and who the window is: the database's name, and where it is (the whole path is the tool tip). -->
+      <Grid VerticalAlignment="Center" Margin="8,0,16,0" ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Button x:Name="SidebarToggle" Width="36" Height="32" Padding="0" BorderThickness="0" Background="Transparent" Click="OnSidebarToggle"
+                AutomationProperties.AutomationId="Sidebar.Toggle" AutomationProperties.Name="Show Sidebar" ToolTipService.ToolTip="Show Sidebar (Ctrl+B)">
+          <FontIcon Glyph="&#xE8A0;" FontSize="16" />
+        </Button>
+        <Image x:Name="TitleIcon" Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center" />
+        <TextBlock x:Name="TitleText" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+        <TextBlock x:Name="SubtitleText" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+      </Grid>
+      <SelectorBar x:Name="Modes" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnModeSelected" AutomationProperties.Name="Mode">
+        <SelectorBarItem x:Name="ModeAsk" Text="Ask" AutomationProperties.AutomationId="Mode.Ask" ToolTipService.ToolTip="Ask (Ctrl+1)" />
+        <SelectorBarItem x:Name="ModeSql" Text="SQL" AutomationProperties.AutomationId="Mode.SQL" ToolTipService.ToolTip="SQL (Ctrl+2)" />
+        <SelectorBarItem x:Name="ModeTerminal" Text="Terminal" AutomationProperties.AutomationId="Mode.Terminal" ToolTipService.ToolTip="Terminal (Ctrl+3)" />
+      </SelectorBar>
+      <!-- The window's menu: every command, with its keys (MainWindow.Around.cs fills it from the list of commands when it opens, F10
+           opens it too). The updater's commands are made here (MainWindow.Updates.cs) and stand in the DUX menu inside it. It ends where the
+           window's own buttons begin. -->
+      <Button x:Name="MoreButton" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,146,0" Width="40" Height="32" Padding="0"
+              Background="Transparent" BorderBrush="Transparent" AutomationProperties.AutomationId="App.More" AutomationProperties.Name="More" ToolTipService.ToolTip="More (F10)">
+        <FontIcon Glyph="&#xE712;" FontSize="16" />
+        <Button.Flyout>
+          <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnMoreOpening">
+            <MenuFlyoutItem x:Name="UpdateCheckItem" Text="Check for Updates…" Click="OnCheckForUpdates" AutomationProperties.AutomationId="Update.Check" />
+            <ToggleMenuFlyoutItem x:Name="UpdateAutomaticItem" Text="Check for updates automatically" Click="OnUpdateAutomatic" AutomationProperties.AutomationId="Update.Automatic" />
+            <MenuFlyoutItem x:Name="UpdateOffItem" IsEnabled="False" Visibility="Collapsed" AutomationProperties.AutomationId="Update.Off" />
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem x:Name="UpdateVersionItem" IsEnabled="False" AutomationProperties.AutomationId="Update.Version" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
+    </Grid>
+
+    <!-- SQL -->
+    <Grid x:Name="SqlView" Grid.Row="1" Grid.Column="2" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+      <TabView x:Name="Tabs" VerticalAlignment="Top" IsAddTabButtonVisible="True" AddTabButtonClick="OnAddTab" TabCloseRequested="OnCloseTab"
+               SelectionChanged="OnTabSelected" TabWidthMode="SizeToContent" CanDragTabs="False" CanReorderTabs="False" AutomationProperties.AutomationId="Sql.Tabs" />
+      <Grid Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Grid.RowDefinitions>
+          <!-- The commands are a row at the top, under the tabs, where they cannot be pushed out of sight. -->
+          <RowDefinition Height="Auto" />
+          <RowDefinition x:Name="EditorRow" Height="240" MinHeight="60" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" MinHeight="60" />
+        </Grid.RowDefinitions>
+        <!-- The editor (SqlEditor.cs): the system's text box, with the colours of SQL, line numbers and marks around it. -->
+        <ContentControl x:Name="EditorHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+        <Grid Grid.Row="0" Padding="16,6,16,6" ColumnSpacing="8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <!-- Run: the statement the cursor is in, or those the selection touches. While something runs, the same button stops it. -->
+          <Button x:Name="RunButton" Style="{StaticResource AccentButtonStyle}" Click="OnRun" AccessKey="R" ToolTipService.ToolTip="Run the statement the cursor is in, or the selected ones (Ctrl+Enter)"
+                  AutomationProperties.AutomationId="Sql.Run" AutomationProperties.Name="Run">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon x:Name="RunIcon" Glyph="&#xE768;" FontSize="14" />
+              <TextBlock x:Name="RunText" Text="Run" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="RunAllButton" Grid.Column="1" Click="OnRunAll" AccessKey="A" ToolTipService.ToolTip="Run every statement of the tab, from the top (Ctrl+Shift+Enter)"
+                  AutomationProperties.AutomationId="Sql.RunAll" AutomationProperties.Name="Run All">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xEC58;" FontSize="14" />
+              <TextBlock Text="Run All" />
+            </StackPanel>
+          </Button>
+          <DropDownButton x:Name="FormatButton" Grid.Column="2" ToolTipService.ToolTip="Format SQL" AutomationProperties.AutomationId="Sql.Format" AutomationProperties.Name="Format">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xE8E4;" FontSize="14" />
+              <TextBlock Text="Format" />
+            </StackPanel>
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnFormatMenuOpening">
+                <MenuFlyoutItem Text="Format SQL" Click="OnFormat" KeyboardAcceleratorTextOverride="Ctrl+Shift+F" AutomationProperties.AutomationId="Sql.FormatStatement" />
+                <MenuFlyoutItem Text="Format All SQL" Click="OnFormatAll" KeyboardAcceleratorTextOverride="Shift+Alt+F" AutomationProperties.AutomationId="Sql.FormatAll" />
+                <MenuFlyoutSeparator />
+                <RadioMenuFlyoutItem x:Name="FormatTyping" Text="Format while typing" GroupName="AutoFormat" Tag="asYouType" Click="OnAutoFormat" AutomationProperties.AutomationId="Sql.FormatWhileTyping" />
+                <RadioMenuFlyoutItem x:Name="FormatEnd" Text="Format when a statement ends (;)" GroupName="AutoFormat" Tag="onStatementEnd" Click="OnAutoFormat" AutomationProperties.AutomationId="Sql.FormatAtEnd" />
+                <RadioMenuFlyoutItem x:Name="FormatRun" Text="Format when a statement is run" GroupName="AutoFormat" Tag="onRun" Click="OnAutoFormat" AutomationProperties.AutomationId="Sql.FormatOnRun" />
+                <RadioMenuFlyoutItem x:Name="FormatNever" Text="Format only with Format SQL" GroupName="AutoFormat" Tag="never" Click="OnAutoFormat" AutomationProperties.AutomationId="Sql.FormatNever" />
+                <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="FormatPasted" Text="Format pasted statements" Click="OnFormatPasted" AutomationProperties.AutomationId="Sql.FormatPasted" />
+                <ToggleMenuFlyoutItem x:Name="ClosePairs" Text="Close brackets and quotes" Click="OnClosePairs" AutomationProperties.AutomationId="Sql.ClosePairs" />
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
+          <!-- Live Preview: queries are run by themselves while they are typed, and what is wrong is marked before anything is run. -->
+          <ToggleButton x:Name="LiveToggle" Grid.Column="3" Click="OnLivePreview" IsChecked="True" AutomationProperties.AutomationId="Sql.LivePreview" AutomationProperties.Name="Live Preview">
+            <ToggleButton.Resources>
+              <!-- (Chosen, it is a pressed button, not an accent one: the accent is Run's. In dictionaries of the
+                   themes, so that the brushes are those of the theme that is shown, also after it changed.) -->
+              <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                  <ResourceDictionary x:Key="Default">
+                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="AccentFillColorDefaultBrush" />
+                  </ResourceDictionary>
+                  <ResourceDictionary x:Key="Light">
+                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="AccentFillColorDefaultBrush" />
+                  </ResourceDictionary>
+                  <ResourceDictionary x:Key="HighContrast" />
+                </ResourceDictionary.ThemeDictionaries>
+              </ResourceDictionary>
+            </ToggleButton.Resources>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xE945;" FontSize="14" />
+              <TextBlock Text="Live" />
+            </StackPanel>
+          </ToggleButton>
+          <ToggleButton x:Name="SqlChartToggle" Grid.Column="4" Click="OnSqlChartToggled" IsEnabled="False" AccessKey="C" ToolTipService.ToolTip="Show the result as a chart"
+                        AutomationProperties.AutomationId="Sql.ChartToggle" AutomationProperties.Name="Chart">
+            <ToggleButton.Resources>
+              <!-- (Chosen, it is a pressed button, not an accent one: the accent is Run's. In dictionaries of the
+                   themes, so that the brushes are those of the theme that is shown, also after it changed.) -->
+              <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                  <ResourceDictionary x:Key="Default">
+                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="AccentFillColorDefaultBrush" />
+                  </ResourceDictionary>
+                  <ResourceDictionary x:Key="Light">
+                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="AccentFillColorDefaultBrush" />
+                  </ResourceDictionary>
+                  <ResourceDictionary x:Key="HighContrast" />
+                </ResourceDictionary.ThemeDictionaries>
+              </ResourceDictionary>
+            </ToggleButton.Resources>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xE9D2;" FontSize="14" />
+              <TextBlock Text="Chart" />
+            </StackPanel>
+          </ToggleButton>
+          <Button x:Name="RunPendingButton" Grid.Column="5" Click="OnRunPending" Visibility="Collapsed" AutomationProperties.AutomationId="Sql.RunPending" />
+          <TextBlock x:Name="SqlStatus" Grid.Column="6" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                     TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Status" />
+        </Grid>
+        <!-- Between the editor and its result: a bar that is dragged (Splitter.cs); where it was left is kept. -->
+        <ContentControl x:Name="SplitterHost" Grid.Row="2" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+        <Grid x:Name="SqlResultArea" Grid.Row="3" SizeChanged="OnSqlResultResized">
+          <ContentControl x:Name="SqlGridHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+          <Image x:Name="SqlChart" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" AutomationProperties.AutomationId="Sql.Chart" />
+          <TextBlock x:Name="SqlMessage" Margin="16,12,16,0" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                     AutomationProperties.AutomationId="Sql.Message" />
+          <InfoBar x:Name="SqlError" Severity="Error" IsOpen="False" IsClosable="False" Margin="16,12,16,0" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="760" AutomationProperties.AutomationId="Sql.Error" />
+        </Grid>
+        <!-- The summary of a table (SummaryPane.cs): in the place of the editor and the result while its tab is in front. -->
+        <Grid x:Name="SummaryHost" Grid.RowSpan="4" Visibility="Collapsed" Background="{ThemeResource LayerFillColorDefaultBrush}" />
+      </Grid>
+    </Grid>
+
+    <!-- Ask (AskPane.cs) -->
+    <Grid x:Name="AskView" Grid.Row="1" Grid.Column="2" Visibility="Collapsed" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" />
+
+    <!-- Terminal -->
+    <Grid x:Name="TerminalView" Grid.Row="1" Grid.Column="2" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+      <InfoBar x:Name="TerminalBanner" Severity="Informational" IsOpen="False" IsClosable="False" Margin="12,0,12,8" AutomationProperties.AutomationId="Terminal.Banner" />
+      <ContentControl x:Name="TerminalHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+    </Grid>
+
+    <!-- Settings and Help (SettingsPage.cs, HelpPage.cs): a page over the mode's view, with a way back. It is over
+         the sidebar too, which joins the window's grid later (MainWindow.Sidebar.cs) and would be drawn on top. -->
+    <Grid x:Name="PageHost" Grid.Row="1" Grid.ColumnSpan="3" Canvas.ZIndex="1" Visibility="Collapsed" TabFocusNavigation="Cycle" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" />
+  </Grid>
+</Window>

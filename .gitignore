@@ -10,3 +10,6 @@ build/
 dist/
 # The virtual environment of release/dmg/requirements.txt.
 .venv-release/
+# What .NET leaves beside a project of Windows/ when it is built there.
+Windows/*/bin/
+Windows/*/obj/

@@ -1,0 +1,58 @@
+# The cursor's ways through a script, and what is dropped into it: the bracket's partner, the selection that
+# grows by the structure of the statement, the definition of a name, Rename, and a file dragged into the text.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+focused Sql.Editor
+clickat Sql.Format
+clickat Sql.FormatNever
+clickat Sql.Editor
+# (A bracket typed with its key brings its partner, and the closing one that is typed steps over it.)
+type with big as
+key Space
+key Shift+9
+wait Sql.Editor 5 ^with big as \(\)$
+type select 1 as n) select b.n from big b
+wait Sql.Editor 5 ^with big as \(select 1 as n\) select b\.n from big b$
+# Ctrl+Shift+\ on a bracket goes to its partner, and back.
+select Sql.Editor 12 0
+key Ctrl+Shift+Backslash
+selection Sql.Editor ^27:0$
+key Ctrl+Shift+Backslash
+selection Sql.Editor ^12:0$
+# Shift+Alt+Right selects more, by the statement's structure; Shift+Alt+Left less again.
+select Sql.Editor 20 0
+key Shift+Alt+Right
+selection Sql.Editor ^20:1 1$
+key Shift+Alt+Right
+key Shift+Alt+Right
+shot expand-selection-light
+key Shift+Alt+Left
+key Shift+Alt+Left
+selection Sql.Editor ^20:1 1$
+# F12 on a name goes to where it is defined.
+select Sql.Editor 46 0
+key F12
+selection Sql.Editor ^5:3 big$
+# F2 renames it everywhere in the statement.
+select Sql.Editor 46 0
+key F2
+focused Sql.RenameName
+shot rename-light
+type large
+key Enter
+wait Sql.Editor 5 ^with large as \(select 1 as n\) select b\.n from large b$
+# A file dragged into the text: the query that reads it.
+key Ctrl+A
+key Delete
+dropfiles Sql.Editor 0 {data}/cities.csv
+wait Sql.Editor 10 ^FROM '.*/cities\.csv'$
+wait Sql.Status 20 ^Preview · 6 rows
+shot drop-file-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot drop-file-dark
+theme light
+clickat Sql.Format
+clickat Sql.FormatWhileTyping

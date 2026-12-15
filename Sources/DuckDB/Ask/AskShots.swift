@@ -505,6 +505,31 @@ enum AskShots {
                 if options.only.count == 1 { continue }
             }
 
+            // Only when asked for by name: an answer whose rows have a geometry column. The table under the answer is the
+            // grid of the results: the cells have their sketches, and a row its map.
+            if options.only.contains("geometry") {
+                let assistant = ready()
+                assistant.setFallback(MockScript([.call(ToolName.runQuery, ["sql": String(Shots.placesQuery.dropLast())]), .say("The places, each with its shape:\n\n{{result:$1}}")]))
+                let controller = try await window(environment, assistant: assistant, tables: false)
+                controller.model.ask.usesToolSession = true
+                let turn = try await ask(controller, "Which places do we have, and where are they?")
+                guard turn.state == .finished, let block = turn.dataBlocks.last, let grid = controller.surfaces.ask?.turnView(turn.id)?.dataViews(block.id).last?.gridForShots else {
+                    throw Shots.Failure(description: "the answer with geometries is \(turn)")
+                }
+                try await Shots.waitForSketches(grid, column: 2)
+                guard grid.geometryLabelForChecks(row: 4, column: 2) == "POLYGON · 187 points" else { throw Shots.Failure(description: "the rows of an answer have no sketches") }
+                controller.surfaces.ask?.scrollToLastTurn()
+                await Shots.pause(0.4)
+                try Shots.capture(controller.window, "ask-geometry" + suffix, in: options)
+                guard grid.toggleMap(at: GridCell(row: 1, column: 2)) else { throw Shots.Failure(description: "no map in the rows of an answer") }
+                try await Shots.waitForMap(grid, row: 1)
+                controller.surfaces.ask?.scrollToLastTurn()
+                await Shots.pause(0.4)
+                try Shots.capture(controller.window, "ask-geometry-map" + suffix, in: options)
+                await close(controller)
+                if options.only.count == 1 { continue }
+            }
+
             // Only when asked for by name: "Columns" under the results of answers, on DuckDB itself. An answer that shows the
             // result of an earlier step as well as its last one, then a second answer: the Column Explorer of each of them,
             // the earlier turn's included, gets its numbers; one that is closed, or whose answer goes, computes nothing more.

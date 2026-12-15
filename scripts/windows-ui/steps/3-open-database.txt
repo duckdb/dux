@@ -1,0 +1,8 @@
+# Started with a database file: its tables are there.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT city, count(*) AS orders, round(sum(amount), 2) AS revenue FROM orders GROUP BY ALL ORDER BY revenue DESC;
+click Sql.Run
+wait Sql.Status 30 ^Run · 4 rows · 3 columns
+rows Sql.Grid 4
+shot open-database-light

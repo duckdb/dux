@@ -1,0 +1,172 @@
+# The menu and its keys, with the keyboard alone. F10 opens the menu behind the three dots; it has the Mac's menus
+# (DUX, File, Edit, Query, View, DuckDB, Help), worked with the arrows, Return and Esc. Then every key the menu
+# names, each with what it does.
+size 800 540
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+wait Menu.DUX 5 ^DUX$
+wait Menu.File 5 ^File$
+wait Menu.Edit 5 ^Edit$
+wait Menu.Query 5 ^Query$
+wait Menu.View 5 ^View$
+wait Menu.DuckDB 5 ^DuckDB$
+wait Menu.Help 5 ^Help$
+screenshot menu-light
+# File > New Tab, by the arrows: Down to File, Right opens it, Down to the second command, Return.
+key Down
+key Right
+wait Menu.file.newWindow 5 ^New Window$
+wait Menu.file.newTab 5 ^New Query Tab$
+wait Menu.file.open 5 ^Open
+screenshot menu-file-light
+key Down
+key Enter
+gone Menu.File
+wait Sql.Tabs 5 Query 2
+focused Sql.Editor
+# Esc closes the menu, level by level, and the keyboard is where it was.
+key F10
+wait Menu.View 5 ^View$
+key Down
+key Down
+key Down
+key Down
+key Right
+wait Menu.view.ask 5 ^Ask$
+is Menu.view.editor on
+is Menu.view.ask off
+wait Menu.view.sidebar 5 ^Show Sidebar$
+screenshot menu-view-light
+key Escape
+key Escape
+gone Menu.View
+focused Sql.Editor
+# The keys. Tabs: Ctrl+T new, Ctrl+Tab and Ctrl+Shift+Tab round them, Ctrl+W closes, Ctrl+Shift+T brings it back.
+type select 2
+key Ctrl+T
+wait Sql.Tabs 5 Query 3
+wait Sql.Editor 5 ^$
+key Ctrl+Shift+Tab
+wait Sql.Editor 5 ^select 2$
+key Ctrl+Tab
+wait Sql.Editor 5 ^$
+key Ctrl+Shift+Tab
+key Ctrl+W
+key Ctrl+Shift+T
+wait Sql.Editor 5 ^select 2$
+# Query > Rename Query Tab…, from the menu, with a dialog that the keyboard works.
+key F10
+key Down
+key Down
+key Down
+key Right
+wait Menu.query.renameTab 5 ^Rename Query Tab
+enabled Menu.query.run yes
+clickat Menu.query.renameTab
+wait Rename.Name 5 .*
+type Twos
+key Enter
+gone Rename.Name
+wait Sql.Tabs 5 Twos
+focused Sql.Editor
+# Run and Run All, Format, the sidebar, the size of the text: the editor's own keys, which the menu names.
+key Ctrl+Enter
+wait Sql.Status 20 ^Run .* 1 row
+# Live Preview: Ctrl+Shift+L is the Live button over the editor, and the menu's tick says the same.
+is Sql.LivePreview on
+key Ctrl+Shift+L
+is Sql.LivePreview off
+focused Sql.Editor
+key F10
+key Down
+key Down
+key Down
+key Right
+wait Menu.query.livePreview 5 ^Live Preview$
+is Menu.query.livePreview off
+wait Menu.query.rename 5 ^Rename
+wait Menu.query.definition 5 ^Go to Definition$
+wait Menu.query.applyFix 5 ^Apply Fix$
+screenshot menu-query-light
+clickat Menu.query.livePreview
+gone Menu.Query
+is Sql.LivePreview on
+# Query > Go to Definition from the menu does what F12 does: the name's definition is selected.
+key Ctrl+T
+type select x.n from numbers x
+wait Sql.Editor 5 ^SELECT x\.n\rFROM numbers x$
+select Sql.Editor 7 0
+key F10
+key Down
+key Down
+key Down
+key Right
+clickat Menu.query.definition
+gone Menu.Query
+selection Sql.Editor ^24:1 x$
+focused Sql.Editor
+key Ctrl+W
+key Ctrl+B
+wait Sidebar.Tree 5 .*
+key Ctrl+B
+gone Sidebar.Tree
+# The modes.
+key Ctrl+1
+is Mode.Ask on
+key Ctrl+2
+is Mode.SQL on
+# Settings and the help, and back; the full screen and back.
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+key F1
+wait Page.Title 10 ^DUX Help$
+key Escape
+gone Page.Title
+focused Sql.Editor
+# F1 with the keyboard in the editor is the help too; what a name is, is Shift+F1 there.
+key F1
+wait Page.Title 10 ^DUX Help$
+key Escape
+gone Page.Title
+focused Sql.Editor
+key F11
+sleep 1200
+screenshot menu-full-screen
+key F11
+sleep 1200
+size 800 540
+# The appearance from the menu: View > Appearance > Dark, and back to the system's.
+key F10
+wait Menu.View 5 ^View$
+clickat Menu.View
+wait Menu.Appearance 5 ^Appearance$
+clickat Menu.Appearance
+wait Menu.view.appearance.dark 5 ^Dark$
+is Menu.view.appearance.system on
+clickat Menu.view.appearance.dark
+gone Menu.View
+sleep 800
+key F10
+wait Menu.View 5 ^View$
+screenshot menu-dark
+clickat Menu.View
+clickat Menu.Appearance
+is Menu.view.appearance.dark on
+clickat Menu.view.appearance.system
+gone Menu.View
+# A command that waits for another part is not in the menu; one that cannot be used now is grey.
+key Ctrl+3
+is Mode.Terminal on
+wait Terminal.Screen 30 D 
+key F10
+wait Menu.Query 5 ^Query$
+clickat Menu.Query
+enabled Menu.query.run no
+enabled Menu.query.format no
+enabled Menu.query.livePreview no
+enabled Menu.query.rename no
+key Escape
+key Escape
+gone Menu.Query

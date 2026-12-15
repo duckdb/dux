@@ -1,0 +1,36 @@
+# About DUX, from the menu with the keyboard: the name, the version, the DuckDB inside, whose work is in the app,
+# and the licences, each of which opens as a file beside the program.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+wait Menu.DUX 5 ^DUX$
+key Right
+wait Menu.app.about 5 ^About DUX$
+key Enter
+wait About.Name 10 ^DUX$
+wait About.Version 5 ^Version \d
+wait About.Credits 5 With DuckDB \d+\.\d+\.\d+ inside
+wait About.Credits 5 SwiftTerm
+wait About.Credits 5 llama\.cpp
+count About.Licence. 8
+wait About.Licence.0 5 ^Licence of DuckDB$
+wait About.Source 5 github\.com/duckdb/dux
+shot about-light
+theme dark
+shot about-dark
+theme light
+key Escape
+gone About.Name
+focused Sql.Editor
+# The version stands at the foot of Settings too, and at the top of the DuckDB menu.
+key F10
+wait Menu.DuckDB 5 ^DuckDB$
+clickat Menu.DuckDB
+wait Menu.duckdb.version 5 ^DuckDB \d
+enabled Menu.duckdb.version no
+wait Menu.duckdb.models 5 ^Models
+key Escape
+key Escape
+gone Menu.DuckDB

@@ -15,6 +15,18 @@ final class QAScratch {
         directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("duckdb-qa-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("home"), withIntermediateDirectories: true)
         engine = try LocalEngine(configuration: .init(resultStoreDirectory: directory.appendingPathComponent("results"), threads: TestTiming.threads))
+        #if os(Windows)
+        // On Windows httpfs and fts are not in the engine's library: scripts\build-windows.ps1 fetches them beside it and
+        // says where (DUCKDB_APP_EXTENSIONS_DIR). They are linked into this folder, where the tests' databases look for
+        // extensions, as the engine's own tests do. (Nothing is installed: the files are there already.)
+        if let beside = ProcessInfo.processInfo.environment["DUCKDB_APP_EXTENSIONS_DIR"], let names = FileManager.default.subpaths(atPath: beside) {
+            for name in names where name.hasSuffix(".duckdb_extension") {
+                let link = directory.appendingPathComponent("extensions").appendingPathComponent(name)
+                try? FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? FileManager.default.linkItem(at: URL(fileURLWithPath: beside).appendingPathComponent(name), to: link)
+            }
+        }
+        #endif
     }
     deinit { try? FileManager.default.removeItem(at: directory) }
     var options: InstanceOptions {
@@ -392,7 +404,7 @@ func qaRun(_ model: DatabaseWindowModel, _ sql: String, tab: QueryTabModel? = ni
     }
     /// Brackets, a star and a question mark in a path are characters of its name: the file
     /// that was opened is read, and not another one that the path would match as a pattern.
-    @Test func aDataFileIsReadAndNotAnotherThatItsPathMatchesAsAPattern() async throws {
+    @Test(.disabled(if: OnWindows.isIt, OnWindows.names)) func aDataFileIsReadAndNotAnotherThatItsPathMatchesAsAPattern() async throws {
         let scratch = try QAScratch()
         let folder = scratch.file("reports [x]")
         let other = scratch.file("reports x")

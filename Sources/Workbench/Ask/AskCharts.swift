@@ -291,3 +291,46 @@ extension AskCharts {
             + "For example: FROM orders SELECT date_trunc('month', ordered_at) AS month, sum(order_total) AS revenue GROUP BY ALL ORDER BY month."
     }
 }
+
+public extension AskCharts {
+    /// Whether a result is worth offering the switch for, from what is known without reading its rows.
+    @MainActor
+    static func mayHaveChart(_ slot: ResultSlot) -> Bool {
+        let handle = slot.base
+        guard handle.rowCount > 1, handle.rowCount <= AskCharts.maxRows else { return false }
+        var columns = AskCharts.columns(of: handle.columns)
+        // How many values a text column has is not known yet: it is taken for a category here and counted when the switch is used.
+        for i in columns.indices where columns[i].kind == .text || columns[i].kind == .boolean { columns[i].distinct = min(handle.rowCount, 2) }
+        return ChartChooser.choose(columns: columns, rowCount: max(handle.rowCount, 8)) != nil
+    }
+
+    /// A floating-point number as an answer shows it. The engine writes a DOUBLE with every digit that tells it
+    /// from its neighbours, so a sum of amounts arrives as "91900.26999999999": the last digits are what binary
+    /// arithmetic left over, not something the data says. Shown is the number to fifteen significant digits (the
+    /// digits a DOUBLE holds for certain), which is the same text for every number that needs no more
+    /// ("5076.0" stays "5076.0"). Anything that is not a plain number is left as it is.
+    static func shownDouble(_ text: String) -> String {
+        let digits = text.filter(\.isNumber).drop { $0 == "0" }
+        guard digits.count > 15, text.contains("."), !text.contains("e"), !text.contains("E"), let value = Double(text), value.isFinite else { return text }
+        var short = String(format: "%.15g", value)
+        guard !short.contains("e") else { return text }
+        if !short.contains(".") { short += ".0" }
+        return short
+    }
+
+    /// A plain number with its thousands apart ("2288700.00" as "2,288,700.00"); anything else as it is. (A result that
+    /// is one value is shown large, written so.)
+    static func grouped(_ text: String) -> String {
+        let parts = text.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let whole = parts.first, parts.count <= 2, parts.allSatisfy({ !$0.isEmpty }) else { return text }
+        let negative = whole.hasPrefix("-")
+        let digits = negative ? whole.dropFirst() : whole
+        guard digits.count > 4, digits.allSatisfy(\.isNumber), parts.dropFirst().allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return text }
+        var out = ""
+        for (index, digit) in digits.enumerated() {
+            if index > 0, (digits.count - index) % 3 == 0 { out.append(",") }
+            out.append(digit)
+        }
+        return (negative ? "-" : "") + out + (parts.count == 2 ? "." + parts[1] : "")
+    }
+}

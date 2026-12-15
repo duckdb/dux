@@ -1,0 +1,72 @@
+# While an answer is being worked on: what is asked waits its turn and can be taken back; Stop (and Escape) end
+# the answer; what waited is then held and sent by a click; a question is edited and asked again; a new
+# conversation, and back to the first. (Sentences from ask-script.json.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Answer slowly, please.
+key Enter
+wait Ask.Stop 10 Stop
+wait Ask.Progress 5 Thinking
+type What is the revenue per city?
+key Enter
+wait Ask.Queue.Title 5 ^Next, when DUX is ready$
+type And by month?
+key Enter
+count Ask.Queue.Remove. 2
+shot ask-queue-light
+theme dark
+shot ask-queue-dark
+theme light
+clickat Ask.Queue.Remove.2
+count Ask.Queue.Remove. 1
+clickat Ask.Stop
+wait Ask.Note.1 10 ^Cancelled\.$
+gone Ask.Stop
+wait Ask.Queue.Title 5 ^Not sent$
+shot ask-stopped-light
+clickat Ask.Queue.Send
+wait Ask.Question.2 20 revenue per city
+wait Ask.Caption.r2 60 ^4 rows
+gone Ask.Queue.Title
+# Escape ends an answer too.
+clickat Ask.Input
+type Slowly again, please.
+key Enter
+wait Ask.Stop 10 Stop
+key Escape
+wait Ask.Note.3 10 ^Cancelled\.$
+# The pencil puts a question back into the field; asking again replaces its answer and what came after it.
+# (The second question is above what is in sight: the wheel brings it back.)
+wheel Ask.Question.3 6
+clickat Ask.Edit.2
+focused Ask.Input
+wait Ask.Input 5 revenue per city
+wait Ask.KeepAsItIs 5 Keep as It Is
+shot ask-editing-light
+key Ctrl+A
+type Show the revenue by month.
+key Enter
+wait Ask.Question.2 20 revenue by month
+gone Ask.Question.3
+wait Ask.Chart.r3 30 line, x = month, y = revenue
+gone Ask.Stop
+shot ask-month-light
+theme dark
+shot ask-month-dark
+theme light
+# A new conversation, and back to the first one.
+clickat Ask.New
+wait Ask.Start 10 Tell me about my data
+clickat Ask.Input
+type What is the revenue per city?
+key Enter
+wait Ask.Question.1 20 revenue per city
+gone Ask.Stop
+clickat Ask.Conversations
+wait Ask.Conversation.1 5 Answer slowly
+wait Ask.Conversation.2 5 revenue per city
+clickat Ask.Conversation.1
+wait Ask.Question.1 10 Answer slowly
+wait Ask.Question.2 5 revenue by month

@@ -27,7 +27,8 @@
 // result (typing with an error, the first preview, a run in flight, a run's error), t the
 // summary of a table or view in the transient tab (a table with a comment and a struct
 // column, a view, an attached database's table, a part that is still being read, one that
-// was not previewed).
+// was not previewed), y geometries (GeometryShots.swift: the sketches in the cells, the map under a row and in a
+// window, several on one map, a column in another coordinate system, geometries in BLOB and text columns).
 //
 // Run it with HOME and CFFIXED_USER_HOME pointing at a scratch directory: the tabs' texts
 // then go there, and the terminal's client reads no startup file of the user's. Preferences
@@ -748,6 +749,7 @@ enum Shots {
         if wants("w") { try await emptySidebarScene(options, environment, suffix: suffix) }
         if wants("x") { try await resultsAreaScene(options, environment, suffix: suffix) }
         if wants("t") { try await summaryScene(options, environment, suffix: suffix) }
+        if wants("y") { try await geometryScene(options, environment, suffix: suffix) }
         if wants("p") { try await profileScene(options, environment, suffix: suffix) }
         guard wants("h") else { return }
         let file = options.database ?? options.home.appendingPathComponent("trips.duckdb")
@@ -1541,6 +1543,21 @@ enum Shots {
         """
     }
 
+    /// A result as the geometry measurements want it: points, lines and polygons of a few dozen points, and NULLs.
+    static func geometryMeasureQuery(rows: Int) -> String {
+        """
+        SELECT i AS id,
+               (CASE i % 5
+                    WHEN 0 THEN 'POINT(' || (i % 3600) / 10.0 - 180 || ' ' || (i % 1700) / 10.0 - 85 || ')'
+                    WHEN 1 THEN 'LINESTRING(' || list_aggregate([format('{} {}', (i % 340) - 170 + k * 0.7, (i % 150) - 75 + sin(k) * 3) FOR k IN range(24)], 'string_agg', ', ') || ')'
+                    WHEN 2 THEN 'POLYGON((' || list_aggregate([format('{} {}', (i % 300) - 150 + cos(k * pi() / 18) * 6, (i % 140) - 70 + sin(k * pi() / 18) * 4) FOR k IN range(37)], 'string_agg', ', ') || '))'
+                    WHEN 3 THEN 'MULTIPOINT(' || (i % 90) || ' ' || (i % 45) || ', ' || (i % 90) + 4 || ' ' || (i % 45) + 2 || ', ' || (i % 90) + 1 || ' ' || (i % 45) + 5 || ')'
+                    ELSE NULL END)::GEOMETRY AS shape,
+               'place ' || i AS name, i % 97 AS n
+        FROM range(\(rows)) t(i);
+        """
+    }
+
     /// Timings of the grid (a page read, a jump to rows that are not cached until they are
     /// drawn) and of the statistics, printed as text.
     private static func measure(_ options: Options) async throws {
@@ -1600,7 +1617,49 @@ enum Shots {
                          Date().timeIntervalSince(began) * 1000, sorted[sorted.count / 2], sorted[Int(Double(sorted.count) * 0.95)], sorted.last ?? 0))
         }
 
-        if options.only.contains("nested") {
+        if options.only.contains("geometry") {
+            // A result with a geometry column: read, scrolled, moved through by pages and sorted.
+            let rows = 100_000
+            setText(controller, Self.geometryMeasureQuery(rows: rows))
+            var began = Date()
+            try await runAndWait(controller)
+            print(String(format: "measure: real engine, %@ rows with a geometry column run into the result store in %.2f s", Words.count(rows), Date().timeIntervalSince(began)))
+            try await waitForRows(controller)
+            controller.window.displayIfNeeded()
+            try await scrollTimings("a geometry column", rows: rows)
+            try await wheelTimings("wheel", rows: rows)
+            grid.scroll(toRow: 0)
+            grid.selectForChecks(GridSelection(anchor: GridCell(row: 0, column: 1)))
+            var pages: [Double] = []
+            for _ in 0..<60 {
+                let stepBegan = Date()
+                grid.keyForChecks(121)
+                controller.window.displayIfNeeded()
+                CATransaction.flush()
+                pages.append(Date().timeIntervalSince(stepBegan) * 1000)
+                await Task.yield()
+            }
+            pages.sort()
+            print(String(format: "measure:   Page Down, 60 times (move and draw): median %.2f ms, p95 %.2f ms, max %.2f ms", pages[pages.count / 2], pages[Int(Double(pages.count) * 0.95)], pages.last ?? 0))
+            began = Date()
+            guard case .grid(let slot)? = controller.model.selectedTab?.paneState().body else { throw Failure(description: "no rows with geometries") }
+            controller.results.resultGrid(grid, didClickHeaderOf: 0)
+            try await wait("the ascending order") { slot.sort.indicator(for: 0) != .none }
+            controller.results.resultGrid(grid, didClickHeaderOf: 0)
+            let last = String(rows - 1)
+            try await wait("the sorted rows") { grid.cache?.text(row: 0, column: 0) == .some(last) }
+            controller.window.displayIfNeeded()
+            CATransaction.flush()
+            print(String(format: "measure:   sorting by the first column, descending, until its first rows are drawn: %.0f ms", Date().timeIntervalSince(began) * 1000))
+            try await wheelTimings("wheel in the sorted order", rows: rows)
+            began = Date()
+            controller.results.resultGrid(grid, didClickHeaderOf: 1)
+            try await wait("the rows sorted by the geometry") { grid.cache.map { $0.isLoaded(row: 0) && $0.text(row: 0, column: 0) != .some(last) } ?? false }
+            controller.window.displayIfNeeded()
+            CATransaction.flush()
+            print(String(format: "measure:   sorting by the geometry column until its first rows are drawn: %.0f ms", Date().timeIntervalSince(began) * 1000))
+            try await Self.geometryMapTimings(controller, rows: rows)
+        } else if options.only.contains("nested") {
             // With a value expanded the table asks for the height of its rows: what that costs, at this size and a larger one.
             func expansionTimings(rows: Int) async throws {
                 setText(controller, Self.nestedMeasureQuery(rows: rows))

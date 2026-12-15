@@ -63,15 +63,6 @@ final class ModelRowView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// In the list the button is as wide as the others ("Cancel", said whole to VoiceOver and in its tip): the long
-    /// title took its width from the line of sizes, which went on to a second line beside it.
-    private var cancelTitle: String {
-        guard !prominent else { return "Cancel Download" }
-        secondary.setAccessibilityLabel("Cancel Download")
-        secondary.toolTip = "Cancel the download and remove what has arrived"
-        return "Cancel"
-    }
-
     /// For checks: the line of sizes stands on one line in the room it has, also with `text` in its place (the
     /// sizes of the largest model).
     func factsFitOneLineForChecks(_ text: String? = nil) -> Bool {
@@ -92,56 +83,40 @@ final class ModelRowView: NSView {
         origin.stringValue = row.terms
         status.stringValue = row.status
         status.isHidden = row.status.isEmpty
-        var isFailure = false
-        if case .failed = row.state { isFailure = true }
-        status.textColor = isFailure || !row.fits ? WorkbenchTheme.errorText : .secondaryLabelColor
-        bar.isHidden = true
-        secondary.isHidden = true
-        secondary.setAccessibilityLabel(nil)
-        secondary.toolTip = nil
-        primary.isHidden = false
-        primary.isEnabled = true
-        primary.keyEquivalent = ""
-        switch row.state {
-        case .notDownloaded:
-            primary.title = "Download"
-            primary.isEnabled = row.fits
-            if prominent { primary.keyEquivalent = "\r" }
-        case .downloading(_, _, let paused):
+        // Which buttons the line has, what they say and whether the bar shows: Workbench says (ModelsOutline.swift),
+        // for this list and for the one of the window for Windows.
+        let controls = row.controls(prominent: prominent)
+        status.textColor = controls.isProblem ? WorkbenchTheme.errorText : .secondaryLabelColor
+        switch controls.bar {
+        case .none: bar.isHidden = true
+        case .fraction(let fraction):
             bar.isHidden = false
             bar.isIndeterminate = false
-            bar.doubleValue = row.state.fraction ?? 0
-            primary.title = paused ? "Resume" : "Pause"
-            // (A model that cannot run here: what is here of it can be given up, not gone on with.)
-            primary.isHidden = paused && !row.canDownload
-            // Cancel removes what arrived; Pause keeps it.
-            secondary.title = cancelTitle
-            secondary.isHidden = false
-        case .verifying:
+            bar.doubleValue = fraction
+        case .busy:
             bar.isHidden = false
             bar.isIndeterminate = true
             bar.startAnimation(nil)
-            primary.isHidden = true
-        case .ready:
-            primary.title = "Use"
-            primary.isHidden = row.isChosen || !row.fits
-            secondary.title = "Delete"
-            secondary.isHidden = false
-        case .failed(_, let received):
-            primary.title = received > 0 ? "Resume" : "Try Again"
-            primary.isHidden = !row.canDownload
-            // What is kept for a resume can be given up.
-            secondary.title = cancelTitle
-            secondary.isHidden = received == 0
         }
+        primary.isHidden = controls.primary == nil
+        primary.isEnabled = controls.primary?.isEnabled ?? true
+        primary.keyEquivalent = ""
+        if let button = controls.primary {
+            primary.title = button.title
+            if prominent, button.action == .download, row.state == .notDownloaded { primary.keyEquivalent = "\r" }
+        }
+        secondary.isHidden = controls.secondary == nil
+        secondary.setAccessibilityLabel(controls.secondary?.label)
+        secondary.toolTip = controls.secondary?.tip
+        if let button = controls.secondary { secondary.title = button.title }
     }
 
     @objc private func primaryAction(_ sender: Any?) {
-        switch row.state {
-        case .notDownloaded, .failed: setup.download(row.id)
-        case .downloading(_, _, let paused): if paused { setup.download(row.id) } else { setup.pause(row.id) }
-        case .ready: setup.choose(row.id)
-        case .verifying: break
+        switch row.controls(prominent: prominent).primary?.action {
+        case .download: setup.download(row.id)
+        case .pause: setup.pause(row.id)
+        case .choose: setup.choose(row.id)
+        case .delete, nil: break
         }
     }
 

@@ -27,7 +27,7 @@ import Testing
             try process.run()
             // Never a hang: a process that does not end is ended, and counts as a failure.
             let deadline = Date().addingTimeInterval(30)
-            while process.isRunning, Date() < deadline { usleep(20_000) }
+            while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
             if process.isRunning { process.terminate(); process.waitUntilExit(); statuses.append(-1); continue }
             statuses.append(process.terminationReason == .exit ? process.terminationStatus : -2)
         }
@@ -52,7 +52,7 @@ import Testing
         process.standardError = FileHandle.nullDevice
         try process.run()
         let deadline = Date().addingTimeInterval(60)
-        while process.isRunning, Date() < deadline { usleep(20_000) }
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         if process.isRunning { process.terminate() }
         process.waitUntilExit()
         let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -75,7 +75,7 @@ import Testing
         try process.run()
         // Never a hang: a process that does not end is ended, and counts as a failure.
         let deadline = Date().addingTimeInterval(30)
-        while process.isRunning, Date() < deadline { usleep(20_000) }
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         if process.isRunning { process.terminate(); process.waitUntilExit(); return -1 }
         return process.terminationReason == .exit ? process.terminationStatus : -2
     }
@@ -159,10 +159,11 @@ import Testing
         let session = try #require(try instance.newSession() as? LocalSession)
         #expect(await session.run("CREATE TABLE t AS SELECT 1 AS i", onProgress: nil).error == nil)
         #expect(await session.run("INSERT INTO t VALUES (2)", onProgress: nil).error == nil)
-        #expect(FileManager.default.fileExists(atPath: file.path + ".wal"))
+        // (Asked as the engine asks: on Windows Foundation does not see a file that DuckDB holds open.)
+        #expect(FileFacts.exists(file.path + ".wal"))
         // Something of the session's that takes its time to end, as a statement that is slow to take an interrupt.
         let entered = DispatchSemaphore(value: 0)
-        let work = Task { await session.enqueue("") { _ in entered.signal(); usleep(400_000) } }
+        let work = Task { await session.enqueue("") { _ in entered.signal(); Thread.sleep(forTimeInterval: 0.4) } }
         await withCheckedContinuation { continuation in DispatchQueue.global().async { entered.wait(); continuation.resume() } }
         await instance.close()
         // Closed is closed: the session's connection is gone, the file is whole and has no log beside it, and it can be opened at once.

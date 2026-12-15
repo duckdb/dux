@@ -1,12 +1,13 @@
 // Downloading a model, where there is no Network.framework for the server of DownloadTests.swift
-// (Linux): the real library against Python's own file server on 127.0.0.1, into a scratch
-// folder. That server knows no ranges, so this is the path of a whole file: fetched, hashed
-// as it arrives, put under its name; and other bytes than the catalogue's refused. The Mac
+// (Linux, Windows): the real library against a small file server on 127.0.0.1 (Tests/TestServer),
+// into a scratch folder. That server knows no ranges, so this is the path of a whole file: fetched,
+// hashed as it arrives, put under its name; and other bytes than the catalogue's refused. The Mac
 // runs it too. Resuming, pausing and the rest are in DownloadTests.swift.
 import Assistant
 @testable import AssistantLlama
 import Foundation
 import Testing
+import TestServer
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -20,31 +21,26 @@ private final class FileServer: @unchecked Sendable {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("assistant-llama-fetch-\(UUID().uuidString)", isDirectory: true)
     var served: URL { root.appendingPathComponent("served", isDirectory: true) }
     var models: URL { root.appendingPathComponent("Models", isDirectory: true) }
-    let port: Int
-    private let process = Process()
+    var port: Int { server.port }
+    private let server: LoopbackServer
 
-    init() async throws {
-        port = try #require(LlamaHelper.freePort())
+    init() throws {
+        server = try LoopbackServer()
         try FileManager.default.createDirectory(at: served, withIntermediateDirectories: true)
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-I", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", served.path]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        // It answers when it is up (a file that is not there: 404).
-        let up = await waitUntil(20) { [port] in
-            await withCheckedContinuation { continuation in
-                URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(port)/nothing")!) { _, response, _ in continuation.resume(returning: response != nil) }.resume()
+        // A file of the folder, whole; anything else is not there.
+        server.start { [served] connection in
+            guard let request = connection.request() else { return }
+            let name = request.path.split(separator: "/").last.map(String.init) ?? ""
+            guard request.method == "GET" || request.method == "HEAD", !name.isEmpty, name != "..",
+                  let body = try? Data(contentsOf: served.appendingPathComponent(name)) else {
+                return connection.reply(404, "Not Found", type: "text/plain", body: Data("not there\n".utf8))
             }
+            connection.reply(200, type: "application/octet-stream", body: body, headOnly: request.method == "HEAD")
         }
-        try #require(up, "python3 -m http.server did not start")
     }
 
     func close() {
-        // (Killed, not asked: a child of a test runner on Linux may have SIGTERM blocked.)
-        kill(process.processIdentifier, SIGKILL)
-        process.waitUntilExit()
+        server.stop()
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -77,7 +73,7 @@ private func weights(_ count: Int, seed: UInt64) -> Data {
 
 @Suite struct AModelIsFetchedEverywhere {
     @Test func aWholeFileIsFetchedCheckedAndPutUnderItsName() async throws {
-        let server = try await FileServer()
+        let server = try FileServer()
         defer { server.close() }
         let body = weights(600_000, seed: 42)
         let (library, model) = try server.library(for: body, serving: body)
@@ -91,7 +87,7 @@ private func weights(_ count: Int, seed: UInt64) -> Data {
     }
 
     @Test func otherBytesThanTheCataloguesAreRefusedAndNothingIsKept() async throws {
-        let server = try await FileServer()
+        let server = try FileServer()
         defer { server.close() }
         let body = weights(600_000, seed: 42)
         let (library, model) = try server.library(for: body, serving: weights(600_000, seed: 7))

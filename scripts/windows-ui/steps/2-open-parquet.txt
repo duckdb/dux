@@ -1,0 +1,6 @@
+# Started with a Parquet file: a tab of its own that shows what is in it.
+size 1200 800
+wait Sql.Status 30 ^Run · 6 rows · 4 columns
+wait Sql.Editor 5 ^FROM '.*cities\.parquet';
+rows Sql.Grid 3
+shot open-parquet-light

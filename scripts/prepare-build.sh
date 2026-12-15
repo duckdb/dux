@@ -18,7 +18,9 @@
 #                                                                 scripts/build-docs-pack.sh
 #   4. the sample data of the start page                          scripts/build-demo-data.sh
 #   5. the reference of the chart tests (never in the app)        scripts/fetch-vega-reference.sh
-#   6. the check: every download the scripts recorded is in scripts/build-inputs.lock with
+#   6. the world map of the geometry panel, made from Natural Earth's archives with this
+#      repository's own tool (which is built for it)              scripts/build-map-data.sh
+#   7. the check: every download the scripts recorded is in scripts/build-inputs.lock with
 #      the checksum it had
 #
 # Needs the Command Line Tools (or Xcode), cmake, ninja and git; the network. Nothing is
@@ -42,12 +44,12 @@ if [ -n "${DUCKDB_VERSION:-}" ] && [ "${DUCKDB_VERSION#v}" != "$VER" ]; then
 fi
 export DUCKDB_VERSION="$VER"
 
-step "1/6 DuckDB $VER (client, engine, httpfs, fts)"
+step "1/7 DuckDB $VER (client, engine, httpfs, fts)"
 DUCKDB_DIR="$(scripts/fetch-duckdb.sh | tail -1)"
 CLI="$DUCKDB_DIR/duckdb"
 [ -x "$CLI" ] || fail "scripts/fetch-duckdb.sh left no client"
 
-step "2/6 llama-server"
+step "2/7 llama-server"
 LLAMA="build/llama/out/universal"
 LLAMA_TAG="$(sed -n 's/^TAG=//p' scripts/build-llama.sh)"
 llama_ready() {
@@ -63,7 +65,7 @@ else
   llama_ready || fail "scripts/build-llama.sh left no universal llama-server of llama.cpp $LLAMA_TAG"
 fi
 
-step "3/6 the documentation pack"
+step "3/7 the documentation pack"
 DOCS_COMMIT="$(sed -n 's/^PINNED=//p' scripts/build-docs-pack.sh)"
 [[ "$DOCS_COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "scripts/build-docs-pack.sh pins no commit"
 PACK="build/knowledge/docs.duckdb"
@@ -91,7 +93,7 @@ else
   [ -s "$PACK" ] || fail "scripts/build-docs-pack.sh left no pack"
 fi
 
-step "4/6 the sample data"
+step "4/7 the sample data"
 DEMO="build/demo/penguins"
 if [ -s "$DEMO/penguins.parquet" ] && [ -s "$DEMO/penguins_raw.parquet" ] && [ -s "$DEMO/source.json" ]; then
   step "    is there"
@@ -99,13 +101,32 @@ else
   DUCKDB="$CLI" scripts/build-demo-data.sh >/dev/null
 fi
 
-step "5/6 the reference of the chart tests"
+step "5/7 the reference of the chart tests"
 scripts/fetch-vega-reference.sh
 
-step "6/6 what was downloaded, against $LOCK"
-/usr/bin/python3 -I - "$LOCK" "$DUCKDB_DIR" "$LLAMA/source.json" "$DEMO/source.json" <<'PY'
+step "6/7 the world map"
+MAP="build/map"
+# (The map that is there is the one of the pinned archives when its record names the sums that scripts/build-map-data.sh pins.)
+map_ready() {
+  [ -s "$MAP/world.duxmap" ] && [ -s "$MAP/source.json" ] || return 1
+  /usr/bin/python3 -I - "$MAP/source.json" scripts/build-map-data.sh <<'PY'
+import json, re, sys
+recorded = sorted(d["sha256"] for d in json.load(open(sys.argv[1], encoding="utf-8"))["sources"])
+pinned = sorted(re.findall(r"^(?:cultural|physical) \S+ ([0-9a-f]{64})$", open(sys.argv[2], encoding="utf-8").read(), re.M))
+sys.exit(0 if recorded and recorded == pinned else 1)
+PY
+}
+if map_ready; then
+  step "    is there, made from the pinned archives"
+else
+  scripts/build-map-data.sh >/dev/null
+  map_ready || fail "scripts/build-map-data.sh left no map of the pinned archives"
+fi
+
+step "7/7 what was downloaded, against $LOCK"
+/usr/bin/python3 -I - "$LOCK" "$DUCKDB_DIR" "$LLAMA/source.json" "$DEMO/source.json" "$MAP/source.json" <<'PY'
 import json, os, re, sys
-lock_path, duckdb_dir, llama, demo = sys.argv[1:5]
+lock_path, duckdb_dir, llama, demo, world_map = sys.argv[1:6]
 lock = {}
 with open(lock_path, encoding="utf-8") as f:
     for line in f:
@@ -124,6 +145,8 @@ l = load(llama)
 seen.append(("llama-server's source.json", l["archive"], l["archiveSHA256"]))
 for d in load(demo)["sources"]:
     seen.append(("the sample data's source.json", d["url"], d["sha256"]))
+for d in load(world_map)["sources"]:
+    seen.append(("the world map's source.json", d["url"], d["sha256"]))
 bad = 0
 for where, url, sha in seen:
     if url not in lock:
@@ -137,4 +160,4 @@ if bad:
     sys.exit(1)
 print("prepare-build: %d downloads, each with the checksum of the lock" % len({u for _, u, _ in seen}), file=sys.stderr)
 PY
-step "build/ is ready: DuckDB $VER, llama.cpp $LLAMA_TAG, the documentation of ${DOCS_COMMIT:0:12}, the sample data"
+step "build/ is ready: DuckDB $VER, llama.cpp $LLAMA_TAG, the documentation of ${DOCS_COMMIT:0:12}, the sample data, the world map"

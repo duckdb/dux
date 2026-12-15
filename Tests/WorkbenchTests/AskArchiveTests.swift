@@ -33,6 +33,17 @@ private func storedZip(_ entries: [(name: String, data: Data)]) -> Data {
 
 @discardableResult
 private func tool(_ path: String, _ arguments: [String], in directory: URL) -> Int32 {
+    #if os(Windows)
+    // Windows has no zip and no /usr/bin: its own tar (which is bsdtar) writes both kinds, a zip with a password too.
+    var arguments = arguments
+    if path.hasSuffix("/zip") {
+        let names = arguments.filter { !$0.hasPrefix("-") && $0 != "duck" }
+        // ("." as zip takes it: what is in the folder, without an entry for the folder itself.)
+        let members = Array(names.dropFirst()) == ["."] ? ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted() : Array(names.dropFirst())
+        arguments = ["-a", "-cf", names[0]] + (arguments.contains("-P") ? ["--options", "zip:encryption=zipcrypt", "--passphrase", "duck"] : []) + members
+    }
+    let path = (ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows") + "\\System32\\tar.exe"
+    #endif
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
@@ -93,9 +104,15 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
 
     /// A stand-in for the tool that never ends by itself: what an archive that takes hours to read through looks like.
     private func endless() throws -> String {
+        #if os(Windows)
+        // (A command file that goes round in itself and starts nothing: ending it ends all there is.)
+        let script = directory.appendingPathComponent("endless.cmd")
+        try Data("@for /l %%i in (0,0,0) do @rem\r\n".utf8).write(to: script)
+        #else
         let script = directory.appendingPathComponent("endless.sh")
         try Data("#!/bin/sh\nexec /bin/sleep 600\n".utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        #endif
         return script.path
     }
 

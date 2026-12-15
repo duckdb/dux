@@ -348,6 +348,14 @@ import Testing
         let seen = (0..<page.rowCount).map { "\(page.text(row: $0, column: 0) ?? "") \(page.text(row: $0, column: 1) ?? "")" }
         #expect(seen == [data.path + "/a.csv 8", data.path + "/b.bin 1234"], "\(seen)")
 
+        // The listing where there is no opendir (Windows), made with Foundation alone, says the same.
+        let portable = try LocalInstance.listWithFoundation(data.path, limit: 1000, timeBudget: 1)
+        #expect(portable.isComplete && portable.entries.map(\.name) == listing.entries.map(\.name) && portable.entries.map(\.isDirectory) == listing.entries.map(\.isDirectory))
+        #expect(portable.entries.map(\.size) == listing.entries.map(\.size) && portable.entries.map(\.path) == listing.entries.map(\.path))
+        #expect(zip(portable.entries, listing.entries).allSatisfy { abs(($0.modified ?? .distantPast).timeIntervalSince($1.modified ?? .distantFuture)) < 0.001 })
+        let two = try LocalInstance.listWithFoundation(data.path, limit: 2, timeBudget: 1)
+        #expect(two.entries.count == 2 && !two.isComplete)
+
         // A limit, and a time that is spent at once.
         let some = try await instance.listDirectory(data.path, limit: 2, timeBudget: 1)
         #expect(some.entries.count == 2 && !some.isComplete)
@@ -361,10 +369,13 @@ import Testing
         }
         #expect(await message("~/missing").hasPrefix("No directory found"))
         #expect(await message(data.appendingPathComponent("a.csv").path).contains("is a file"))
+        // (Not on Windows: what a file may be done with is not said with the permissions of POSIX there, and a file made without them can be read.)
+        #if !os(Windows)
         let locked = data.appendingPathComponent("locked")
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o000])
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
         #expect(await message(locked.path).hasPrefix("Permission denied"))
+        #endif
         await instance.close()
     }
 
@@ -417,9 +428,12 @@ import Testing
         }
         #expect(await message("~/missing.csv").hasPrefix("No file found"))
         #expect(await message(home.path).contains("is a directory"))
+        // (Not on Windows: what a file may be done with is not said with the permissions of POSIX there, and a file made without them can be read.)
+        #if !os(Windows)
         let locked = home.appendingPathComponent("locked.csv")
         FileManager.default.createFile(atPath: locked.path, contents: Data("x".utf8), attributes: [.posixPermissions: 0o000])
         #expect(await message(locked.path).hasPrefix("Permission denied"))
+        #endif
         await instance.close()
     }
 }

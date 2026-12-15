@@ -1,0 +1,66 @@
+# The live preview: a query shows its rows while it is written, without Run; an error is marked where it is,
+# while it is written, and Alt+Enter applies the fix DuckDB proposes; a query on a table that a statement
+# above would make is not an error: the statement is marked as needed, and one button runs what is needed.
+size 1200 800
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+type from '{data}/cities.csv' where population > 500000
+wait Sql.Status 20 ^Preview · 4 rows
+rows Sql.Grid 4
+shot live-preview-light
+# A column that is not there: marked while typing, with the fix.
+type  and contry = 'Germany'
+wait Sql.EditorError 20 ^Alt\+Enter: Change to country.*contry
+shot live-error-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot live-error-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Alt+Enter
+wait Sql.Editor 5 AND country = 'Germany'$
+gone Sql.EditorError 10
+wait Sql.Status 20 ^Preview · 2 rows
+# A statement that makes a table, and a query on it: nothing was run, so the query waits for the statement.
+key Ctrl+A
+type create table towns as from '{data}/cities.csv';
+key Enter
+type select country, count(*) as towns from towns group by all
+wait Sql.RunMarks 20 ^1:needed$
+wait Sql.Status 10 ^Depends on .*Ctrl\+Shift\+Enter
+# (The list of suggestions for the last word is sent away: the picture is of what is under it.)
+key Escape
+gone Sql.Completion 5
+shot live-needed-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot live-needed-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# The button runs the statements above, and the query is previewed.
+clickat Sql.RunPending
+wait Sql.RunMarks 20 ^1:run$
+wait Sql.Status 20 ^Preview · 4 rows
+gone Sql.RunPending 5
+# Live off: nothing is previewed any more; on again.
+clickat Sql.LivePreview
+type  order by 2 desc
+sleep 1500
+wait Sql.Status 5 ^Preview · 4 rows · 2 columns
+clickat Sql.LivePreview

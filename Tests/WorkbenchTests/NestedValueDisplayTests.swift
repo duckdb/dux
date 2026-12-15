@@ -71,7 +71,7 @@ import DuckDBEngineMock
         let large = Self.list((0..<1_000_000).map(Self.number)), huge = Self.list([Self.text(String(repeating: "0123456789abcdef", count: 4 << 20))])
         let began = Date()
         for _ in 0..<1_000 { #expect(line(large, 60).count <= 62 && line(huge, 60).count <= 62) }
-        #expect(Date().timeIntervalSince(began) < 1)
+        #expect(Date().timeIntervalSince(began) < TestTiming.bound(1))
     }
 }
 

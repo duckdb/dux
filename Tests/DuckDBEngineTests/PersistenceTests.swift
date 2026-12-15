@@ -245,7 +245,12 @@ extension Scratch {
         await beside.close()
 
         // Killed in the middle of the next result.
+        #if os(Windows)
+        // (No signals there: Foundation's terminate ends a process outright on Windows.)
+        process.terminate()
+        #else
         kill(process.processIdentifier, SIGKILL)
+        #endif
         process.waitUntilExit()
 
         let instance = try await scratch.open(store: .named("crash"))

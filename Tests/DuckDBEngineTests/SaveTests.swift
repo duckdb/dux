@@ -74,6 +74,63 @@ import DuckDBEngineMock
         await saved.close()
     }
 
+    /// A destination that is open as a database elsewhere (here: in another engine of this process, which is the
+    /// same to the file) is a file that is there. On Windows Foundation does not see such a file, DuckDB has it to
+    /// itself: asked that way, the save went on without having been told to replace anything.
+    @Test func aFileThatIsOpenElsewhereIsThere() async throws {
+        let scratch = try Scratch(), elsewhere = try Scratch()
+        let file = scratch.file("Taken.duckdb")
+        let holder = try await elsewhere.open(.file(file))
+        let theirs = try holder.newSession()
+        #expect(await theirs.run("CREATE TABLE theirs AS SELECT 1 AS i", onProgress: nil).error == nil)
+        let instance = try await scratch.open()
+        let session = try instance.newSession()
+        #expect(await session.run("CREATE TABLE mine AS SELECT 2 AS i", onProgress: nil).error == nil)
+        do {
+            _ = try await instance.saveDatabase(to: file, replacing: false, onProgress: nil)
+            Issue.record("saved over a file that is there")
+        } catch let EngineError.failed(message) {
+            #expect(message == "Taken.duckdb is there already.")
+        }
+        #if os(Windows)
+        // Told to replace it: not under whoever has it open. (Windows says that a file is open for writing, not
+        // by whom: the other engine of this process stands for another program here.)
+        #expect(SavedFile.holder(of: file) != nil && SavedFile.holder(of: scratch.file("nothing.duckdb")) == nil)
+        do {
+            _ = try await instance.saveDatabase(to: file, replacing: true, onProgress: nil)
+            Issue.record("the file was replaced under the engine that has it open")
+        } catch let EngineError.failed(message) {
+            #expect(message.contains("open in another program"), "\(message)")
+        }
+        #expect(try await scalar(theirs, "SELECT i FROM theirs") == "1")
+        #endif
+        await holder.close()
+        await instance.close()
+        #if os(Windows)
+        // And once it is closed there, it is replaced.
+        let again = try await scratch.open()
+        #expect(await (try again.newSession()).run("CREATE TABLE mine AS SELECT 2 AS i", onProgress: nil).error == nil)
+        let outcome = try await again.saveDatabase(to: file, replacing: true, onProgress: nil)
+        #expect(outcome.file == file && outcome.byteSize > 0)
+        await again.close()
+        let saved = try await scratch.open(.file(file))
+        #expect(try await scalar(try saved.newSession(), "SELECT i FROM mine") == "2")
+        await saved.close()
+        #endif
+    }
+
+    @Test func oneDriveIsOneDriveHoweverItsLetterIsWritten() {
+        #expect(LocalEngine.withCapitalDrive("c:/data/a.duckdb", windows: true) == "C:/data/a.duckdb")
+        #expect(LocalEngine.withCapitalDrive("C:/data/a.duckdb", windows: true) == "C:/data/a.duckdb")
+        #expect(LocalEngine.withCapitalDrive("d:\\data\\a.duckdb", windows: true) == "D:\\data\\a.duckdb")
+        // What is no drive stays: a path from the root, a name with a colon in it; and elsewhere everything stays.
+        #expect(LocalEngine.withCapitalDrive("/c:/a.duckdb", windows: true) == "/c:/a.duckdb" && LocalEngine.withCapitalDrive("ab:c", windows: true) == "ab:c")
+        #expect(LocalEngine.withCapitalDrive("c:/data/a.duckdb", windows: false) == "c:/data/a.duckdb")
+        #if os(Windows)
+        #expect(LocalEngine.key(URL(fileURLWithPath: "c:\\data\\a.duckdb")) == LocalEngine.key(URL(fileURLWithPath: "C:\\data\\a.duckdb")))
+        #endif
+    }
+
     /// A file that another program has open as a database (a duckdb in a terminal) is not replaced under it.
     @Test(.enabled(if: KeptResults.helper != nil)) func aFileThatAnotherProcessHasOpenIsNotReplaced() async throws {
         let scratch = try Scratch()

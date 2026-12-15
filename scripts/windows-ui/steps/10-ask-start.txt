@@ -1,0 +1,32 @@
+# Ask before anything was asked, in a window without data: where files go, the sample that comes with the app,
+# the questions to begin with; then the sample and one of its questions, by real clicks.
+# (The sentences are played from ask-script.json in place of a model; the statements run and the rows are theirs.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+wait Ask.Start.Open 5 ^Open
+wait Ask.Start.Sample 5 ^Try it with the Palmer penguins$
+wait Ask.Start.Suggestion.1 5 semicolons
+inside Ask.Start.Sample
+inside Ask.Input
+shot ask-start-light
+theme dark
+shot ask-start-dark
+theme light
+clickat Ask.Start.Open
+dialog 15
+clickat Ask.Start.Sample
+wait Ask.Caption.r2 60 ^3 rows
+wait Ask.Suggestion.1 20 heaviest
+focused Ask.Input
+rows Ask.Grid.r2 3
+wait Sidebar.Item.files.main.penguins 10 penguins
+shot ask-sample-light
+clickat Ask.Suggestion.1
+wait Ask.Question.2 20 Which species is the heaviest
+wait Ask.Caption.r3 60 ^3 rows
+focused Ask.Input
+shot ask-penguins-light
+theme dark
+shot ask-penguins-dark
+theme light

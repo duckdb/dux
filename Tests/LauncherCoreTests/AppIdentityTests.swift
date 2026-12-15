@@ -1,4 +1,4 @@
-// What the app is called and what it says its version is (Sources/LauncherCore/AppIdentity.swift).
+// What the app is called and what it says its version is (Sources/AppBasics/AppIdentity.swift).
 import Foundation
 import Testing
 @testable import LauncherCore

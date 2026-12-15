@@ -344,10 +344,16 @@ import Testing
         let list = try await instance.extensions.list()
         #expect(list.map(\.name) == list.map(\.name).sorted())
         let builtIn = list.filter { $0.state == .builtIn }.map(\.name)
-        #expect(builtIn == ["autocomplete", "core_functions", "fts", "httpfs", "icu", "json", "parquet"])
         let httpfs = try #require(list.first { $0.name == "httpfs" })
         #expect(httpfs.aliases.contains("https") && httpfs.aliases.contains("s3"))
+        #if os(Windows)
+        // (DuckDB's library for Windows has httpfs and fts beside it, as extensions: there, and not built in.)
+        #expect(builtIn == ["autocomplete", "core_functions", "icu", "json", "parquet"])
+        #expect(httpfs.state != .builtIn && httpfs.state != .available && list.first { $0.name == "fts" }?.state != .available)
+        #else
+        #expect(builtIn == ["autocomplete", "core_functions", "fts", "httpfs", "icu", "json", "parquet"])
         #expect(httpfs.version?.isEmpty == false && httpfs.source == nil)
+        #endif
         let spatial = try #require(list.first { $0.name == "spatial" })
         #expect(spatial.state == .available && spatial.version == nil && !spatial.description.isEmpty)
         #expect(list.count > 20)
@@ -390,7 +396,8 @@ import Testing
         let update = try await extensions.update("tpch")
         #expect(update.name == "tpch" && !update.updated && update.result == "NO_UPDATE_AVAILABLE")
         #expect(update.currentVersion == loaded.version)
-        #expect(try await extensions.updateAll().map(\.name) == ["tpch"])
+        // (On Windows httpfs and fts are extensions in the folder too, and an update of all asks for them as well.)
+        #expect(try await extensions.updateAll().map(\.name).filter { !OnWindows.isIt || !["fts", "httpfs"].contains($0) } == ["tpch"])
         await #expect(throws: EngineError.self) { _ = try await extensions.update("spatial") }      // not installed
         // The files are in the scratch directory, nowhere else.
         #expect(try FileManager.default.subpathsOfDirectory(atPath: scratch.extensionDirectory.path).contains { $0.hasSuffix("tpch.duckdb_extension") })
@@ -422,7 +429,8 @@ import Testing
 }
 
 @Suite struct HTTPS {
-    @Test(.enabled(if: Scratch.online)) func aRemoteFileIsReadWithNothingInstalled() async throws {
+    @Test(.enabled(if: Scratch.online), .disabled(if: OnWindows.isIt, "DuckDB's library for Windows has httpfs beside it as an extension, not in it"))
+    func aRemoteFileIsReadWithNothingInstalled() async throws {
         try await NetworkTurn.shared.oneAtATime { try await self.aRemoteFileIsReadWithNothingInstalledAlone() }
     }
     private func aRemoteFileIsReadWithNothingInstalledAlone() async throws {

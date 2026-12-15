@@ -99,7 +99,7 @@ final class DropRingView: NSView {
 
 @MainActor
 final class AskViewController: NSViewController, NSTextViewDelegate {
-    static let suggestions = ["What is in here?", "Anything odd in this data?", "How do these tables relate?", "How do I read a CSV file that uses semicolons?"]
+    static let suggestions = AskStart.suggestions
 
     private let model: DatabaseWindowModel
     let conversation: AskConversationModel
@@ -624,7 +624,7 @@ final class AskViewController: NSViewController, NSTextViewDelegate {
             // The start page (AskStartPage.swift): where files go, with Open…; the suggestions; what was opened recently.
             let hasData = model.hasTables || !conversation.subjects.isEmpty
             let page = AskStartPageView(hasData: hasData, recents: recents, sample: sample,
-                                        suggestions: hasData ? Array(Self.suggestions.prefix(3)) : [Self.suggestions[3], "What changed in DuckDB 2.0?"],
+                                        suggestions: AskStart.questions(hasData: hasData),
                                         appName: AppName.display)
             page.onSuggest = { [weak self] text in
                 self?.input.string = text

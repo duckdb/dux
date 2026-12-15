@@ -34,6 +34,11 @@
 // our own (Sources/SHA256Fallback), and three things of the Mac's have no counterpart there
 // and are left out: the room the system can clear for the person, keeping the machine awake,
 // and the exclusion from backups.
+//
+// On Windows there are no descriptors: there the partial file is Foundation's file handle
+// (`PartialFile`, at the end of this file), which appends, empties and syncs through the
+// system's own calls. A Mac builds that half as well with `-Xswiftc -DDUCKDB_PORTABLE_FILES`,
+// so that the tests of the download run against it (docs/DEVELOPING.md, "The shared code on Windows").
 import Assistant
 import Foundation
 #if canImport(CryptoKit)
@@ -43,6 +48,9 @@ import SHA256Fallback
 #endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
+#endif
+#if os(Windows)
+import WinSDK
 #endif
 
 /// What downloads are made with. The app uses the defaults; a test says where its server
@@ -153,7 +161,7 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
     private var task: URLSessionTask?
     private var waiting: CheckedContinuation<Attempt, Never>?
     // Touched only by the run and, during a request, by the session's (serial) delegate queue.
-    private var descriptor: Int32 = -1
+    private var file = PartialFile()
     private var hasher = SHA256()
     private var received: Int64 = 0
     /// What the server called the version of the file that the partial is the beginning of, if it said.
@@ -201,8 +209,7 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         defer { ProcessInfo.processInfo.endActivity(activity) }
         #endif
         let ending = await transfer()
-        if descriptor >= 0 { close(descriptor) }
-        descriptor = -1
+        file.shut()
         LlamaDownloads.remove(self)
         return ending
     }
@@ -213,24 +220,23 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
             return .failed(.other("The folder for models could not be made: \(error.localizedDescription)"), received: 0)
         }
         // Appending only: whatever is in the file is the beginning of the model's file.
-        descriptor = open(partial.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
-        guard descriptor >= 0 else { return .failed(.other("The download's file could not be opened: \(String(cString: strerror(errno)))"), received: 0) }
+        if let why = file.start(partial) { return .failed(.other("The download's file could not be opened: \(why)"), received: 0) }
         // One writer: a second copy of the app that downloads the same model would append its bytes among these.
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        guard file.claim() else {
             return .failed(.other("Another copy of \(AppName.display) is downloading this model."), received: Self.size(of: partial))
         }
         Self.excludeFromBackup(partial)
         var existing = Self.size(of: partial)
         if existing > total {
             // Longer than the file can be: not its beginning.
-            guard ftruncate(descriptor, 0) == 0 else { return .failed(.other("The download's file could not be emptied."), received: 0) }
+            guard file.empty() else { return .failed(.other("The download's file could not be emptied."), received: 0) }
             existing = 0
         }
         if let free = settings.freeSpace(directory), free < total - existing + settings.margin {
-            if existing == 0 { unlink(partial.path) }
+            if existing == 0 { file.remove(partial) }
             return .failed(.noRoom(needed: total - existing + settings.margin, available: max(0, free)), received: existing)
         }
-        validator = existing > 0 ? Self.validator(of: descriptor) : nil
+        validator = existing > 0 ? file.validator() : nil
         report(.downloading(received: existing, total: total, isPaused: false), true)
         guard rehash(existing) else {
             return isCancelled ? .cancelled : .failed(.other("What was downloaded before could not be read."), received: existing)
@@ -264,7 +270,7 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         if isCancelled { return .cancelled }
 
         // (Looked at once more: the last bytes may have gone into a file that is in the Trash by now.)
-        guard isInPlace else { return removed() }
+        guard file.isInPlace(partial) else { return removed() }
         report(.verifying, true)
         let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard Self.size(of: partial) == total, digest == model.sha256.lowercased() else {
@@ -272,10 +278,9 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
             return .failed(.verification, received: 0)
         }
         // On disk before it has its name; then the name, in one step: a file called like a model is a whole, checked model.
-        Self.setValidator(nil, of: descriptor)
-        fsync(descriptor)
-        guard rename(partial.path, target.path) == 0 else {
-            return .failed(.other("The downloaded file could not be put in place: \(String(cString: strerror(errno)))"), received: total)
+        file.setValidator(nil)
+        if let why = file.finish(partial, as: target) {
+            return .failed(.other("The downloaded file could not be put in place: \(why)"), received: total)
         }
         Self.excludeFromBackup(target)
         return .ready
@@ -300,35 +305,23 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     /// The partial is emptied and the hash begins again: the next bytes are the file's first.
     private func startOver() -> Bool {
-        guard ftruncate(descriptor, 0) == 0 else { return false }
+        guard file.empty() else { return false }
         hasher = SHA256()
         received = 0
         validator = nil
-        Self.setValidator(nil, of: descriptor)
+        file.setValidator(nil)
         return true
-    }
-
-    /// The file that is written to is still the one at the partial's place: not removed and not moved away
-    /// (to the Trash, say) since it was opened. Bytes that go to a file that is elsewhere are a download nobody gets.
-    private var isInPlace: Bool {
-        var mine = stat()
-        var there = stat()
-        guard descriptor >= 0, fstat(descriptor, &mine) == 0 else { return true }
-        guard stat(partial.path, &there) == 0 else { return errno != ENOENT }
-        return mine.st_dev == there.st_dev && mine.st_ino == there.st_ino
     }
 
     /// What is at the partial's place now, if anything, is not this download's: it is left alone.
     private func removed() -> Ending {
-        if descriptor >= 0 { close(descriptor) }
-        descriptor = -1
+        file.shut()
         return .failed(.other("The download's file was removed while it was being written. Start the download again."), received: 0)
     }
 
     private func discard() {
-        if descriptor >= 0 { close(descriptor) }
-        descriptor = -1
-        unlink(partial.path)
+        file.shut()
+        file.remove(partial)
     }
 
     // MARK: one request
@@ -422,7 +415,7 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         if verdict == nil, received == 0, status == 200 || status == 206 {
             // The file from its first byte: what the server calls this version is kept with the partial.
             validator = Self.validator(in: response as? HTTPURLResponse)
-            Self.setValidator(validator, of: descriptor)
+            file.setValidator(validator)
         }
         completionHandler(verdict == nil ? .allow : .cancel)
     }
@@ -432,32 +425,6 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         if let tag = response?.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""), tag.count < 512 { return tag }
         if let date = response?.value(forHTTPHeaderField: "Last-Modified"), !date.isEmpty, date.count < 64 { return date }
         return nil
-    }
-
-    private static let validatorName = "org.duckdb.download.validator"
-
-    /// Kept as an attribute of the partial itself: it is there as long as the bytes it is about, and no longer.
-    private static func validator(of descriptor: Int32) -> String? {
-        #if canImport(Darwin)
-        var bytes = [UInt8](repeating: 0, count: 512)
-        let count = fgetxattr(descriptor, validatorName, &bytes, bytes.count, 0, 0)
-        guard count > 0 else { return nil }
-        return String(bytes: bytes[..<count], encoding: .utf8)
-        #else
-        return nil
-        #endif
-    }
-
-    private static func setValidator(_ validator: String?, of descriptor: Int32) {
-        #if canImport(Darwin)
-        guard descriptor >= 0 else { return }
-        if let validator {
-            let bytes = Array(validator.utf8)
-            _ = fsetxattr(descriptor, validatorName, bytes, bytes.count, 0, 0)
-        } else {
-            _ = fremovexattr(descriptor, validatorName, 0)
-        }
-        #endif
     }
 
     private static let notTheFile = "the server answered with something else than the rest of the file."
@@ -477,28 +444,13 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
             stop(dataTask, .otherFile)
             return
         }
-        guard isInPlace else {
+        guard file.isInPlace(partial) else {
             stop(dataTask, .removed)
             return
         }
-        var problem: Int32 = 0
-        for region in data.regions where problem == 0 {
-            region.withUnsafeBytes { bytes in
-                var offset = 0
-                while offset < bytes.count {
-                    let written = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
-                    if written < 0 {
-                        if errno == EINTR { continue }
-                        problem = errno
-                        return
-                    }
-                    offset += written
-                }
-            }
-        }
-        if problem != 0 {
+        if let problem = file.append(data) {
             // What was appended in part stays; the length of the file is what counts at the next start.
-            stop(dataTask, .disk(problem == ENOSPC || problem == EDQUOT ? .diskFull : .other("The download could not be written: \(String(cString: strerror(problem)))")))
+            stop(dataTask, .disk(problem.diskIsFull ? .diskFull : .other("The download could not be written: \(problem.words)")))
             return
         }
         hasher.update(data: data)
@@ -528,9 +480,11 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     /// The system's sentence, as the rest of a sentence ("The download stopped: …").
-    private static func words(for error: Error) -> String {
-        let text = error.localizedDescription
+    static func words(for error: Error) -> String {
+        var text = error.localizedDescription
         guard let first = text.first else { return "the connection broke." }
+        // (The Mac's sentences end with a full stop; those of Foundation on Windows do not, and more is said after.)
+        if let last = text.last, !".!?".contains(last) { text += "." }
         // ("The Internet connection appears to be offline." keeps its capital I.)
         return text.hasPrefix("The ") ? first.lowercased() + text.dropFirst() : text
     }
@@ -538,8 +492,39 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
     // MARK: files
 
     static func size(of file: URL) -> Int64 {
+        #if os(Windows) || DUCKDB_PORTABLE_FILES
+        return ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        #else
         var status = stat()
         return stat(file.path, &status) == 0 ? Int64(status.st_size) : 0
+        #endif
+    }
+
+    /// rename(2): the file takes the other name in one step, in place of what had it. The reason, when it cannot.
+    static func putInPlace(_ file: URL, as target: URL) -> String? {
+        #if os(Windows)
+        // (1: MOVEFILE_REPLACE_EXISTING. 8: MOVEFILE_WRITE_THROUGH.)
+        let moved = file.path.withCString(encodedAs: UTF16.self) { from in
+            target.path.withCString(encodedAs: UTF16.self) { to in MoveFileExW(from, to, DWORD(1 | 8)) }
+        }
+        return moved ? nil : "Windows error \(GetLastError())."
+        #else
+        return rename(file.path, target.path) == 0 ? nil : String(cString: strerror(errno))
+        #endif
+    }
+
+    /// Removes what there is of a download. False, and nothing is removed: the file is locked, which is another
+    /// copy of the program writing it (this copy's own download has stopped when this is asked).
+    static func removePartial(_ partial: URL) -> Bool {
+        var file = PartialFile()
+        guard FileManager.default.fileExists(atPath: partial.path), file.start(partial) == nil else {
+            try? FileManager.default.removeItem(at: partial)
+            return true
+        }
+        defer { file.shut() }
+        guard file.claim() else { return false }
+        file.remove(partial)
+        return true
     }
 
     static func excludeFromBackup(_ file: URL) {
@@ -550,4 +535,235 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         try? file.setResourceValues(values)
         #endif
     }
+}
+
+/// The partial file of a download, open for appending: bytes are only ever added at its end.
+/// A descriptor on a Mac and on Linux. Where there are none (Windows) it is Foundation's
+/// file handle; that half must be closed before the file is renamed or removed, which
+/// Windows does not do to a file that is open.
+private struct PartialFile {
+    struct Problem {
+        var diskIsFull: Bool
+        var words: String
+    }
+
+    /// What the server called the version of the file that the partial is the beginning of. Kept with the partial
+    /// itself: it is there as long as the bytes it is about, and no longer. (A Mac: an extended attribute. Windows:
+    /// a second stream of the file, where the volume has such; Linux keeps none.)
+    private static let validatorName = "org.duckdb.download.validator"
+
+    #if !os(Windows)
+    private static func validator(of descriptor: Int32) -> String? {
+        #if canImport(Darwin)
+        var bytes = [UInt8](repeating: 0, count: 512)
+        let count = fgetxattr(descriptor, validatorName, &bytes, bytes.count, 0, 0)
+        guard count > 0 else { return nil }
+        return String(bytes: bytes[..<count], encoding: .utf8)
+        #else
+        return nil
+        #endif
+    }
+
+    private static func setValidator(_ validator: String?, of descriptor: Int32) {
+        #if canImport(Darwin)
+        guard descriptor >= 0 else { return }
+        if let validator {
+            let bytes = Array(validator.utf8)
+            _ = fsetxattr(descriptor, validatorName, bytes, bytes.count, 0, 0)
+        } else {
+            _ = fremovexattr(descriptor, validatorName, 0)
+        }
+        #endif
+    }
+
+    /// The file that is written to is still the one at the partial's place: not removed and not moved away
+    /// (to the Trash, say) since it was opened. Bytes that go to a file that is elsewhere are a download nobody gets.
+    private static func isInPlace(_ descriptor: Int32, _ url: URL) -> Bool {
+        var mine = stat()
+        var there = stat()
+        guard descriptor >= 0, fstat(descriptor, &mine) == 0 else { return true }
+        guard stat(url.path, &there) == 0 else { return errno != ENOENT }
+        return mine.st_dev == there.st_dev && mine.st_ino == there.st_ino
+    }
+    #endif
+
+    #if os(Windows) || DUCKDB_PORTABLE_FILES
+    private var handle: FileHandle?
+    private var path: String?
+
+    /// Opens the file, making it when it is not there. The reason, when it cannot.
+    mutating func start(_ url: URL) -> String? {
+        if !FileManager.default.fileExists(atPath: url.path), !FileManager.default.createFile(atPath: url.path, contents: nil) {
+            return "the file could not be made."
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            self.handle = handle
+            path = url.path
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// One writer among all copies of the program; false: another has it.
+    func claim() -> Bool {
+        guard let handle else { return false }
+        #if os(Windows)
+        // One byte far beyond any file's end is locked, not the file's bytes: a lock on Windows
+        // keeps others from reading what it covers, and what is on disk is read again (the hash).
+        // (1 | 2: LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK.)
+        var place = OVERLAPPED()
+        place.Offset = 0
+        place.OffsetHigh = 0x4000_0000
+        return LockFileEx(handle._handle, DWORD(1 | 2), 0, 1, 0, &place)
+        #else
+        return flock(handle.fileDescriptor, LOCK_EX | LOCK_NB) == 0
+        #endif
+    }
+
+    func empty() -> Bool {
+        guard let handle else { return false }
+        return (try? handle.truncate(atOffset: 0)) != nil
+    }
+
+    func append(_ data: Data) -> Problem? {
+        guard let handle else { return Problem(diskIsFull: false, words: "the file is not open.") }
+        do {
+            try handle.write(contentsOf: data)
+            return nil
+        } catch {
+            let code = (error as NSError).code
+            return Problem(diskIsFull: code == NSFileWriteOutOfSpaceError, words: error.localizedDescription)
+        }
+    }
+
+    mutating func shut() {
+        try? handle?.close()
+        handle = nil
+    }
+
+    func validator() -> String? {
+        guard let handle, let path else { return nil }
+        #if os(Windows)
+        // (0x80000000: GENERIC_READ. 1 | 2 | 4: shared with everyone. 3: OPEN_EXISTING. 0x80: FILE_ATTRIBUTE_NORMAL.)
+        let stream = (path + ":" + Self.validatorName).withCString(encodedAs: UTF16.self) { CreateFileW($0, DWORD(0x8000_0000), DWORD(1 | 2 | 4), nil, DWORD(3), DWORD(0x80), nil) }
+        guard let stream, stream != INVALID_HANDLE_VALUE else { return nil }
+        defer { CloseHandle(stream) }
+        var bytes = [UInt8](repeating: 0, count: 512)
+        var count: DWORD = 0
+        guard ReadFile(stream, &bytes, DWORD(bytes.count), &count, nil), count > 0 else { return nil }
+        return String(bytes: bytes[..<Int(count)], encoding: .utf8)
+        #else
+        _ = path
+        return Self.validator(of: handle.fileDescriptor)
+        #endif
+    }
+
+    func setValidator(_ validator: String?) {
+        guard let handle, let path else { return }
+        #if os(Windows)
+        _ = handle
+        let name = path + ":" + Self.validatorName
+        guard let validator else {
+            _ = name.withCString(encodedAs: UTF16.self) { DeleteFileW($0) }
+            return
+        }
+        // (0x40000000: GENERIC_WRITE. 2: CREATE_ALWAYS. Where the volume has no streams this fails, and none is kept.)
+        let stream = name.withCString(encodedAs: UTF16.self) { CreateFileW($0, DWORD(0x4000_0000), DWORD(1 | 2 | 4), nil, DWORD(2), DWORD(0x80), nil) }
+        guard let stream, stream != INVALID_HANDLE_VALUE else { return }
+        defer { CloseHandle(stream) }
+        let bytes = Array(validator.utf8)
+        var written: DWORD = 0
+        _ = WriteFile(stream, bytes, DWORD(bytes.count), &written, nil)
+        #else
+        _ = path
+        Self.setValidator(validator, of: handle.fileDescriptor)
+        #endif
+    }
+
+    /// The file that is written to is still the one at the partial's place. (Windows: the same file by its volume
+    /// and its number on it. A file that is open is not removed or moved there by most programs; one that is, is seen.)
+    func isInPlace(_ url: URL) -> Bool {
+        guard let handle else { return true }
+        #if os(Windows)
+        var mine = BY_HANDLE_FILE_INFORMATION(), there = BY_HANDLE_FILE_INFORMATION()
+        guard GetFileInformationByHandle(handle._handle, &mine) else { return true }
+        // (Opened to be asked about and nothing else. 2, 3: ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND.)
+        let other = url.path.withCString(encodedAs: UTF16.self) { CreateFileW($0, 0, DWORD(1 | 2 | 4), nil, DWORD(3), DWORD(0x80), nil) }
+        guard let other, other != INVALID_HANDLE_VALUE else {
+            let code = GetLastError()
+            return code != DWORD(2) && code != DWORD(3)
+        }
+        defer { CloseHandle(other) }
+        guard GetFileInformationByHandle(other, &there) else { return true }
+        return mine.dwVolumeSerialNumber == there.dwVolumeSerialNumber && mine.nFileIndexHigh == there.nFileIndexHigh && mine.nFileIndexLow == there.nFileIndexLow
+        #else
+        return Self.isInPlace(handle.fileDescriptor, url)
+        #endif
+    }
+
+    /// (Closed first, as Windows wants it; the lock goes with the handle.)
+    mutating func remove(_ url: URL) {
+        shut()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// On disk, then under its name in one step, in place of what had the name. The reason, when it cannot.
+    mutating func finish(_ url: URL, as target: URL) -> String? {
+        try? handle?.synchronize()
+        shut()
+        return LlamaModelDownload.putInPlace(url, as: target)
+    }
+    #else
+    private var descriptor: Int32 = -1
+
+    /// Opens the file, making it when it is not there. The reason, when it cannot.
+    mutating func start(_ url: URL) -> String? {
+        descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+        return descriptor >= 0 ? nil : String(cString: strerror(errno))
+    }
+
+    /// One writer among all copies of the program; false: another has it.
+    func claim() -> Bool { flock(descriptor, LOCK_EX | LOCK_NB) == 0 }
+
+    func empty() -> Bool { ftruncate(descriptor, 0) == 0 }
+
+    func append(_ data: Data) -> Problem? {
+        var problem: Int32 = 0
+        for region in data.regions where problem == 0 {
+            region.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let written = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                    if written < 0 {
+                        if errno == EINTR { continue }
+                        problem = errno
+                        return
+                    }
+                    offset += written
+                }
+            }
+        }
+        return problem == 0 ? nil : Problem(diskIsFull: problem == ENOSPC || problem == EDQUOT, words: String(cString: strerror(problem)))
+    }
+
+    mutating func shut() {
+        if descriptor >= 0 { close(descriptor) }
+        descriptor = -1
+    }
+
+    func validator() -> String? { Self.validator(of: descriptor) }
+    func setValidator(_ validator: String?) { Self.setValidator(validator, of: descriptor) }
+    func isInPlace(_ url: URL) -> Bool { Self.isInPlace(descriptor, url) }
+
+    func remove(_ url: URL) { unlink(url.path) }
+
+    /// On disk, then under its name in one step, in place of what had the name. The reason, when it cannot.
+    func finish(_ url: URL, as target: URL) -> String? {
+        fsync(descriptor)
+        return LlamaModelDownload.putInPlace(url, as: target)
+    }
+    #endif
 }

@@ -504,6 +504,26 @@ final class ScriptedCompletion: Completion, @unchecked Sendable {
         #expect(await accept("SELECT tr|", Suggestion(kind: .column, label: "Trip Distance", insertText: "\"Trip Distance\"", replace: 7..<9)) == "SELECT \"Trip Distance\"|")
     }
 
+    /// A file arrives with the quote that ends its path: it is not written where one stands already.
+    @Test func aFilesClosingQuoteIsNotDoubled() async throws {
+        let scripted = ScriptedCompletion()
+        controller.provider = scripted
+        func accept(_ source: String) async -> String {
+            let (text, selection) = marked(source)
+            let file = Suggestion(kind: .file, label: "data.csv", insertText: "data.csv'", replace: selection.location - 2..<selection.location)
+            controller.update(snapshot: snapshot(text), cursor: selection.location, trigger: .explicit)
+            await scripted.arrived(scripted.total + 1)
+            while controller.hasPendingRequests {
+                scripted.answerAll(with: [file])
+                await Task.yield()
+            }
+            guard let edit = controller.accept(cursor: selection.location, in: text) else { return "nothing accepted" }
+            return marking(edit.applied(to: text), edit.selection)
+        }
+        #expect(await accept("FROM 'da|") == "FROM 'data.csv'|")
+        #expect(await accept("FROM 'da|'") == "FROM 'data.csv|'")
+    }
+
     // MARK: columns from the live preview
 
     private func columns(_ names: [String]) -> [ResultColumn] {

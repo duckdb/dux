@@ -201,6 +201,28 @@ final class StoreResult: ResultHandle, @unchecked Sendable {
         }
     }
 
+    func cellBytes(rows: Range<Int>, column: Int, limit: Int) async throws -> [CellBytes] {
+        guard let (table, order) = tables(), !instance.isClosed else { throw EngineError.closed }
+        guard columns.indices.contains(column) else { return [] }
+        let start = max(0, rows.lowerBound), take = max(0, min(rows.upperBound, rowCount) - start)
+        guard take > 0 else { return [] }
+        let name = "d.\(sqlIdentifier(storeColumns[column]))"
+        let value: String
+        switch columns[column].typeName.uppercased() {
+        case "GEOMETRY": value = "ST_AsWKB(\(name))"
+        case "BLOB": value = name
+        case "VARCHAR": value = "\(name)::BLOB"
+        default: throw EngineError.unavailable("The bytes of a \(columns[column].typeName)")
+        }
+        // The length of every value, and the value itself where it is short enough: a long one never leaves the store.
+        let sql = rowsSQL("CASE WHEN octet_length(\(value)) <= \(max(0, limit)) THEN \(value) END, octet_length(\(value))", table: table, order: order, start: start, take: take)
+        return try await instance.reader.perform { connection in
+            do { return try connection.executeBytes(sql) } catch let error as NativeError {
+                throw EngineError.sql(SQLErrorParser.parse(error.text, sql: sql))
+            }
+        }
+    }
+
     func sorted(by keys: [SortKey]) async throws -> ResultHandle {
         guard let (table, _) = tables(), !instance.isClosed else { throw EngineError.closed }
         let subset = rowSubset

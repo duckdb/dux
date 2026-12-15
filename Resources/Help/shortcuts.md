@@ -24,8 +24,8 @@ Some commands change their name with the window in front: with a conversation in
 | Keys | What they do |
 |---|---|
 | Arrow keys | Move; with ⇧ select; with ⌘ go to the edge |
-| Space or Return | Expand or collapse a nested value, or inspect a scalar |
-| → / ← | On a nested value: expand / collapse it, then move on |
+| Space or Return | Expand or collapse a nested value, show or hide the map of a geometry, or inspect a scalar |
+| → / ← | On a nested value: expand / collapse it, then move on. On a geometry: show / hide its map |
 | ⌥→ or ⌥-click | Expand a nested value with every level inside it |
 | ⌘A | Select everything |
 | ⌘C | Copy the selection |

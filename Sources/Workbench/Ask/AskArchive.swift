@@ -22,6 +22,10 @@
 // The same archive (path, size, modification time) is not unpacked twice: the folder's name
 // has their hash. Folders not used for a week are removed at launch (`sweep`); `clear`
 // removes them all and `size` says what they take, for the Settings window.
+//
+// On Windows the same program is part of the system (Windows 10 and later): tar.exe in
+// System32 is libarchive's bsdtar, and is called with the same arguments. Which formats it
+// reads depends on the Windows version (docs/DEVELOPING.md, "The shared code on Windows").
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -32,8 +36,9 @@ import Foundation
 /// Starts a process. On Linux, with no signal blocked in it: a child has the signal mask of
 /// the thread that starts it, and the threads of the system's pool block nearly all signals,
 /// so a child started from one could not be asked to end (SIGTERM would wait for ever).
+/// (Windows has no signals: a process there is ended, not asked.)
 private func runUnmasked(_ process: Process) throws {
-    #if canImport(Darwin)
+    #if canImport(Darwin) || os(Windows)
     try process.run()
     #else
     var none = sigset_t(), before = sigset_t()
@@ -97,7 +102,26 @@ public enum AskArchive {
         }
     }
 
-    public static let tool = "/usr/bin/bsdtar"
+    /// bsdtar: /usr/bin/bsdtar; on Windows the system's tar.exe, which is bsdtar.
+    public static var tool: String {
+        #if os(Windows)
+        return systemRoot + "\\System32\\tar.exe"
+        #else
+        return "/usr/bin/bsdtar"
+        #endif
+    }
+    #if os(Windows)
+    private static var systemRoot: String { ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows" }
+    #endif
+    /// What bsdtar is started with: nothing of the person's environment.
+    private static var environment: [String: String] {
+        #if os(Windows)
+        // (A program on Windows needs SystemRoot to find the system's own libraries.)
+        return ["SystemRoot": systemRoot, "PATH": systemRoot + "\\System32", "LC_ALL": "C"]
+        #else
+        return ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
+        #endif
+    }
     /// How long an archive is looked through before it is unpacked. (To list a compressed tar, all of it is read:
     /// a few hundred bytes of one can stand for gigabytes of zeros, and hours of reading.)
     public static let listSeconds: TimeInterval = 30
@@ -123,7 +147,13 @@ public enum AskArchive {
         func remove(_ process: Process) { lock.withLock { processes.removeAll { $0 === process } } }
         var count: Int { lock.withLock { processes.count } }
         public func endAll() {
-            for process in lock.withLock({ processes }) where process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            for process in lock.withLock({ processes }) where process.isRunning {
+                #if os(Windows)
+                process.terminate()     // (TerminateProcess: ended, not asked)
+                #else
+                kill(process.processIdentifier, SIGKILL)
+                #endif
+            }
         }
     }
     /// What is unpacked without asking (a setting later).
@@ -156,7 +186,7 @@ public enum AskArchive {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
-        process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
@@ -173,13 +203,18 @@ public enum AskArchive {
         var stopped = false
         while process.isRunning {
             if let stop, stop() { stopped = true; process.terminate(); break }
-            usleep(20_000)
+            Thread.sleep(forTimeInterval: 0.02)
         }
         process.waitUntilExit()
         output.fileHandleForReading.readabilityHandler = nil
         let rest = (try? output.fileHandleForReading.readToEnd()) ?? nil
         lock.withLock { if let rest { collected.append(rest) } }
-        return (process.terminationStatus, String(decoding: lock.withLock { collected }, as: UTF8.self), stopped)
+        var said = String(decoding: lock.withLock { collected }, as: UTF8.self)
+        #if os(Windows)
+        // (The tool ends its lines as Windows does; to Swift that pair is one character, which is not "\n".)
+        said = said.replacingOccurrences(of: "\r\n", with: "\n")
+        #endif
+        return (process.terminationStatus, said, stopped)
     }
 
     /// A zip whose first entry is encrypted (bit 0 of its flags).
@@ -219,7 +254,8 @@ public enum AskArchive {
                 listing.links += 1
                 if let arrow = name.range(of: " -> ") ?? name.range(of: " link to ") { name = String(name[..<arrow.lowerBound]) }
             }
-            if name.hasPrefix("/") || name.split(separator: "/").contains("..") { listing.escaping.append(name) }
+            // (On Windows a drive or a share is a root as well, and either stroke divides the parts.)
+            if AskPath.isAbsolute(name) || AskPath.slashed(name).split(separator: "/").contains("..") { listing.escaping.append(name) }
             guard mode == "-" else { continue }
             listing.files += 1
             listing.bytes += size
@@ -288,6 +324,28 @@ public enum AskArchive {
         var files = 0
         var bytes: Int64 = 0
         var links: [URL] = []
+        #if os(Windows) || DUCKDB_PORTABLE_FILES
+        // Folder by folder, asking each name what it is: Foundation's enumerator on Windows passes over a link that
+        // points at nothing, which would then stay. (Nothing is followed: a link is not a folder here.)
+        var folders = [staging]
+        while let folder = folders.popLast() {
+            for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                let url = folder.appendingPathComponent(name)
+                let attributes = try? manager.attributesOfItem(atPath: url.path)
+                switch attributes?[.type] as? FileAttributeType {
+                case .typeDirectory?:
+                    try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+                    folders.append(url)
+                case .typeRegular?:
+                    try? manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+                    files += 1
+                    bytes += (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+                default:
+                    links.append(url)       // (a link, or what could not be asked: nothing that belongs here)
+                }
+            }
+        }
+        #else
         if let walker = manager.enumerator(at: staging, includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey], options: []) {
             for case let url as URL in walker {
                 let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey])
@@ -299,6 +357,7 @@ public enum AskArchive {
                 bytes += Int64(values?.fileSize ?? 0)
             }
         }
+        #endif
         for link in links { try? manager.removeItem(at: link) }
         try Data("\(files) \(bytes) \(path)".utf8).write(to: staging.appendingPathComponent(".unpacked"))
         try? manager.removeItem(at: target)

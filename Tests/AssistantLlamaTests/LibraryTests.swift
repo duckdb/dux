@@ -232,6 +232,8 @@ private struct Folders {
         let library = LlamaRuntime.library(home: folders.root.path, environment: ["DUCKDB_APP_MODELS_DIR": folders.development.path, "DUCKDB_APP_MODEL_PATH": file.path])
         #if canImport(Darwin)
         #expect(library.directory.path == folders.root.path + "/Library/Application Support/DuckDB/Models")
+        #elseif os(Windows)
+        #expect(library.directory.path == folders.root.appendingPathComponent("AppData/Local/DuckDB/Models").path)
         #else
         #expect(library.directory.path == folders.root.path + "/.local/share/duckdb-app/Models")
         #endif

@@ -1,0 +1,82 @@
+# Completion in the SQL editor, with real keys only: the list comes while a word is typed, under the word; the
+# arrows, Tab, Enter and Esc work it; it knows tables, their columns after a dot, functions, keywords and the
+# files of a folder; Ctrl+Space calls and dismisses it. The list is a list to UI Automation, its rows are items.
+size 1200 800
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+paste create table ships (name varchar, tonnage integer, launched date);\ncreate table shops (city varchar);\n
+key Ctrl+Shift+Enter
+wait Sql.RunMarks 20 ^1:run \d+:run$
+key Ctrl+End
+# A table's name: the tables that begin so, the first one selected.
+type from sh
+items Sql.Completion 5 ^>ships, table, about 0 rows \| shops, table, about 0 rows \|
+shot completion-table-light
+# Down and Up move the selection; the space that ends the word takes the row that was chosen so.
+key Down
+items Sql.Completion 5 \| >shops, table,
+key Up
+items Sql.Completion 5 ^>ships, table,
+key Space
+gone Sql.Completion 5
+wait Sql.Editor 5 (?s)\rFROM ships $
+# After the alias and a dot: the table's columns, with their types.
+type s select s.
+items Sql.Completion 5 ^>name, column, VARCHAR . ships \| tonnage, column, INTEGER . ships \| launched, column, DATE . ships$
+shot completion-columns-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot completion-columns-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# (The list again, whatever the change of the theme did to it.)
+key Escape
+key Ctrl+Space
+items Sql.Completion 5 ^>name, column
+# A comma takes the chosen row too.
+key Down
+type ,
+gone Sql.Completion 5
+wait Sql.Editor 5 (?s)SELECT s\.tonnage,$
+# A function: the list has what it is, and beside it what it does.
+type  upp
+items Sql.Completion 5 ^>upper, function
+wait Sql.CompletionAbout 5 (?i)upper
+shot completion-function-light
+# Esc dismisses the list and keeps what was typed; Ctrl+Space brings it back, and takes it away again.
+key Escape
+gone Sql.Completion 5
+wait Sql.Editor 5 (?s)SELECT s\.tonnage, upp$
+key Ctrl+Space
+items Sql.Completion 5 ^>upper, function
+key Ctrl+Space
+gone Sql.Completion 5
+key Ctrl+Space
+items Sql.Completion 5 ^>upper, function
+# Enter takes the row from somebody who is looking at the list (who typed on, or moved in it); the function
+# brings its brackets, and the cursor is between them.
+type e
+items Sql.Completion 5 ^>upper, function
+key Enter
+gone Sql.Completion 5
+wait Sql.Editor 5 (?s)SELECT s\.tonnage, upper\($
+type s.na
+items Sql.Completion 5 ^>name, column
+key Tab
+gone Sql.Completion 5
+type )
+wait Sql.Editor 5 (?s)upper\(s\.name\)$
+# A keyword.
+key Ctrl+End
+type  ord
+items Sql.Completion 5 ^>ORDER, keyword
+key Escape
+# The files of a folder, inside a quoted path.
+key Ctrl+A
+type from '{data}/ci
+items Sql.Completion 5 cities\.csv, file
+shot completion-path-light
+key Tab
+gone Sql.Completion 5
+wait Sql.Editor 5 cities\.csv'$

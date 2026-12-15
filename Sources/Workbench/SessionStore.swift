@@ -610,8 +610,8 @@ public final class SessionStore: WorkspaceBacking, @unchecked Sendable {
             try Self.writeFile(data, to: temporary)
             // The generation before stays as the backup: a file that is cut off by a crash
             // between these renames, or damaged later, has a whole one beside it.
-            if backUp { _ = rename(url(name).path, url(Self.backupName).path) }
-            guard rename(temporary.path, url(name).path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            if backUp { _ = Self.putInPlace(url(name), as: url(Self.backupName)) }
+            guard Self.putInPlace(temporary, as: url(name)) else { throw CocoaError(.fileWriteUnknown) }
             Self.syncDirectory(directory)
             lock.withLock {
                 primaryIsGood = true
@@ -631,6 +631,9 @@ public final class SessionStore: WorkspaceBacking, @unchecked Sendable {
     /// The bytes are on the disk when this returns, not in a cache of the system's: `fsync`,
     /// and `F_FULLFSYNC` where the volume takes it (it asks the drive itself).
     private static func writeFile(_ data: Data, to url: URL) throws {
+        #if os(Windows) || DUCKDB_PORTABLE_FILES
+        try writeFileWithFoundation(data, to: url)
+        #else
         let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         guard descriptor >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { close(descriptor) }
@@ -650,19 +653,48 @@ public final class SessionStore: WorkspaceBacking, @unchecked Sendable {
         #else
         guard fsync(descriptor) == 0 else { throw CocoaError(.fileWriteUnknown) }
         #endif
+        #endif
     }
 
+    /// The same with Foundation's file handle, for where there are no descriptors (Windows):
+    /// written, then handed to the disk (`synchronize` is FlushFileBuffers there).
+    static func writeFileWithFoundation(_ data: Data, to url: URL) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]), let handle = FileHandle(forWritingAtPath: url.path) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+        } catch {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    /// rename(2): the file takes the other name in one step, in place of what had it.
+    private static func putInPlace(_ file: URL, as name: URL) -> Bool {
+        #if os(Windows)
+        return WindowsFiles.move(file.path, replacing: name.path)
+        #else
+        return rename(file.path, name.path) == 0
+        #endif
+    }
+
+    /// (Windows keeps no directory to be synced: the move above is written through.)
     private static func syncDirectory(_ directory: URL) {
+        #if !os(Windows)
         let descriptor = open(directory.path, O_RDONLY)
         guard descriptor >= 0 else { return }
         fsync(descriptor)
         close(descriptor)
+        #endif
     }
 
     private static func writeDurably(_ data: Data, to url: URL, in directory: URL) throws {
         let temporary = url.appendingPathExtension("writing")
         try writeFile(data, to: temporary)
-        guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        guard putInPlace(temporary, as: url) else { throw CocoaError(.fileWriteUnknown) }
         syncDirectory(directory)
     }
 }

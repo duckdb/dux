@@ -14,10 +14,17 @@
 // any way (a small watcher holds a pipe to the app; when it closes, the watcher ends the helper). A helper
 // that died is started again by the next question. A helper left by an earlier launch that
 // was killed before its watcher ran is ended when found (a pid file in `stateDirectory`).
+//
+// On Windows the same life with the system's own means: there are no signals, so the helper
+// is ended outright wherever a Mac asks first (Foundation's `terminate` is TerminateProcess
+// there); in place of the watcher the helper is put into a job that Windows ends when this
+// process is gone (`HelperJob`); and the port is asked of Winsock.
 import Assistant
 import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif os(Windows)
+import WinSDK
 #else
 import Glibc
 #endif
@@ -26,6 +33,7 @@ import FoundationNetworking
 #endif
 
 /// kill(2), by a name that a type with a `kill` of its own can use.
+#if !os(Windows)
 private func sendSignal(_ pid: Int32, _ signal: Int32) {
     #if canImport(Darwin)
     _ = Darwin.kill(pid, signal)
@@ -33,12 +41,48 @@ private func sendSignal(_ pid: Int32, _ signal: Int32) {
     _ = Glibc.kill(pid, signal)
     #endif
 }
+#endif
+
+/// Ends a process of ours outright: SIGKILL; on Windows TerminateProcess.
+private func endOutright(_ process: Process) {
+    #if os(Windows)
+    process.terminate()
+    #else
+    sendSignal(process.processIdentifier, SIGKILL)
+    #endif
+}
+
+#if os(Windows)
+/// What ends the helper when this process is gone, however it went: a job of Windows that is
+/// closed with this process (nothing else holds it) and ends every process in it then.
+private enum HelperJob {
+    static let job: HANDLE? = {
+        guard let job = CreateJobObjectW(nil, nil) else { return nil }
+        var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        // (0x2000: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.)
+        limits.BasicLimitInformation.LimitFlags = DWORD(0x2000)
+        guard SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size)) else {
+            CloseHandle(job)
+            return nil
+        }
+        return job
+    }()
+
+    /// Puts a process that was just started into the job; false: it is not watched.
+    static func take(_ pid: Int32) -> Bool {
+        // (0x0100 | 0x0001: PROCESS_SET_QUOTA | PROCESS_TERMINATE, what a job needs of a process.)
+        guard let job = HelperJob.job, let process = OpenProcess(DWORD(0x0100 | 0x0001), false, DWORD(pid)) else { return false }
+        defer { CloseHandle(process) }
+        return AssignProcessToJobObject(job, process)
+    }
+}
+#endif
 
 /// Starts a process. On Linux, with no signal blocked in it: a child has the signal mask of
 /// the thread that starts it, and the threads of the system's pool block nearly all signals,
 /// so a child started from one could not be asked to end (SIGTERM would wait for ever).
 private func runUnmasked(_ process: Process) throws {
-    #if canImport(Darwin)
+    #if canImport(Darwin) || os(Windows)
     try process.run()
     #else
     var none = sigset_t(), before = sigset_t()
@@ -123,13 +167,13 @@ private final class ProcessBox: @unchecked Sendable {
         }
         defer { lock.withLock { if self.process === process { self.process = nil } } }
         // The watcher first: it must not end a process that later has the helper's number.
-        if let watcher, watcher.isRunning { sendSignal(watcher.processIdentifier, SIGKILL) }
+        if let watcher, watcher.isRunning { endOutright(watcher) }
         try? pipe?.fileHandleForWriting.close()
         guard let process, process.isRunning else { return }
         process.terminate()
         let deadline = Date().addingTimeInterval(wait)
-        while process.isRunning, Date() < deadline { usleep(20_000) }
-        if process.isRunning { sendSignal(process.processIdentifier, SIGKILL) }
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        if process.isRunning { endOutright(process) }
     }
 
     /// The process is leaving: the helper is ended outright and not waited for. It keeps
@@ -143,9 +187,9 @@ private final class ProcessBox: @unchecked Sendable {
             return (self.process, self.watcher, self.watcherPipe)
         }
         // The watcher first, as above.
-        if let watcher, watcher.isRunning { sendSignal(watcher.processIdentifier, SIGKILL) }
+        if let watcher, watcher.isRunning { endOutright(watcher) }
         try? pipe?.fileHandleForWriting.close()
-        if let process, process.isRunning { sendSignal(process.processIdentifier, SIGKILL) }
+        if let process, process.isRunning { endOutright(process) }
     }
 }
 
@@ -324,9 +368,21 @@ public actor LlamaHelper {
         process.executableURL = configuration.executable
         process.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "-c", String(context), "-np", "1", "-ngl", String(configuration.gpuLayers),
                              "--jinja", "--no-webui", "--cache-ram", "0", "--offline"]
+        #if os(Windows)
+        // What a program on Windows cannot do without (SystemRoot: the system's own libraries,
+        // sockets among them), where its temporary files go, and what a helper built for a GPU
+        // finds its libraries with (the path, CUDA's variables). Nothing else of the person's.
+        var environment = ["LLAMA_API_KEY": key]
+        for name in ["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "Path", "PATH", "CUDA_PATH", "CUDA_VISIBLE_DEVICES",
+                     "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"] {
+            if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
+        }
+        if configuration.gpuLayers == 0 { environment["CUDA_VISIBLE_DEVICES"] = "" }
+        #else
         var environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LLAMA_API_KEY": key]
         if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { environment["TMPDIR"] = tmp }
-        #if !canImport(Darwin)
+        #endif
+        #if !canImport(Darwin) && !os(Windows)
         // CUDA's libraries may be found through LD_LIBRARY_PATH, and which GPUs are used is
         // said with CUDA_VISIBLE_DEVICES: both are handed on. Without layers on the GPU the
         // helper sees none.
@@ -337,7 +393,12 @@ public actor LlamaHelper {
         #endif
         environment.merge(configuration.environment) { _, new in new }
         process.environment = environment
+        #if os(Windows)
+        // (There is no one root; the helper's own folder is as good a place.)
+        process.currentDirectoryURL = configuration.executable.deletingLastPathComponent()
+        #else
         process.currentDirectoryURL = URL(fileURLWithPath: "/")
+        #endif
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
@@ -353,6 +414,11 @@ public actor LlamaHelper {
         do {
             started = try LlamaHelpers.start {
                 try runUnmasked(process)
+                #if os(Windows)
+                // In place of the watcher: the job, which Windows ends with this process.
+                _ = HelperJob.take(process.processIdentifier)
+                box.set(process, watcher: nil, pipe: nil)
+                #else
                 // The watcher: reads a pipe only this app writes to (it never does). When the app is
                 // gone, however it went, the pipe ends and the watcher ends the helper.
                 let watcher = Process(), pipe = Pipe()
@@ -364,6 +430,7 @@ public actor LlamaHelper {
                 watcher.environment = ["PATH": "/usr/bin:/bin"]
                 let watching = (try? runUnmasked(watcher)) != nil
                 box.set(process, watcher: watching ? watcher : nil, pipe: watching ? pipe : nil)
+                #endif
             }
         } catch {
             throw StartFailure.failed(.runtime("The model's helper could not be started: \(error.localizedDescription)"))
@@ -402,8 +469,13 @@ public actor LlamaHelper {
         if lower.contains("address already in use") || lower.contains("couldn't bind") || lower.contains("could not bind") || lower.contains("failed to bind") {
             return .portInUse
         }
+        #if os(Windows)
+        let killed = false
+        #else
+        let killed = signalled && status == SIGKILL
+        #endif
         if lower.contains("out of memory") || lower.contains("failed to allocate") || lower.contains("insufficient memory") || lower.contains("unable to allocate")
-            || lower.contains("std::bad_alloc") || (signalled && status == SIGKILL) {
+            || lower.contains("std::bad_alloc") || killed {
             // (SIGKILL without a word: the system's memory pressure killer.)
             return .failed(.outOfMemory)
         }
@@ -423,6 +495,26 @@ public actor LlamaHelper {
 
     /// A port of the loopback interface that is free now: the system picks it.
     static func freePort() -> Int? {
+        #if os(Windows)
+        // Winsock: the same calls under its own types. (0x0202: version 2.2.)
+        var winsock = WSADATA()
+        guard WSAStartup(0x0202, &winsock) == 0 else { return nil }
+        defer { WSACleanup() }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        // (All bits set: INVALID_SOCKET.)
+        guard fd != ~SOCKET(0) else { return nil }
+        defer { closesocket(fd) }
+        var address = sockaddr_in()
+        address.sin_family = ADDRESS_FAMILY(AF_INET)
+        address.sin_addr.S_un.S_addr = UInt32(0x7F00_0001).bigEndian
+        address.sin_port = 0
+        var length = Int32(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+        }
+        guard bound else { return nil }
+        return Int(UInt16(bigEndian: address.sin_port))
+        #else
         #if canImport(Darwin)
         let stream = SOCK_STREAM
         #else
@@ -444,6 +536,7 @@ public actor LlamaHelper {
         }
         guard bound else { return nil }
         return Int(UInt16(bigEndian: address.sin_port))
+        #endif
     }
 
     static func randomKey() -> String {
@@ -472,15 +565,41 @@ public actor LlamaHelper {
     /// names, when it is this helper program and not something else that has its number now.
     private func endStaleHelper() {
         guard let pidFile, let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
-        if let program = Self.program(of: pid), program.resolvingSymlinksInPath().path == configuration.executable.resolvingSymlinksInPath().path {
+        if let program = Self.program(of: pid), Self.isSameFile(program, configuration.executable) {
+            #if os(Windows)
+            // (0x0001: PROCESS_TERMINATE.)
+            if let process = OpenProcess(DWORD(0x0001), false, DWORD(pid)) {
+                TerminateProcess(process, 1)
+                CloseHandle(process)
+            }
+            #else
             sendSignal(pid, SIGTERM)
+            #endif
         }
         try? FileManager.default.removeItem(at: pidFile)
     }
 
     /// The program a process runs; `nil`: there is no such process, or it is not ours to see.
+    /// (Windows does not tell the case of letters in a file's name apart.)
+    private static func isSameFile(_ one: URL, _ other: URL) -> Bool {
+        let one = one.resolvingSymlinksInPath().path, other = other.resolvingSymlinksInPath().path
+        #if os(Windows)
+        return one.lowercased() == other.lowercased()
+        #else
+        return one == other
+        #endif
+    }
+
     private static func program(of pid: Int32) -> URL? {
-        #if canImport(Darwin)
+        #if os(Windows)
+        // (0x1000: PROCESS_QUERY_LIMITED_INFORMATION.)
+        guard let process = OpenProcess(DWORD(0x1000), false, DWORD(pid)) else { return nil }
+        defer { CloseHandle(process) }
+        var name = [WCHAR](repeating: 0, count: 32_768)
+        var length = DWORD(name.count)
+        guard QueryFullProcessImageNameW(process, 0, &name, &length) else { return nil }
+        return URL(fileURLWithPath: String(decoding: name.prefix(Int(length)), as: UTF16.self))
+        #elseif canImport(Darwin)
         var buffer = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return URL(fileURLWithPath: String(cString: buffer))

@@ -39,3 +39,15 @@ ea35ea38bb3460dc6c603b8c467d065e9ecbf756de1be26598c57c526a0ed23e  https://github
 # The sample data of the start page (scripts/build-demo-data.sh).
 f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins.csv
 144f623143c9360fd77322a4f86acb06dc198814dbd2669724c63e6457b907bd  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins_raw.csv
+
+# The world map of the geometry panel (scripts/build-map-data.sh): seven themes of the Natural
+# Earth 1:10m vector data, public domain (ThirdParty/natural-earth/NOTICE.md). The host serves
+# the current edition under these names: when an archive is republished its sum changes, and
+# the pin here and in the script is moved together with the versions in the notice.
+ce1ac7036499a0edd641fbc093cd209a98f96a49d2eca8480aaacad35138a7f6  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip
+efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip
+86acd56ce6c0e47f5fa79725591533b5766f26d6ed1437b086f2b8d4028fe456  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces_lines.zip
+ecd4881eb618ab623d522f25ab16efe7c984b35890586b5f5646df020d2ab2be  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_2_counties.zip
+2963ee08f7743f13f37d5243acd77a2f7a510e26a36c7e04b920f1b381f2b251  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places_simple.zip
+0803a06f9c3cb4671d89b68c48b142aad9366ba40f665245e12a913fbc61722a  https://naciscdn.org/naturalearth/10m/physical/ne_10m_lakes.zip
+ded71b01870855ccfe19b51f2ec14c9bb48fae23c0e9f3c11974d426433b5c38  https://naciscdn.org/naturalearth/10m/physical/ne_10m_rivers_lake_centerlines.zip

@@ -209,7 +209,7 @@ private func ask(_ question: String = "How many ducks?", history: [ConversationT
         let rig = try Rig(answers: ["They are CSV files."])
         _ = await rig.events(ask("its a csv file", history: [earlier]), tools: ScriptedTools())
         let sent = rig.rawMessages(0)
-        #expect(sent.map { $0["role"] as? String } == ["system", "user", "assistant", "tool", "assistant", "user"])
+        try #require(sent.map { $0["role"] as? String } == ["system", "user", "assistant", "tool", "assistant", "user"])
         #expect(sent[1]["content"] as? String == "What is in ~/data?" && sent[3]["content"] as? String == "Result r1: the first 20 rows…" && sent[3]["tool_call_id"] as? String == "h1_1")
         #expect(sent[4]["content"] as? String == "365 CSV files." && sent[5]["content"] as? String == "its a csv file")
         await rig.close()

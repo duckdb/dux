@@ -3,6 +3,9 @@
 import Foundation
 import Testing
 @testable import DuckDBEngine
+#if os(Windows)
+import TestServer
+#endif
 
 @Suite struct WhatTypingMayRun {
     @Test func theTextRulesSeeThroughQuotingAndComments() throws {
@@ -32,6 +35,25 @@ import Testing
         }
     }
 
+    #if os(Windows)
+    /// On Windows what is no file is not in a folder: it is a path into the namespace of devices.
+    @Test func whatIsNoFileIsNotRead() throws {
+        let syntax = try LocalSyntax(), policy = PreviewPolicy.standard
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("duckdb-pipe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("file.csv").path
+        try "a\n1\n".write(toFile: file, atomically: true, encoding: .utf8)
+        for pipe in ["\\\\.\\pipe\\feed", "//./pipe/feed", "\\\\.\\CON"] {
+            #expect(policy.refusal(of: "FROM '\(pipe)'", syntax: syntax) == .specialFile(pipe))
+            #expect(policy.refusal(of: "SELECT * FROM read_csv('\(pipe)')", syntax: syntax) == .specialFile(pipe))
+            #expect(policy.remoteOrDenied(in: "CREATE TABLE t AS FROM '\(pipe)'", syntax: syntax) == .specialFile(pipe))
+        }
+        // A file, a folder, a share and what is not there are as before.
+        #expect(policy.refusal(of: "FROM '\(file)'", syntax: syntax) == nil && policy.refusal(of: "FROM '\(folder.path)/*.csv'", syntax: syntax) == nil)
+        #expect(policy.refusal(of: "FROM '\\\\server\\share\\all.csv'", syntax: syntax) == nil && policy.refusal(of: "FROM 'C:/nowhere/at/all.csv'", syntax: syntax) == nil)
+    }
+    #else
     @Test func whatIsNoFileIsNotRead() throws {
         let syntax = try LocalSyntax(), policy = PreviewPolicy.standard
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("duckdb-pipe-\(UUID().uuidString)")
@@ -48,6 +70,7 @@ import Testing
         #expect(policy.refusal(of: "FROM '\(file)'", syntax: syntax) == nil && policy.refusal(of: "FROM '\(folder.path)/*.csv'", syntax: syntax) == nil)
         #expect(policy.refusal(of: "FROM glob('\(folder.path)')", syntax: syntax) == nil && policy.refusal(of: "FROM '/nowhere/at/all.csv'", syntax: syntax) == nil)
     }
+    #endif
 
     @Test func aRemoteLocationIsSeenThroughEscapesAndStringsWrittenInPieces() async throws {
         let syntax = try DuckDBSyntax.make()
@@ -179,6 +202,29 @@ import Testing
     }
 }
 
+#if os(Windows)
+/// A web server on this machine that serves one small CSV file and counts requests: on Windows
+/// with the sockets of Tests/TestServer.
+final class CountingServer: @unchecked Sendable {
+    private let server: LoopbackServer
+    var port: Int { server.port }
+    private let lock = NSLock()
+    private var count = 0
+    private var lines: [String] = []
+    var requests: Int { lock.withLock { count } }
+    var log: [String] { lock.withLock { lines } }
+
+    init() throws {
+        server = try LoopbackServer()
+        server.start { [self] connection in
+            guard let request = connection.request() else { return }
+            lock.withLock { count += 1; lines.append(request.line) }
+            connection.reply(200, type: "text/csv", headers: ["Accept-Ranges: bytes"], body: Data("a,b\n1,2\n3,4\n".utf8), headOnly: request.method == "HEAD")
+        }
+    }
+    func stop() { server.stop() }
+}
+#else
 /// A web server on this machine that serves one small CSV file and counts requests.
 final class CountingServer: @unchecked Sendable {
     private let socketDescriptor: Int32
@@ -258,3 +304,4 @@ final class CountingServer: @unchecked Sendable {
         }
     }
 }
+#endif

@@ -1,0 +1,35 @@
+# Settings, the help and About in a small window, and in a wide one: nothing is cut off, the pages scroll.
+size 700 520
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+inside App.More
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+inside Page.Back
+inside Setting.Appearance
+shot layout-settings-small
+key F1
+wait Page.Title 10 ^DUX Help$
+inside Help.Search
+inside Help.Title
+shot layout-help-small
+key Escape
+gone Page.Title
+key F10
+key Right
+key Enter
+wait About.Name 10 ^DUX$
+inside About.Name
+shot layout-about-small
+key Escape
+gone About.Name
+size 1600 1000
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+shot layout-settings-wide
+key F1
+wait Help.Title 10 ^Getting started$
+shot layout-help-wide
+key Escape
+gone Page.Title

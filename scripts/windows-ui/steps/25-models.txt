@@ -1,0 +1,92 @@
+# The list of models (DuckDB > Models…), with a list of the scene's own that a server on this computer serves:
+# a download with its progress, paused, taken up again from where it was, and cancelled; one that breaks off and
+# goes on; one whose file is not what the list says; a finished
+# download that is used, and deleted; and a model file of one's own, imported, and one that is none.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+wait Menu.DuckDB 5 ^DuckDB$
+clickat Menu.DuckDB
+clickat Menu.duckdb.models
+wait Models.Title 10 ^Models$
+wait Models.About 5 runs on this computer
+wait Models.Memory 5 ^This computer has 16 GB of memory\.$
+wait Models.Row.slow 5 ^Slow Model 9B$
+wait Models.Primary.slow 5 ^Download$
+shot models-light
+theme dark
+shot models-dark
+theme light
+# A download: its bar and how far it is; Pause keeps what has arrived; Resume goes on from there.
+clickat Models.Primary.slow
+wait Models.Status.slow 10  of 6 MB
+wait Models.Primary.slow 5 ^Pause$
+wait Models.Secondary.slow 5 ^Cancel Download$
+some Models.Bar.slow
+shot models-downloading-light
+clickat Models.Primary.slow
+wait Models.Status.slow 10 ^Paused at .* of 6 MB$
+wait Models.Primary.slow 5 ^Resume$
+shot models-paused-light
+clickat Models.Primary.slow
+wait Models.Primary.slow 10 ^Pause$
+wait Models.Status.slow 10 ^[^P].* of 6 MB
+# Cancel removes what has arrived: the line is as it was.
+clickat Models.Secondary.slow
+wait Models.Primary.slow 10 ^Download$
+gone Models.Bar.slow
+# One that arrives at once is checked and then in use (no other was chosen).
+clickat Models.Primary.quick
+wait Models.Status.quick 20 ^In use$
+wait Models.Secondary.quick 5 ^Delete$
+# One that breaks off half way says so, keeps what arrived, and goes on from there.
+clickat Models.Primary.breaks
+wait Models.Status.breaks 20 ^The download stopped: .* are kept\.$
+wait Models.Primary.breaks 5 ^Resume$
+shot models-failed-light
+theme dark
+shot models-failed-dark
+theme light
+clickat Models.Primary.breaks
+wait Models.Status.breaks 20 ^Ready$
+wait Models.Primary.breaks 5 ^Use$
+# One whose file is not what the list says is removed, and can be tried again.
+clickat Models.Primary.damaged
+wait Models.Status.damaged 20 ^The downloaded file was damaged and has been removed\.$
+wait Models.Primary.damaged 5 ^Try Again$
+# Use: the other model answers from now on.
+clickat Models.Primary.breaks
+wait Models.Status.breaks 10 ^In use$
+wait Models.Status.quick 10 ^Ready$
+# Delete removes a model's file.
+clickat Models.Secondary.quick
+wait Models.Primary.quick 10 ^Download$
+# A model file of one's own: the system's chooser, and the file is in the list. One that is no model is refused.
+clickat Models.Import
+choose 15 {data}/my-own-model.gguf
+sleep 1500
+ids Models.Row.
+count Models.Row. 5
+# (The list is longer than the dialog now: the keyboard brings the button into sight.)
+focus Models.Import
+key Enter
+choose 15 {data}/not-a-model.gguf
+wait Models.Problem 10 ^This file cannot be used as a model: it is not a GGUF file\.$
+shot models-imported-light
+# The "?" closes the list and opens the help at the part about the model.
+focus Models.Help
+key Enter
+wait Page.Title 10 ^DUX Help$
+wait Help.Title 5 ^The local model$
+key Escape
+gone Page.Title
+# A download is left running for the next scene, which finds it kept.
+key F10
+clickat Menu.DuckDB
+clickat Menu.duckdb.models
+wait Models.Title 10 ^Models$
+clickat Models.Primary.slow
+wait Models.Primary.slow 10 ^Pause$
+wait Models.Status.slow 15 [1-9][0-9.]* (KB|MB) of 6 MB

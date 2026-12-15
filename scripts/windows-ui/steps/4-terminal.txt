@@ -1,0 +1,11 @@
+# Terminal mode: DuckDB's own client on a pseudo-console.
+size 1200 800
+mode Terminal
+wait Terminal.Screen 30 D 
+focus Terminal.Screen
+keys SELECT 6 * 7 AS answer;{ENTER}
+wait Terminal.Screen 20 42
+shot terminal-light
+theme dark
+shot terminal-dark
+theme light

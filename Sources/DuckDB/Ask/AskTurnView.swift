@@ -132,19 +132,7 @@ final class AskDataView: NSView, NSPopoverDelegate, ColumnExplorerDelegate {
     }
 
     /// A plain number with its thousands apart ("2288700.00" as "2,288,700.00"); anything else as it is.
-    static func grouped(_ text: String) -> String {
-        let parts = text.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let whole = parts.first, parts.count <= 2, parts.allSatisfy({ !$0.isEmpty }) else { return text }
-        let negative = whole.hasPrefix("-")
-        let digits = negative ? whole.dropFirst() : whole
-        guard digits.count > 4, digits.allSatisfy(\.isNumber), parts.dropFirst().allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return text }
-        var out = ""
-        for (index, digit) in digits.enumerated() {
-            if index > 0, (digits.count - index) % 3 == 0 { out.append(",") }
-            out.append(digit)
-        }
-        return (negative ? "-" : "") + out + (parts.count == 2 ? "." + parts[1] : "")
-    }
+    static func grouped(_ text: String) -> String { AskCharts.grouped(text) }
 
     private func showGrid(_ slot: ResultSlot) {
         let grid = self.grid ?? {

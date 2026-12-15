@@ -1,10 +1,13 @@
 // What the tests of the runtime share: a scratch folder with a stand-in for the helper
-// (Fixtures/fake-llama-server.py: the same command line and endpoints as llama-server, and
+// (Tests/FakeLlamaServer: the same command line and endpoints as llama-server, and
 // its ways of failing), a model file that is only a name, and reading what the stand-in saw.
 import Assistant
 @testable import AssistantLlama
 import Foundation
 import Testing
+#if os(Windows)
+import WinSDK
+#endif
 
 final class Rig: @unchecked Sendable {
     let folder: URL
@@ -22,11 +25,23 @@ final class Rig: @unchecked Sendable {
         }
     }
 
-    static var fake: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/fake-llama-server.py") }
+    /// The stand-in, which the build puts where it puts every program of the package: beside the tests' bundle (a Mac),
+    /// beside the program that runs the tests (Linux, Windows).
+    static let fake: URL = {
+        #if os(Windows)
+        let name = "fake-llama-server.exe"
+        #else
+        let name = "fake-llama-server"
+        #endif
+        var folders = [Bundle(for: Rig.self).bundleURL.deletingLastPathComponent()]
+        if let program = Bundle.main.executableURL { folders.append(program.deletingLastPathComponent()) }
+        folders.append(URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent())
+        return folders.map { $0.appendingPathComponent(name) }.first { FileManager.default.isExecutableFile(atPath: $0.path) } ?? folders[0].appendingPathComponent(name)
+    }()
 
     init(mode: String = "ok", answers: [Any]? = nil, idleSeconds: Double = 0, executable: URL? = nil, context: Int = 16_384,
          gpuLayers: Int = LlamaHelperConfiguration.allLayers) throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("assistant-llama-\(UUID().uuidString)", isDirectory: true)
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("assistant-llama-\(Foundation.UUID().uuidString)", isDirectory: true)
         state = folder.appendingPathComponent("state", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         modelFile = folder.appendingPathComponent("model.gguf")
@@ -73,7 +88,25 @@ func request(_ question: String = "How many ducks?", model: String = "test", sch
     SQLRequest(model: model, question: question, brief: "the app's brief", schema: schema, documentation: documentation, previous: previous, attempts: attempts)
 }
 
+#if os(Windows)
+// (0x1000: PROCESS_QUERY_LIMITED_INFORMATION. 259: STILL_ACTIVE. 0x0001: PROCESS_TERMINATE.)
+func isAlive(_ pid: Int32) -> Bool {
+    guard let process = OpenProcess(DWORD(0x1000), false, DWORD(pid)) else { return false }
+    defer { CloseHandle(process) }
+    var code: DWORD = 0
+    return GetExitCodeProcess(process, &code) && code == DWORD(259)
+}
+/// Ends a process outright, whoever started it.
+func endOutright(_ pid: Int32) {
+    guard let process = OpenProcess(DWORD(0x0001), false, DWORD(pid)) else { return }
+    TerminateProcess(process, 1)
+    CloseHandle(process)
+}
+#else
 func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
+/// Ends a process outright, whoever started it.
+func endOutright(_ pid: Int32) { kill(pid, SIGKILL) }
+#endif
 
 func waitUntil(_ seconds: Double = 5, _ condition: () async -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(seconds)

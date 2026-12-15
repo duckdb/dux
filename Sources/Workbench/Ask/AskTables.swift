@@ -81,7 +81,7 @@ public enum AskTables {
             let written = String(word.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
             guard AskSplitRead.isPattern(written), !written.contains("://") else { continue }
             let path = AskSplitRead.expanded(written, home: home)
-            guard path.hasPrefix("/"), [.csv, .parquet, .json].contains(AskFileFacts.kind(ofName: (path as NSString).lastPathComponent).kind) else { continue }
+            guard AskPath.isAbsolute(path), [.csv, .parquet, .json].contains(AskFileFacts.kind(ofName: (path as NSString).lastPathComponent).kind) else { continue }
             if index >= 2, words[index - 1].hasSuffix("("), listing.contains(words[index - 2].lowercased()) { continue }
             if !found.contains(path) { found.append(path) }
         }

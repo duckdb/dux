@@ -37,7 +37,12 @@ import Testing
 
     @Test(arguments: [false, true]) func aViewInAnAttachedDatabaseInMemoryIsSeenFromAnotherSessionAndReturnsTheFilesRows(readOnly: Bool) async throws {
         let scratch = try Scratch()
+        #if os(Windows)
+        // (A file's name cannot have a star in it there.)
+        let csv = scratch.file("it's [1] duck.csv")
+        #else
         let csv = scratch.file("it's [1] duck*.csv")
+        #endif
         try "id,name\n1,Dewey\n2,Louie\n3,Huey\n".write(to: csv, atomically: true, encoding: .utf8)
         let file = scratch.file("window.duckdb")
         // (The window's own database, with a table; then open as the test says.)

@@ -1,0 +1,149 @@
+# Settings, with the keyboard alone: Ctrl+, opens the page over the window; its four sections are the Mac's four
+# panes; every control is reached with Tab and set with the keys; what is set applies at once (the appearance, the
+# editor's text size and its Format menu) and Esc goes back to where the keyboard was. The next scene finds it kept.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+wait Settings.Section.general 5 ^General$
+wait Settings.Section.ask 5 ^Ask$
+wait Settings.Section.editor 5 ^SQL Editor$
+wait Settings.Section.data 5 ^Data$
+wait Settings.Version 5 ^DUX .*DuckDB
+ids Setting.
+focused Setting.Appearance
+chosen Setting.Appearance ^System$
+shot settings-light
+theme dark
+shot settings-dark
+theme light
+# The appearance: Down twice is Dark, and the window is dark at once though the system is light.
+key Down
+key Down
+chosen Setting.Appearance ^Dark$
+focused Setting.Appearance
+shot settings-appearance-dark
+# The text size: Tab goes to it, Up makes it one larger.
+key Tab
+focused Setting.TerminalFontSize
+number Setting.TerminalFontSize 14
+key Up
+number Setting.TerminalFontSize 15
+# New windows open in the terminal; no question before a running session is closed.
+key Tab
+focused Setting.NewWindowMode
+chosen Setting.NewWindowMode ^Editor$
+key Down
+chosen Setting.NewWindowMode ^Terminal$
+key Tab
+focused Setting.ConfirmBeforeClosing
+is Setting.ConfirmBeforeClosing on
+key Space
+is Setting.ConfirmBeforeClosing off
+# (This copy was not installed: it does not update itself, and its switch says so.)
+enabled Setting.SUEnableAutomaticChecks no
+# The Ask section: the list of models with nothing downloaded, the query log's switch, the unpacked files.
+wait Models.Title 5 ^Models$
+wait Models.Memory 5 ^This computer has \d+ GB of memory\.$
+some Models.Primary.
+focus Setting.AskHideQueryLog
+is Setting.AskHideQueryLog off
+key Space
+is Setting.AskHideQueryLog on
+key Tab
+enabled Setting.ClearUnpackedFiles no
+shot settings-ask-dark
+# The SQL editor's section. The live preview first: off, the lines about a preview under it rest; on again.
+focus Setting.LivePreview
+is Setting.LivePreview on
+enabled Setting.PreviewRowLimit yes
+chosen Setting.PreviewRowLimit ^1,000 rows$
+key Space
+is Setting.LivePreview off
+enabled Setting.PreviewRowLimit no
+enabled Setting.PreviewTimeBudgetMilliseconds no
+enabled Setting.RemotePreviews no
+key Space
+is Setting.LivePreview on
+enabled Setting.PreviewRowLimit yes
+key Tab
+focused Setting.PreviewRowLimit
+key Up
+chosen Setting.PreviewRowLimit ^100 rows$
+key Tab
+focused Setting.PreviewTimeBudgetMilliseconds
+chosen Setting.PreviewTimeBudgetMilliseconds ^400 ms$
+key Tab
+focused Setting.RemotePreviews
+chosen Setting.RemotePreviews ^On$
+absent Setting.ShowPreviewMarkers
+shot settings-preview-dark
+# When to format, how keywords are written, pasted statements; the card of a name and the signature; brackets.
+focus Setting.FormatSQLAutomatically
+chosen Setting.FormatSQLAutomatically ^While typing$
+key Down
+key Down
+chosen Setting.FormatSQLAutomatically ^When a statement is run$
+key Tab
+focused Setting.SQLKeywordCase
+key Down
+chosen Setting.SQLKeywordCase ^lower case$
+key Tab
+focused Setting.FormatPastedSQL
+key Space
+is Setting.FormatPastedSQL off
+key Tab
+focused Setting.ShowHoverDocumentation
+is Setting.ShowHoverDocumentation on
+key Tab
+focused Setting.ShowSignatureHelp
+is Setting.ShowSignatureHelp on
+key Space
+is Setting.ShowSignatureHelp off
+key Tab
+focused Setting.AutoCloseBracketsAndQuotes
+key Tab
+focused Settings.Help.data
+key Tab
+focused Setting.AutoinstallExtensions
+is Setting.AutoinstallExtensions on
+inside Setting.AutoinstallExtensions
+shot settings-editor-dark
+# Esc goes back: the keyboard is in the editor again, whose text is larger and whose Format menu says the same.
+key Escape
+gone Page.Title
+focused Sql.Editor
+type select 1
+wait Sql.Editor 5 ^select 1$
+# The preview is the one that was set: on, of a hundred rows; and no signature comes inside a call's brackets.
+wait Sql.Status 20 ^Preview · 1 row
+is Sql.LivePreview on
+type , abs
+key Shift+9
+wait Sql.Editor 5 ^select 1, abs\(\)$
+sleep 1200
+absent Sql.Signature
+key Ctrl+A
+type from range(500)
+wait Sql.Status 20 ^Preview · first 100 rows
+key Ctrl+A
+type select 1
+wait Sql.Status 20 ^Preview · 1 row
+clickat Sql.Format
+is Sql.FormatOnRun on
+is Sql.FormatPasted off
+key Escape
+shot settings-applied-dark
+# The appearance back to the system's, from the menu this time (F10, the View menu).
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+chosen Setting.Appearance ^Dark$
+key Up
+key Up
+chosen Setting.Appearance ^System$
+# Alt+Left goes back too.
+key Alt+Left
+gone Page.Title
+focused Sql.Editor

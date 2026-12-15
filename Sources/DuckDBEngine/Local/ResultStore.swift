@@ -79,7 +79,10 @@ enum ResultStoreSchema {
 
     static func insert(_ kept: KeptResult) -> String {
         let columns = kept.columns.enumerated().map { index, column in
-            ["name": column.name, "type": column.typeName, "stored": index < kept.storeColumns.count ? kept.storeColumns[index] : column.name]
+            var item = ["name": column.name, "type": column.typeName, "stored": index < kept.storeColumns.count ? kept.storeColumns[index] : column.name]
+            // (The store's own column is a GEOMETRY without a system: it is kept here.)
+            if let crs = column.coordinateSystem { item["crs"] = crs }
+            return item
         }
         let json = (try? JSONSerialization.data(withJSONObject: columns)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         func text(_ value: String?) -> String { value.map(sqlLiteral) ?? "NULL" }
@@ -97,7 +100,7 @@ enum ResultStoreSchema {
             if let data = rows.cell(row, 8)?.data(using: .utf8), let list = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
                 for item in list {
                     let type = item["type"] ?? ""
-                    columns.append(ResultColumn(name: item["name"] ?? "", typeName: type, typeClass: columnClass(ofTypeNamed: type)))
+                    columns.append(ResultColumn(name: item["name"] ?? "", typeName: type, typeClass: columnClass(ofTypeNamed: type), coordinateSystem: item["crs"]))
                     stored.append(item["stored"] ?? item["name"] ?? "")
                 }
             }
@@ -130,7 +133,7 @@ extension LocalEngine {
             DispatchQueue.global(qos: .utility).async {
                 var total = 0
                 for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
-                    total += ((try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path))?[.size] as? Int) ?? 0
+                    total += FileFacts.size(directory.appendingPathComponent(name).path) ?? 0
                 }
                 continuation.resume(returning: total)
             }
@@ -150,16 +153,16 @@ extension LocalEngine {
                     if let owner = ResultStoreFiles.ephemeralOwner(name) {
                         // What a process left behind that did not close its instances: gone when the process is.
                         // (This process's own are in use, or about to be.)
-                        remove = owner != ProcessInfo.processInfo.processIdentifier && kill(owner, 0) != 0 && errno == ESRCH
+                        remove = owner != ProcessInfo.processInfo.processIdentifier && processIsGone(owner)
                     } else if name.hasPrefix("store-") {
                         if let days = unusedForDays {
                             let sidecar = ResultStoreFiles.readSidecar(of: store)
-                            let last = sidecar?.lastOpened ?? ((try? FileManager.default.attributesOfItem(atPath: store.path))?[.modificationDate] as? Date) ?? now
+                            let last = sidecar?.lastOpened ?? FileFacts.modified(store.path) ?? now
                             if now.timeIntervalSince(last) > Double(days) * 86_400 { remove = true }
                             // Its database was deleted. (Not when the folder it was in is not there either: a volume
                             // that is not mounted now. Such a store goes when it has not been used for that long.)
-                            if let path = sidecar?.databasePath, !FileManager.default.fileExists(atPath: path),
-                               FileManager.default.fileExists(atPath: (path as NSString).deletingLastPathComponent) { remove = true }
+                            if let path = sidecar?.databasePath, !FileFacts.exists(path),
+                               FileFacts.exists((path as NSString).deletingLastPathComponent) { remove = true }
                         } else {
                             remove = true
                         }
@@ -171,7 +174,7 @@ extension LocalEngine {
                 let temporary = configuration.temporaryRoot
                 for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [] where name.hasPrefix("tmp-") {
                     guard let owner = name.dropFirst("tmp-".count).split(separator: "-").first.flatMap({ Int32($0) }) else { continue }
-                    if owner != ProcessInfo.processInfo.processIdentifier, kill(owner, 0) != 0, errno == ESRCH {
+                    if owner != ProcessInfo.processInfo.processIdentifier, processIsGone(owner) {
                         try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
                     }
                 }

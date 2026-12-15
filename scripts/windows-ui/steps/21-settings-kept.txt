@@ -1,0 +1,62 @@
+# What the scene before set is found by a new window: it opens in the terminal ("Open new windows in"), and
+# Settings shows every value as it was left. F1, F10 and Ctrl+, are the window's in the terminal too. The question
+# before a window with a running DuckDB is closed follows its setting. At the end everything is as it comes.
+size 1200 800
+is Mode.Terminal on
+wait Terminal.Screen 30 D 
+# The help from the terminal, and back to it.
+key F1
+wait Page.Title 10 ^DUX Help$
+key Escape
+gone Page.Title
+focused Terminal.Screen
+# No question before closing while the setting is off: the menu's Close Window... is not tried here (the window
+# would go); the setting is switched on first, then Ctrl+Shift+W asks, and Cancel keeps the window.
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+chosen Setting.Appearance ^System$
+number Setting.TerminalFontSize 15
+chosen Setting.NewWindowMode ^Terminal$
+is Setting.ConfirmBeforeClosing off
+is Setting.AskHideQueryLog on
+chosen Setting.FormatSQLAutomatically ^When a statement is run$
+chosen Setting.SQLKeywordCase ^lower case$
+is Setting.FormatPastedSQL off
+is Setting.AutoCloseBracketsAndQuotes on
+shot settings-kept-light
+clickat Setting.ConfirmBeforeClosing
+is Setting.ConfirmBeforeClosing on
+clickat Page.Back
+gone Page.Title
+key Ctrl+Shift+W
+wait Close.DoNotAsk 10 ^Do not ask again$
+shot close-question-light
+press Cancel
+gone Close.DoNotAsk
+wait Terminal.Screen 5 D 
+# Everything back to what it is as it comes, with the mouse this time.
+clickat App.More
+clickat Menu.DUX
+clickat Menu.app.settings
+wait Page.Title 10 ^Settings$
+clickat Setting.TerminalFontSize
+key Down
+number Setting.TerminalFontSize 14
+focus Setting.NewWindowMode
+key Up
+chosen Setting.NewWindowMode ^Editor$
+focus Setting.AskHideQueryLog
+key Space
+is Setting.AskHideQueryLog off
+focus Setting.FormatSQLAutomatically
+key Up
+key Up
+chosen Setting.FormatSQLAutomatically ^While typing$
+focus Setting.SQLKeywordCase
+key Up
+chosen Setting.SQLKeywordCase ^UPPER CASE$
+focus Setting.FormatPastedSQL
+key Space
+is Setting.FormatPastedSQL on
+key Escape
+gone Page.Title

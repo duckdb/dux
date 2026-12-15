@@ -1,0 +1,80 @@
+# The sidebar: the database with its tables and their columns, shown and hidden by the button in the title bar
+# and by Ctrl+B; a table's summary on a click; the keyboard in the tree (arrows, typing a name, Enter); the
+# filter; F6 between the panes; the menu of a table; a double click; the divider. At the end it is wider and
+# hidden, which the next scene finds remembered.
+size 1200 800
+mode SQL
+wait Sidebar.Item.shop.main.orders 20 ^Table orders, 5K
+wait Sidebar.Item.shop 5 Current database shop, schema main
+width Sidebar.Tree 240 256
+shot sidebar-light
+theme dark
+shot sidebar-dark
+theme light
+clickat Sidebar.Toggle
+gone Sidebar.Tree
+wait Sidebar.Toggle 5 ^Show Sidebar$
+key Ctrl+B
+wait Sidebar.Tree 5 Databases
+wait Sidebar.Toggle 5 ^Hide Sidebar$
+# A click on a table: its summary, in a tab that the next one replaces.
+clickat Sidebar.Item.shop.main.cities
+wait Summary.Title 10 ^main.cities$
+wait Summary.Facts 10 Table . 6 rows . 4 columns
+wait Summary.Basis 10 profile of all 6 rows
+wait Summary.Column.3 5 population
+wait Sql.Tabs.Summary 5 Summary of cities
+rows Summary.Grid 2
+shot summary-light
+theme dark
+shot summary-dark
+theme light
+# The keyboard: Right opens the table, Down goes into its columns, typing a name goes to it, Enter queries it.
+focused Sidebar.Tree
+key Right
+wait Sidebar.Item.shop.main.cities.population 5 Column population, BIGINT
+key Down
+key Down
+focused Sidebar.Item.shop.main.cities.country
+type ord
+focused Sidebar.Item.shop.main.orders
+wait Summary.Title 10 ^main.orders$
+shot sidebar-columns-light
+key Enter
+wait Sql.Editor 10 ^FROM orders;$
+wait Sql.Status 20 ^Run . (5,000|4,945) rows
+# The filter narrows the tree to what matches, and gives it back.
+clickat Sidebar.Filter
+focused Sidebar.Filter
+type popul
+wait Sidebar.Item.shop.main.cities.population 5 Column population
+gone Sidebar.Item.shop.main.orders
+shot sidebar-filter-light
+key Ctrl+A
+key Back
+wait Sidebar.Item.shop.main.orders 5 Table orders
+# F6 goes round the panes: from the editor to its result, to the sidebar, and back to the editor.
+clickat Sql.Editor
+focused Sql.Editor
+key F6
+key F6
+focused Sidebar.Tree
+key F6
+focused Sql.Editor
+# The menu of a table, by the right button.
+rclickat Sidebar.Item.shop.main.orders
+wait Sidebar.Menu.query 5 Query in New Tab
+wait Sidebar.Menu.copySelect 5 Copy SELECT Statement
+wait Sidebar.Menu.attach 5 Attach Database
+clickat Sidebar.Menu.insert
+wait Sql.Editor 5 ^FROM orders;orders$
+# A double click queries the table.
+dblclickat Sidebar.Item.shop.main.cities
+wait Sql.Editor 10 ^FROM cities;$
+wait Sql.Status 20 ^Run . 6 rows
+# The divider is dragged; then the sidebar is hidden.
+dragedge Sidebar.Tree 90
+width Sidebar.Tree 330 346
+shot sidebar-wide-light
+clickat Sidebar.Toggle
+gone Sidebar.Tree

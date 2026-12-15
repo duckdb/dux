@@ -216,12 +216,18 @@ public struct AskFileFacts: Equatable, Sendable {
     /// A plain file (also behind a link): the only thing whose bytes are ever opened. Opening a named pipe waits
     /// for whoever writes to it, for ever; a device or a socket is no data either.
     public static func isRegularFile(_ path: String) -> Bool {
+        #if os(Windows)
+        // (Asked of Foundation there: a device, "NUL" or a pipe of the system, is nothing it calls a regular file.)
+        let behind = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return ((try? FileManager.default.attributesOfItem(atPath: behind))?[.type] as? FileAttributeType) == .typeRegular
+        #else
         var info = stat()
         return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+        #endif
     }
 
     public static func facts(of path: String, home: String = NSHomeDirectory()) -> AskFileFacts {
-        let full = path.hasPrefix("~") ? home + path.dropFirst() : path
+        let full = path.hasPrefix("~") ? AskPath.slashed(home) + path.dropFirst() : path
         var facts = AskFileFacts(path: full)
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: full, isDirectory: &directory) else { facts.exists = false; return facts }
@@ -356,6 +362,7 @@ public struct AskFileFacts: Equatable, Sendable {
     /// The text with paths under the home folder written from `~`, as DuckDB takes them back and as results show
     /// them (`AskTools.shownCell`): a statement does not have to carry a long absolute path (evaluation).
     public static func fromHome(_ text: String, home: String) -> String {
+        let home = AskPath.slashed(home)
         guard !home.isEmpty, home != "/" else { return text }
         return text.replacingOccurrences(of: home + "/", with: "~/")
     }
@@ -367,30 +374,57 @@ public struct AskFileFacts: Equatable, Sendable {
         return all.isEmpty ? "" : fromHome("Files (looked at by the app: no need to list or open them to see what KIND of file they are; look at a few rows before you filter on values):\n" + all.joined(separator: "\n"), home: home)
     }
 
-    /// Paths a question names: words that begin with / or ~/ and are there on disk. A slash inside a word begins
-    /// none ("mean/var" is not /var), `~name` is another person's home and not this one's, and the folders of the
-    /// system are not taken for the person's data because a question mentions them (`isSystemPlace`).
+    /// Paths a question names: words that begin with / or ~/ (on Windows also with a drive, "C:\…") and are there
+    /// on disk. A slash inside a word begins none ("mean/var" is not /var), `~name` is another person's home and
+    /// not this one's, and the folders of the system are not taken for the person's data because a question
+    /// mentions them (`isSystemPlace`).
     public static func paths(in question: String, home: String = NSHomeDirectory()) -> [String] {
         var found: [String] = []
-        let pattern = try? NSRegularExpression(pattern: "(?:'([~/][^']+)'|\"([~/][^\"]+)\"|(?<![^\\s(\\[=])((?:~|/)[^\\s,;:\"'()]+))")
+        for named in namedPaths(in: question, home: home) {
+            // (One spelling for one file, the one a drop has: "dir/", "dir/./x" and "dir//x" would each be a file of their own, with a view of their own.)
+            let full = standardized(named)
+            if full.count > 1, !isSystemPlace(full), FileManager.default.fileExists(atPath: full), !found.contains(full) { found.append(full) }
+        }
+        return found
+    }
+
+    /// The path as Foundation spells it; on Windows with "/" between its parts and the drive at its beginning.
+    static func standardized(_ path: String) -> String {
+        let full = URL(fileURLWithPath: path).standardizedFileURL.path
+        #if os(Windows)
+        let slashed = AskPath.slashed(full)
+        return slashed.hasPrefix("/") && AskPath.hasDrive(String(slashed.dropFirst())) ? String(slashed.dropFirst()) : slashed
+        #else
+        return full
+        #endif
+    }
+
+    /// The words of a question that read like paths, ~ expanded, whether they are on disk or not.
+    static func namedPaths(in question: String, home: String, windows: Bool = AskPath.isWindows) -> [String] {
+        var named: [String] = []
+        let begins = AskPath.beginning(windows: windows)
+        // (A bare word on Windows may hold the ":" of its drive; elsewhere a ":" ends it.)
+        let bare = windows ? "[^\\s,;\"'()]+" : "[^\\s,;:\"'()]+"
+        let pattern = try? NSRegularExpression(pattern: "(?:'(\(begins)[^']+)'|\"(\(begins)[^\"]+)\"|(?<![^\\s(\\[=])(\(begins)\(bare)))")
         let text = question as NSString
         for match in pattern?.matches(in: question, range: NSRange(location: 0, length: text.length)) ?? [] {
             for group in 1...3 where match.range(at: group).location != NSNotFound {
                 var path = text.substring(with: match.range(at: group))
-                while let last = path.last, ".?!".contains(last) { path.removeLast() }
+                while let last = path.last, ".?!".contains(last) || (windows && last == ":") { path.removeLast() }
+                path = AskPath.slashed(path, windows: windows)
                 if path.hasPrefix("~"), path != "~", !path.hasPrefix("~/") { continue }
-                // (One spelling for one file, the one a drop has: "dir/", "dir/./x" and "dir//x" would each be a file of their own, with a view of their own.)
-                let full = URL(fileURLWithPath: path.hasPrefix("~") ? home + path.dropFirst() : path).standardizedFileURL.path
-                if full.count > 1, !isSystemPlace(full), FileManager.default.fileExists(atPath: full), !found.contains(full) { found.append(full) }
+                named.append(path.hasPrefix("~") ? AskPath.slashed(home, windows: windows) + path.dropFirst() : path)
             }
         }
-        return found
+        return named
     }
 
     /// The root, a folder directly in it (/var, /dev, /Users, /tmp, /Volumes: none of them is one person's data, and
     /// looking into them walks what the system keeps there), and everything below /dev.
     static func isSystemPlace(_ path: String) -> Bool {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true).filter { $0 != "." }
+        var parts = path.split(separator: "/", omittingEmptySubsequences: true).filter { $0 != "." }
+        // (On Windows a drive is a root: the drive itself and the folders directly on it, C:/Users, C:/Windows.)
+        if AskPath.isWindows, let first = parts.first, first.count == 2, AskPath.hasDrive(String(first)) { parts.removeFirst() }
         if parts.first == "dev" { return true }
         guard parts.count <= 1 else { return false }
         var directory: ObjCBool = false

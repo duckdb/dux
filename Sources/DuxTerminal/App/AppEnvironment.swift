@@ -22,7 +22,7 @@ import Workbench
 public final class AppEnvironment {
     public static let name = "DUX"
     /// The version of the Mac app whose windows these are.
-    public nonisolated static let version = "0.2.0"
+    public nonisolated static let version = "0.3.0"
 
     public let home: String
     public let engine: Engine

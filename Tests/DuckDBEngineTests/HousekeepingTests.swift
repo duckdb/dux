@@ -205,9 +205,14 @@ import DuckDBEngineMock
     @Test func aDatabaseOpensAndRunsWithItsResultsInMemory() async throws {
         let scratch = try Scratch()
         let locked = scratch.directory.appendingPathComponent("locked", isDirectory: true)
+        #if os(Windows)
+        // (A folder's permission bits keep nothing out there: a file where the folder would be does.)
+        try Data().write(to: locked)
+        #else
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #endif
         let engine = try LocalEngine(configuration: .init(resultStoreDirectory: locked.appendingPathComponent("Caches/results"), threads: TestTiming.threads))
         for key in [ResultStoreKey?.none, .named("scratch")] {
             var options = scratch.options()
@@ -225,7 +230,13 @@ import DuckDBEngineMock
             result.dispose()
             await instance.close()
         }
+        #if os(Windows)
+        // (A file stands where the folder would be: nothing was put in its place.)
+        var isFolder: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: locked.path, isDirectory: &isFolder) && !isFolder.boolValue)
+        #else
         #expect((try? FileManager.default.contentsOfDirectory(atPath: locked.path)) == [])
+        #endif
     }
 }
 

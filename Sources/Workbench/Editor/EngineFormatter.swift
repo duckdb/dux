@@ -411,7 +411,7 @@ extension EngineFormatter: SQLFormatting {
         let statements = syntax.statements(in: text)
         for (position, span) in statements.enumerated().reversed() {
             if syntax.syntaxError(in: span.text) == nil, let formatted = format(span.text, options: options) {
-                result = result.replacingCharacters(in: NSRange(span.range), with: formatted) as NSString
+                result = result.replacingUnits(in: NSRange(span.range), with: formatted) as NSString
             } else {
                 untouched += 1
             }
@@ -425,7 +425,7 @@ extension EngineFormatter: SQLFormatting {
                     gap = NSRange(location: gap.location + 1, length: gap.length - 1)
                 }
                 if !between.contains("\n"), between.allSatisfy({ $0 == " " || $0 == "\t" }) {
-                    result = result.replacingCharacters(in: gap, with: "\n") as NSString
+                    result = result.replacingUnits(in: gap, with: "\n") as NSString
                 }
             }
         }

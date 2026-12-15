@@ -1,0 +1,469 @@
+# DUX for Windows: for developers
+
+DUX for Windows is the same app as on the Mac with a window made for Windows. This page says how it is put
+together, how to build and test it, and how to check a change by looking at the window.
+
+## How it is put together
+
+| Part | Where | What it is |
+| --- | --- | --- |
+| The window | `Windows/DUX` | A WinUI 3 program in C# (Windows App SDK, .NET 8), not packaged, with .NET and the Windows App SDK beside it. Views and nothing else: no SQL, no model, no file handling. |
+| The core | `Sources/DuxCore` | A library with a C interface (`DuxCore.dll`), built from this Swift package. It holds the engine (`DuckDBEngine`), the same models as the Mac app's windows (`Workbench`), asking (`Assistant`, `AssistantLlama`), charts (`VegaLite`, drawn with GDI+ through `CWinGraphics`) and Terminal mode (the system's pseudo-console and the terminal emulation). |
+| Updates | `Windows/DUX/Updates`, `Windows/UpdateFeed` | Looking for a new version, checking it, installing it; and the tool that writes and signs the feed. See "Updates". |
+| The installer | `Windows/Installer/DUX.wxs` | A Windows Installer package for one person, one for x64 and one for ARM64. |
+| The build | `scripts/build-windows.ps1` | Fetches or builds everything, pinned and checked. Its head says what each step does. |
+| Looking at the window | `scripts/windows-ui` | `drive.ps1` works the window from outside, `prove.ps1` runs the scenes in `steps/`. |
+
+There is no web view, no inference outside the computer, one copy of DuckDB, and only DuckDB's public interface.
+
+### The interface between window and core
+
+Four functions (`Sources/DuxCore/Entry.swift`, `Windows/DUX/Core.cs`), all called on the window's thread, which is
+the process's main thread and the core's main actor:
+
+- `dux_start(argumentsJSON, callback)` starts the core; the callback gets events.
+- `dux_call(commandJSON)` is a command: `{"cmd": "run"}`, `{"cmd": "setText", "text": "…"}`. The answer is JSON.
+- `dux_pump()` lets the core's waiting work run. The window calls it on a timer.
+- `dux_free`, `dux_last_error`.
+
+The window holds no state of its own beyond what is on screen. The core says `{"event": "state"}` when something
+changed; the window then asks for the state (`{"cmd": "state"}`) and shows it (`MainWindow.Render`). What is large
+or slow comes as an event of its own: `rows` (a page of a result), `chart` (a picture file), `terminal`. A result
+is named by its target: `sql` (the editor's), `ask:<id>` (one of an answer's), `summary` (a table's rows).
+
+What a view shows is made in `Workbench`, as values, by code that both the Mac's tests and the Windows tests
+run: `AskOutline` (a conversation: questions, steps with their statements, text, results, proposals, what
+waits), `AskStart` (the start page), `SidebarOutline` (the tree of databases, its menus, what a click does) and
+`SummaryOutline` (a table's summary). The wording and the rules are the Mac's; `Sources/DuxCore/AskCore.swift`
+and `SidebarCore.swift` put them into the state and take the commands; the views are `AskPane.cs`,
+`TurnView.cs`, `SidebarPane.cs` and `SummaryPane.cs`.
+
+To add a feature:
+
+1. If its logic is in the Mac app's AppKit code, move the part that has nothing to do with the screen into
+   `Workbench` (the Mac's tests must still pass), so that both windows use it.
+2. In `Core.swift`, add what the window must know to the state, and a command for what it can do. Keep to JSON
+   values; no pointers cross the interface.
+3. In `Windows/DUX`, add the view. Give every control a person can act on an `AutomationProperties.AutomationId`
+   (`Sql.Run`, `Ask.Input`) and a name: screen readers use them, and so do the scenes.
+4. Add a test of the command to `Tests/DuxCoreTests`, and steps to a scene in `scripts/windows-ui/steps`.
+
+### The SQL editor
+
+The text is in the system's own text box (`Windows/DUX/SqlEditor.cs`), so typing, the input methods, selection,
+the clipboard, undo, the context menu and what a screen reader reads are the system's. The box does not paint
+its letters; the editor paints them over it in the colours of their tokens, each line where the box says it
+stands (`GetRectFromCharacterIndex`), and only the lines on screen. Around it are the line numbers, the marks of
+statements that were run, the band of the cursor's line and the mark of an error. In high contrast the box paints
+its own letters in the system's colours and nothing is coloured.
+
+Everything the editor knows about SQL is the core's (`Sources/DuxCore/Editing.swift`), which keeps an
+`EditorSession` (`Sources/Workbench/Editor/EditorSession.swift`) for every tab. The session has the Mac editor's
+rules on the same code (`SyntaxSnapshot`, `SyntaxColoring`, `EditorCommands`, `EngineFormatter`,
+`ExecutionLedger`): the window says what changed (`edit`) and where the cursor is (`caret`), and gets back the
+change to make, which it makes through the box's selection so that Undo takes it back as one step. The colours
+are `EditorPalette` (the Mac's palette; a test holds the two together).
+
+Beside every session the core keeps an `EditorAssistant` (`Sources/Workbench/Editor/EditorAssistant.swift`): what
+stands beside the text. It has the Mac editor's `CompletionController`, `LiveQueryController`, `FunctionLookup`
+and `NameLookup`, and the rules the Mac's view controller has around them, so the window only draws
+(`Windows/DUX/EditorPopups.cs`) and passes keys on:
+
+- **Suggestions.** The list comes while a word is typed (tables, columns after a dot, functions, keywords, the
+  files of a folder inside a quoted path), ranked as on the Mac. It stands under the word, follows the text, and is
+  a list with items to UI Automation; the row that is chosen is also announced. Up, Down, Page Up and Page Down
+  move in it, Tab takes the row, Enter takes it once the person has looked at the list (moved in it or typed on),
+  Esc dismisses it, Ctrl+Space calls it and sends it away. A dot, a comma, a space or an opening bracket takes
+  the row that was chosen with the arrows first. A click takes a row.
+- **Signatures.** Inside the brackets of a call, a card above the line shows the function's signature with the
+  argument that is being written in bold (and said in words in its accessible name). Shift+Alt+Down and
+  Shift+Alt+Up go through the function's other signatures. Esc sends it away.
+- **What a name is.** The pointer at rest on a function, a table or a column, or Shift+F1 with the cursor in it,
+  shows the same card with what the name is. (F1 alone is DUX Help everywhere in the window, as ⌘? is on the
+  Mac, where the editor's own key is the help's key with one more held, ⌃⌘?.)
+- **Live preview.** A query is run while it is written (as the Mac does it: limited, never a statement that
+  changes something) and its rows are in the result pane; the status line says "Preview". What DuckDB says is
+  wrong is marked where it is while typing, with the fix when DuckDB proposes one. A query on a table that a
+  statement further up would make is not an error: that statement gets a mark in the margin ("needed"), the status
+  line says what the query depends on, and a button runs the statements above. The Live button in the row at the
+  top turns it off and on; Query > Live Preview (Ctrl+Shift+L) and the line "Preview queries while typing" of
+  Settings are the same switch, and the rows and the time of a preview and whether remote files are previewed
+  are the lines under it.
+- **The cursor's ways.** See the keys below. Files dragged into the text write what the Mac writes (`FROM
+  'path'` in an empty statement, the quoted path elsewhere); a table or a column dragged out of the sidebar
+  writes its name.
+
+Nothing of this is on the path of a keystroke: the list and the preview are asked for after the letter is on
+screen, their answers come as an event (`editor`) and through the state, and the state carries the tab's text
+only when the window does not have it (`textHave`, `textId`).
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+Enter, F5 | Run the statement the cursor is in, or every statement the selection touches |
+| Ctrl+Shift+Enter | Run All |
+| Esc while something runs, Ctrl+Break | Cancel |
+| Ctrl+Shift+F | Format SQL: the statement of the cursor, or those of the selection |
+| Shift+Alt+F | Format All SQL |
+| Ctrl+/ | Make the line a comment, or the comment a line again |
+| Tab, Shift+Tab | Move the selected lines in or out |
+| Alt+Down, Alt+Up | Go to the next or the previous statement |
+| Ctrl+F, Ctrl+H, F3, Shift+F3 | Find, replace, the next and the previous place |
+| Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Larger, smaller, the usual size of the letters |
+| Ctrl+Space | The list of suggestions, or away with it |
+| Alt+Enter, Ctrl+. | Apply the fix of the error the cursor is in |
+| Shift+F1 | What the name under the cursor is |
+| F2 | Rename the alias, the CTE or the column alias under the cursor, everywhere in its statement |
+| F12 | Go to where the name under the cursor is defined in the statement |
+| Ctrl+Shift+\ | Go to the bracket's partner |
+| Shift+Alt+Right, Shift+Alt+Left | Select more by the statement's structure, and less again |
+| Shift+Alt+Down, Shift+Alt+Up | The next and the previous signature of a function |
+
+No key is Ctrl+Alt with a letter: that is AltGr, which types characters on many keyboards. The Format button's
+menu has when the editor formats by itself (while typing, as on the Mac, unless chosen otherwise).
+
+### Around the modes: the menu, Settings, the help, About, the models
+
+A WinUI window has no menu bar. The Mac's commands are in one menu behind the button with the three dots at the
+right of the title bar (F10 opens it), in the Mac's menus as menus inside it: DUX, File, Edit, Query, View,
+DuckDB, Help. So a command has the same path on both platforms, and the help can name it. Which commands there
+are, where they stand, and their keys on both platforms is one list, `AppCommands` in
+`Sources/Workbench/Commands/AppCommands.swift`. A test on the Mac holds it against the menu bar the Mac app
+builds (`Tests/AppTests/HelpTests.swift`), command by command and key by key; the window for Windows builds its
+menu and its keys from it (`MainWindow.Around.cs`). A command says what it is on Windows: in the menu (with keys,
+and whether the menu has to listen for them or the editor already does), the system's (minimise, quit), the
+Mac's only, not built yet (with what it waits for), or a place another part fills.
+
+| Keys on Windows | Command | On the Mac |
+| --- | --- | --- |
+| F10 | The menu | the menu bar |
+| Ctrl+, | Settings… | ⌘, |
+| F1 | DUX Help | ⌘? |
+| Ctrl+N, Ctrl+Shift+N | New Window, New Terminal Window | ⌘N, ⌥⌘N |
+| Ctrl+T, Ctrl+W, Ctrl+Shift+T | New Tab, Close Tab, Reopen Closed Query Tab | ⌘T, ⌘W, ⌥⌘T |
+| Ctrl+O | Open… | ⌘O |
+| Ctrl+Shift+W (and Alt+F4) | Close Window | ⇧⌘W |
+| Ctrl+Z, Ctrl+Y | Undo, Redo | ⌘Z, ⇧⌘Z |
+| Ctrl+Tab, Ctrl+Shift+Tab | Show Next, Previous Query Tab | ⌃⇥, ⌃⇧⇥ |
+| Ctrl+Shift+L | Live Preview | ⇧⌘L |
+| F2, F12, Alt+Enter or Ctrl+. | Rename…, Go to Definition, Apply Fix (the editor's keys) | none, ⌃⌘J, ⌥↩ |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Ask, SQL, Terminal | ⌘1 (Editor), ⌘2 (Terminal) |
+| F11 | Full Screen | the system's ⌃⌘F |
+
+The editor's keys are in the table of the section above; the menu names them and does not listen for them a
+second time. `AppCommands.keyProblems()` (a test wants it empty) finds a key that is there twice, a key of the
+editor's taken for something else, and Ctrl+Alt with a letter; `AppCommands.editorKeys` is the list of the
+editor's keys it goes by. F1 is the help's and not the editor's: the editor asks what a name is with Shift+F1.
+Ctrl+Shift+E is kept free for the window of extensions. In the terminal the keys go to the client, except the
+modes' keys, F1, F10 and F11.
+
+Settings and the help are pages over the mode's view (`PageHost` in `MainWindow.xaml`; `SettingsPage.cs`,
+`HelpPage.cs`), with a way back at the top left, Esc and Alt+Left. About and the list of models from the menu are
+dialogs (`AboutDialog.cs`, `ModelsList.cs`); the same list is the first thing in the Ask section of Settings.
+
+- **Settings.** The lines are values made by `SettingsOutline` (`Sources/Workbench/Settings`): each line with the
+  name it is kept under, its words, what it can be set to and whether Windows has it. The Mac's four panes are four
+  sections. A setting is kept under the same name as on the Mac, through the same classes (`AppSettings`, now in
+  the target `AppBasics`, `WorkbenchSettings`, `AskSettings`). A line whose feature Windows does not have yet is
+  not shown; `SettingsOutline.leftOut()` lists them with the reason. `DUX_SETTINGS=<name>` keeps the settings
+  under another name (the scenes and the tests use it, so that they never change a person's): Foundation keeps
+  such a suite as `<name>.plist` in the account's local application data, whatever `LOCALAPPDATA` says.
+- **The help.** The pages for Windows are files of their own, `Resources/Help/windows/*.md`, because they describe
+  another window: they are read by the same code as the Mac's (`HelpDocument`), filled with this window's menu
+  and the app's own figures, searched by the same search, and shown by the window's own text controls, never by a
+  browser. `Tests/WorkbenchTests/AroundTheModesTests.swift` holds them against the menu, the settings and the
+  words in the window's code, on both platforms. The build copies them to `Help` beside the program.
+- **About.** `AboutOutline` says the version, the DuckDB inside and whose work is in the app; the licences are
+  files in `Licenses` beside the program, which the build copies from `ThirdParty`.
+- **The models.** `ModelsOutline` gives the list with the Mac's words and buttons (the Mac's list takes its
+  buttons from the same code). `DUX_MODEL_CATALOGUE=<file>` offers a list of one's own from an address on this
+  computer, for the scenes: `scripts/windows-ui/model-server.ps1` serves small files slowly, or breaks off.
+
+What of the Mac's window this one has, where a setting or a command depends on it, is said in one place,
+`WindowsFeature.present` in `Sources/Workbench/Settings/SettingsOutline.swift` (`livePreview`, `editorHelp`,
+`updates`): naming a feature there brings its lines of Settings and its commands of the menu, in the Mac's places
+and words. All three are there. The editor's lines of Settings are written to the preferences the editor reads
+(`Editing` in the core), and the core brings the tab's editor in step when one changes. The updater is there. Its commands are made in `MainWindow.xaml` and kept by `MainWindow.Updates.cs`;
+when the menu opens they are put into the DUX menu, where the list of commands has `app.updates` (DUX > Check
+for Updates…, the switch, and this copy's version). The line of Settings "Check for updates automatically" is
+the same switch, read and written through the updater's own `UpdateSettings`, not through the preferences.
+
+Things that were learned the hard way:
+
+- A control that takes clicks must say it handled the press (`args.Handled = true`). A press nobody handled goes
+  up to the window's own scroll viewer, which takes the keyboard away. Test with real input (below).
+- Use the system's brushes and styles (`ThemeResource`), so that light, dark and high contrast follow the system.
+  A brush looked up in code (`Application.Current.Resources[...]`) is the theme's of that moment and stays so
+  when the theme changes: name it in markup instead (a style or a template made with `XamlReader`).
+- A job that drives the window must not open a console window of its own: it takes the keyboard away mid-scene.
+- `DUX_LOG=<file>` also gets `<file>.window`: what the window says when something in it fails.
+- Commands belong where they cannot be pushed out of sight at a small window size: in the row at the top.
+- An element can be the child of one panel only. Make a new one for a view that is made anew; adding the old one
+  again ends the app ("No installed components were detected").
+- A brush taken from the resources in code belongs to the theme of that moment. What stays on screen across a
+  change of theme must be given its brushes again (`ActualThemeChanged`); what is made anew gets the right ones.
+- A panel has no element for screen readers: put the `AutomationId` on a control or a text inside it.
+- The window tells the core what changed, not the whole text: a 450 KB script cost 35 ms per keystroke through
+  the JSON interface, the change alone costs 13 ms. `prove.ps1` types into a 5,000-line script and fails when half
+  of the keystrokes take more than 50 ms to be on screen (`DUX_EDITOR_TIMING=<file>` makes the editor write them
+  down: length, lines, then milliseconds of painting, from key to paint, in the handler, in the core).
+- `GetRectFromCharacterIndex` counts from the box's inner text view, throws for an empty text, and says nonsense
+  for a character far out of sight; and a rectangle's height is not the distance of two lines (16 against 16.27
+  at 14 pixels), which adds up over 5,000 lines.
+- A `KeyboardAccelerator` whose key is a mark (the comma of Ctrl+,) never fires, and Ctrl+Tab is taken by a text
+  box that accepts Tab before an accelerator sees it. The window listens for those in `PreviewKeyDown`.
+- F10 and Alt alone put a window into the system's menu mode (the next keys go to a menu that is not there). The
+  window's procedure (`Placement.cs`) takes `SC_KEYMENU` without a letter and does nothing with it.
+- An element that a menu has shown cannot be put into another menu. The menus inside the menu are made once and
+  only their commands are made anew when the menu opens; the updater's commands stay where they were put.
+- A command of a menu that opens a dialog runs after the menu has closed (`DispatcherQueue.TryEnqueue`).
+- A dialog follows the appearance chosen in Settings through `RequestedTheme = Ui.Theme`. Giving it the window's
+  `ActualTheme` fixes it: it then stays light when the system goes dark.
+- Foundation on Windows writes the preferences when it is told to (`synchronize`), not when the program ends:
+  the core does so whenever the state changed.
+- A key that is injected as a character (the scenes' `type`) reaches the text box as text: `BeforeTextChanging`
+  does not see it the way it sees a key of the keyboard. What must happen before a typed character (the chosen
+  suggestion taken by a comma) is therefore also done by the core when the character arrives (`edit`).
+- A popup that is a child of the editor's own grid is in the window's picture (`PrintWindow`) and in its
+  automation tree; a `Flyout` is a window of its own and in neither.
+- Rows made in code keep the brushes they were made with: when the theme changes, make them again. A
+  `StaticResource` in a control's own resources is the theme's of the moment it was loaded; put it in
+  `ThemeDictionaries`.
+- A button's access key (Alt+F) also answers to Shift+Alt+F. A key of the editor with Alt in it must not share
+  its letter with an access key.
+
+## Building
+
+On Windows 10 or 11 with Visual Studio's C++ tools, Swift and .NET's SDK 8 (the head of the script says how to get
+each):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 toolchain engine llama
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 app          # build\windows\DUX\DUX.exe
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 installer    # build\windows\dist\*.msi
+```
+
+For ARM64 on an x64 machine, set `ARCH=arm64` and run the same steps (`engine llama app installer`). It needs
+Visual Studio's component "MSVC ARM64 build tools". The products are beside the x64 ones (`build\windows\DUX-arm64`).
+What is built that way cannot run on the machine that built it.
+
+`app` makes the documentation pack the assistant looks things up in (`docs`: the documentation's sources at the
+commit pinned in `scripts/build-docs-pack.sh`, fetched with git and cut into passages as the Mac build cuts them;
+the two packs hold the same passages). Git must be on the `PATH` for it.
+
+The window's packages are pinned: `Windows/DUX/packages.lock.json` names every package and its hash for both
+architectures, and the build restores in locked mode, so a package that is not as the file says stops it. After
+changing a `PackageReference`, write the file anew with
+`dotnet restore Windows\DUX\DUX.csproj -r win-x64 --force-evaluate` (and once with `-r win-arm64`) and commit it.
+
+While working on the window alone, `dotnet build Windows\DUX\DUX.csproj -p:Platform=x64 -r win-x64` and
+`swift build --product DuxCore` are quicker; copy both products into one folder with what `app` puts there.
+
+`app` also makes the sample data of Ask's start page (`demo`: the Palmer penguins as two Parquet files, from the
+sources and with the checksums that `scripts/build-demo-data.sh` pins for the Mac build) and puts it beside the
+program (`Demo\penguins`), so both installers carry it.
+
+`DUX_LOG=<file>` makes the core write a log.
+`DUX_WINDOW_STATE=<folder>` keeps what the window remembers about itself (the sidebar's width, whether it is
+shown) in that folder instead of the person's. `DUX_ASK_SCRIPT=<file>` plays answers from a file in place of a
+model (`Sources/DuxCore/ScriptedAsk.swift` says how it is written; `scripts/windows-ui/ask-script.json` is one):
+the statements run and the tables and charts are their results, only the sentences are the file's. The scenes
+use both.
+
+## Signing
+
+The build signs nothing by itself. `sign-list` writes the list of files that need a signature (ours, and what
+arrives unsigned from others, such as Swift's runtime); `sign-app` and `sign-installer` hand the list to the
+program named by `DUX_SIGNER`; `verify-signed` fails unless everything is signed and time-stamped. (The
+workflow, below, names no program: it runs `sign-list`, signs the files of the list in a step of its own, and
+then `verify-signed`.) A release is
+made as `app`, `sign-app`, `installer`, `sign-installer`, `verify-signed`. `installer` takes the folder as it is,
+and checks that making the installer did not change a file of it. Files their publishers signed (DuckDB's client
+and library, Microsoft's) are never signed again.
+
+## Updates
+
+An installed DUX looks for a new version by itself, about once a day, and when DUX > Check for Updates… is
+chosen in the menu behind "More" (the button with three dots in the title bar). It offers what it finds with the release notes
+(Install Update, Skip This Version, Remind Me Later), fetches the installer when told to, and on Install and
+Relaunch closes, lets Windows Installer replace it, and opens again. "Check for updates automatically" in the
+same menu switches the daily look off. Nothing is fetched or installed without the person's word. The code is
+in `Windows/DUX/Updates` and `Windows/DUX/MainWindow.Updates.cs`; no library is used for it.
+
+**What is trusted.** The feed is one file, `dux-update-windows.json`, on the newest release
+(`WINDOWS_UPDATE_FEED_URL` in `release/release.env`). It names the newest version and, for x64 and ARM64, the
+installer's address, size and SHA-256, and it is signed: ECDSA with P-256 and SHA-256, which Windows and .NET
+check themselves. The app holds the public key (`WINDOWS_UPDATE_PUBLIC_KEY`, built in by `app`) and reads
+nothing of a feed whose signature is not from that key. An installer is run only if its size and SHA-256 are
+the ones in the signed feed, only by Windows' own `msiexec`, for the account. A release that is not above the
+installed version is never offered, and the installer filed under a kind of processor must be the one for it.
+`Windows/DUX/Updates/UpdateFeed.cs` describes the file.
+
+**What a check sends.** One request for the feed, to `github.com` (which sends it on to GitHub's file host),
+and one for the installer when an update is agreed to. Each says `dux/<version>` as the program that asks,
+and nothing else: no identifier, no cookie, nothing about the person, the computer or the data. A test holds
+this (`ACheckSaysWhoAsksAndNothingElse`).
+
+**A copy that does not update itself** says so in the menu, and its commands are grey there: one built without
+a key (as this repository is until a key is made), and one that was not put in place by the installer (the
+folder `app` makes).
+
+**The key, once.** Whoever releases makes a key pair and keeps the private key out of the repository:
+
+```
+dotnet run --project Windows\UpdateFeed -- new-key <file for the private key>
+```
+
+prints the public key, which goes into `release/release.env` as `WINDOWS_UPDATE_PUBLIC_KEY` (it is not a
+secret). With OpenSSL: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out <file>`, and
+`openssl pkey -in <file> -pubout -outform DER | base64` for the public key. The private key (the text of that
+file) is given to the release as the environment variable `DUX_UPDATE_SIGNING_KEY`, in the workflow from a
+secret of the signing environment. Every copy released before the key was set updates by hand, once. To
+change the key later, put both public keys in the setting (with a comma) for a release or two.
+
+**In a release.** `feed` (which `installer` and `sign-installer` run) writes the feed from the installers in
+`build\windows\dist`; with `DUX_UPDATE_SIGNING_KEY` it signs it, and reads it back the way an app does. The
+notes are `release/notes/<version>.md`. `verify-signed` fails when a key is set and the feed is not signed with
+it, or does not describe the installers beside it. `app` and `installer` must be given the same `DUX_BUILD`: the
+program's fourth number is what an update is compared by.
+
+**Tests.** `scripts\build-windows.ps1 test-updates` runs `Windows/DUX.Tests`: a feed that was changed, one
+without a signature, one signed with another key, an older release, the installer of the other kind of
+processor, a download that was changed, and what a request carries. Every key in them is made for the run.
+`scripts\windows-ui\prove-update.ps1` shows the whole of it on a desktop with real clicks: an older build is
+installed, a newer one served from the same computer with a key made for the test, and the app updates itself;
+then it is shown an installer with one byte changed, and a feed signed with another key. Its head says what
+it needs.
+
+## Tests
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 test
+```
+
+runs the tests of everything the core is made of, and of the core itself (`Tests/DuxCoreTests`: commands in,
+state and events out, against the real engine, without a window). `TEST_FILTER=DuxCoreTests` runs only those.
+Set `TEST_TEMP` to a folder outside your home folder (the head of the script says why).
+
+## The workflow
+
+`.github/workflows/windows.yml` builds, tests, signs and releases on GitHub's own machines, with
+`scripts/build-windows.ps1` and nothing else:
+
+| when | what |
+| --- | --- |
+| pull request | build and test, x64 and ARM64: no secret, a read-only token, nothing is written |
+| push to `main` | build and test |
+| "Run workflow" on `main` | build and test, then build again from nothing and sign. The two installers are kept with the run for 14 days. Nothing is released. With the repository variable `WINDOWS_SIGN_ON_MAIN=true`, every push to `main` does this too. |
+| tag `vX.Y.Z` | build, sign, and publish on the GitHub release of the tag (`release/publish-github-windows.sh`). No tests: the commit is one of `main` and was tested there. |
+
+x64 runs on `windows-2022` (Visual Studio 2022). ARM64 runs on `windows-11-arm`, a machine of that kind, so
+its tests run too. If that image stops working, put `windows-2022` in its place in the two lists of machines
+in the workflow: ARM64 is then built on x64 as on a developer's machine, and its tests do not run (the run
+says so in a warning).
+
+The tests have 45 minutes there (build included). A test process that crashes or does not end fails the
+run: the summary page says which process it was, where it crashed (for a library without symbols, the library
+and the place in it) and which tests had no result (`scripts/windows-test-report.ps1`, which reads any saved
+output of `swift test`); Windows' crash dump, when it wrote one, is kept with the run.
+
+What is tested: `swift test`, that is the core and everything it is made of, on both architectures; then
+the app's folder and the installer are built, unsigned. What is not tested there: the window itself.
+`scripts/windows-ui` needs a desktop session and somebody who looks at the pictures. The installer is built,
+not installed.
+
+`llama-server` is built with `LLAMA_PORTABLE=1` there: for every processor of the architecture, not for the
+runner's. On x64 that means a processor with AVX2.
+
+A signed run has four jobs after the tests. `plan` says what the run makes and, for a tag, stops unless the
+tag is `v` + `APP_VERSION` of `release/release.env`, `Windows/DUX/DUX.csproj` has the same `<Version>`, the
+commit is on `main` and `release/notes/<version>.md` is there. `build` makes the app's folder for each
+architecture from nothing (no cache), without any secret. `sign` takes the two folders, has Azure Trusted
+Signing sign what `sign-list` names, makes the installers from the signed folders, has those signed, and runs
+`verify-signed`; it compiles nothing. `release` (tags only) puts `DUX-<version>-windows-x64.msi`,
+`DUX-<version>-windows-arm64.msi`, their copies `DUX-windows-x64.msi` and `DUX-windows-arm64.msi`, and
+`dux-update-windows.json` on the release, the feed last, and reads them back by checksum. The installer's
+fourth number is `APP_BUILD`.
+
+The release is made if it is not there, not as the latest one. It is marked as the latest only when the
+Mac's feed (`appcast-macos.xml`) is on it as well, because "latest" is one mark for both platforms; if the
+Windows files arrive first, the macOS workflow marks it when it is done.
+
+Set up once, by somebody who administers the repository:
+
+1. The environment `windows-signing` (Settings > Environments), admitting the branch `main` and tags `v*`
+   only, with required reviewers: each signing run then waits until one of them approves it.
+2. The three secrets of Azure Trusted Signing, `AZURE_CODESIGN_TENANT_ID`, `AZURE_CODESIGN_CLIENT_ID` and
+   `AZURE_CODESIGN_CLIENT_SECRET`, as secrets of that environment. (The organisation's secrets of the same
+   names work as well once the repository is given access to them, but an organisation's secret can be read
+   by any workflow of the repository, on any branch; a secret of the environment only by the signing job.)
+   The account, the certificate profile and the endpoint are not secrets and are in the workflow.
+3. The update key ("Updates", above, says how it is made): the public key in `release/release.env` as
+   `WINDOWS_UPDATE_PUBLIC_KEY`, in a pull request, and the private key, the whole text of its PEM file, as the
+   secret `WINDOWS_UPDATE_SIGNING_KEY` of the same environment
+   (`gh secret set WINDOWS_UPDATE_SIGNING_KEY --env windows-signing --repo <owner>/<name> < <file>`). The
+   signing job wants both or neither: with neither it says on the summary page that the apps do not update
+   themselves and that the feed is not signed, and goes on; with only one of them it stops before it signs
+   anything.
+4. A rule that only maintainers may push tags `v*` (the macOS workflow needs the same one).
+5. Last, the repository variable `WINDOWS_SIGNING_READY=true`
+   (`gh variable set WINDOWS_SIGNING_READY --body true --repo <owner>/<name>`).
+
+Until then a push to `main` is built and tested and that is all, "Run workflow" says in a notice that signing
+is not set up, and a tag fails with that message instead of releasing. Before the first tag, run the workflow
+once by hand on `main` and look at the signed installers it keeps.
+
+## What the window does not show yet
+
+The Mac's window is ahead in places. In the editor: the markers in the margin that choose which part of a
+statement is previewed (a CTE, a subquery) and the bar that says which part it is; Go to Definition goes to a
+name's definition inside the statement, not to a table in the sidebar; and with "Preview remote files while
+typing" at "Ask first" a query on a remote file is not previewed and a line says so, where the Mac asks in a bar
+and can allow it for the window. In Ask: the
+Column Explorer of a result ("Columns"), the recent files on the start page, sources that open the
+documentation, renaming and reordering conversations, colours in the statements. In the sidebar: the summary's
+distribution of a column's values. Among the rest: a value that is a list, a struct or a map is shown in the grid as
+DuckDB writes it (`[1, 2, 3]`, `{'a': 1, 'b': [x, NULL]}`), in one cell; it does not open in place as on the Mac.
+Of the Mac's menu bar these commands are not in the menu yet (`AppCommands` says what each waits for): New
+Database File…, Save Database… and Save Database As…, Reopen Closed Window, Reopen Windows from Last Session,
+Use Selection for Find, Keep Result and the earlier results of a tab, Clear (the terminal's screen), and
+Extensions…. Find Next and Find Previous are the editor's keys only (F3, Shift+F3). Of the Mac's settings these
+are not there, because what they are about is not: the font, bringing windows and tabs back at launch,
+reattaching databases, scratch databases on disk, the Column Explorer, kept results. Windows and tabs are not
+kept between launches.
+`docs/DEVELOPING.md`, "The shared code on Windows", lists what the shared code itself does differently there.
+
+## Looking at the window
+
+In a desktop session (not over ssh, not as a service):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\windows-ui\prove.ps1 [-Ask] [-Only 7,9]
+```
+
+starts the app once for each scene in `scripts\windows-ui\steps`, works the window, and leaves pictures of it in
+`build\windows\shots`. It fails when a step does not do what it says. Look at the pictures: a test cannot see that
+something is ugly.
+
+A scene is a text file of steps (`drive.ps1` lists them). Two kinds of input:
+
+- Through UI Automation (`click`, `set`, `mode`): quick and exact, but it goes around the mouse and the keyboard.
+  It cannot show that a click gives a control the keyboard.
+- Real input (`clickat`, `type`, `key`, `paste`, `focused`; also `rclickat`, `dblclickat`, `dragedge`, `wheel`):
+  the pointer is moved and pressed and keys are struck as the system sees a mouse and a keyboard do it. Use it
+  for everything a person clicks or types into. The pointer cannot leave the screen, and a window of 1200 by 800
+  may be larger than the screen: `drive.ps1` moves the window so that what is clicked is on it.
+
+Every scene has a number of its own (`-Only` goes by it): 1 to 4 and 6 to 9 are the window, files, the terminal
+and the editor's text; 10 to 15 Ask and the sidebar; 16 to 19 what stands beside the editor's text (suggestions,
+signatures and cards, the live preview, the cursor's ways); 20 to 27 Settings, the menu and its keys, the help,
+About and the list of models; 28 a name dragged out of the sidebar; 29 a copy that does not update itself; 5 is
+the one with the model (`-Ask`). Every scene keeps its settings under a name of its own (`DUX_SETTINGS`), never
+among the person's, and begins with the settings as they come; 21 and 26 look at what the scene before them left
+(as 14 does with the window's state of 13), so run them with it: `-Only 20,21`. The models that are downloaded
+are small files from `model-server.ps1` on the same computer (`DUX_MODEL_CATALOGUE`).
+
+The scenes of Ask and of the sidebar (10 to 14) run without a model: their answers are played from
+`ask-script.json`. `-Ask` adds the scene that asks the model on the computer a question (minutes without a
+graphics card).
+
+`theme dark` and `theme light` switch the system's setting; take pictures in both.

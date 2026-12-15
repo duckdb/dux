@@ -1,0 +1,83 @@
+# The help, with the keyboard alone: F1 opens it over the window, with the topics at the left and the page beside
+# them; Ctrl+F searches, the arrows choose a place found, Return opens it with the words marked; Esc clears the
+# search and then goes back. A "?" in Settings opens the help at the part about that section.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F1
+wait Page.Title 10 ^DUX Help$
+wait Help.Title 5 ^Getting started$
+count Help.Topic. 12
+wait Help.Topic.privacy 5 ^Privacy and security$
+wait Help.Heading.menu 5 ^The menu$
+shot help-light
+theme dark
+shot help-dark
+theme light
+# The search.
+key Ctrl+F
+focused Help.Search
+type telemetry
+wait Help.Hit.0 5 ^Privacy and security
+shot help-search-light
+key Enter
+wait Help.Title 5 ^Privacy and security$
+wait Help.Heading.network 5 ^What uses the network, and when$
+shot help-privacy-light
+theme dark
+shot help-privacy-dark
+theme light
+# Words that are nowhere.
+key Ctrl+F
+focused Help.Search
+key Ctrl+A
+type xylophone
+wait Help.NoHits 5 Nothing
+# Esc clears the search first: the topics are back.
+key Escape
+wait Help.Topic.shortcuts 5 ^Keyboard shortcuts$
+focused Help.Search
+# Down from the field goes into the topics; Return opens the chosen one.
+type shortcuts
+wait Help.Hit.0 5 ^Keyboard shortcuts
+key Enter
+wait Help.Title 5 ^Keyboard shortcuts$
+shot help-shortcuts-light
+key Ctrl+F
+key Escape
+key Escape
+gone Page.Title
+focused Sql.Editor
+# From Settings: the "?" of a section opens the help at that section's part, and the help's own way back closes it.
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+click Settings.Help.editor
+wait Page.Title 10 ^DUX Help$
+wait Help.Title 5 ^Settings$
+sleep 1000
+inside Help.Heading.sql-editor
+shot help-settings-light
+key Alt+Left
+gone Page.Title
+# From the menu: Help > DUX Help.
+key F10
+wait Menu.Help 5 ^Help$
+key Down
+key Down
+key Down
+key Down
+key Down
+key Down
+key Right
+wait Menu.help.help 5 ^DUX Help$
+key Enter
+wait Page.Title 10 ^DUX Help$
+clickat Help.Topic.model
+wait Help.Title 5 ^The local model$
+shot help-model-light
+clickat Help.Topic.updates
+wait Help.Title 5 ^Updates$
+shot help-updates-light
+key Escape
+gone Page.Title

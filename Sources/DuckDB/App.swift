@@ -418,10 +418,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showAbout(_ sender: Any?) {
         // The panel itself says "Version 0.1.0 (18)": the app's own version and build. Which
         // DuckDB is inside is said beside it, here.
-        let inside = SettingsWindowController.bundledDuckDBVersion().map { "With DuckDB \($0) inside. " } ?? ""
-        // The name is three letters; the first line says what they stand for.
+        // The name is three letters; the first line says what they stand for. (The words are Workbench's: AboutOutline.)
         let credits = NSAttributedString(
-            string: "\(AppIdentity.longName)\nDuckDB in windows of its own: an editor with live results, and the command line client.\n\(inside)Terminal emulation: SwiftTerm. Updates: Sparkle.",
+            string: AboutOutline.credits(platform: .mac, duckdb: SettingsWindowController.bundledDuckDBVersion()),
             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationName: AppIdentity.name])
         NSApp.activate(ignoringOtherApps: true)

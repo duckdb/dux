@@ -1,0 +1,17 @@
+# A table dragged out of the sidebar into the editor, with the real pointer: its name is written where it is
+# let go, and the live preview shows its rows.
+size 1200 800
+mode SQL
+wait Sidebar.Item.shop.main.cities 20 ^Table cities
+clickat Sql.Editor
+focused Sql.Editor
+type from
+key Space
+dragat Sidebar.Item.shop.main.cities 420 0
+wait Sql.Editor 10 ^FROM cities$
+wait Sql.Status 20 ^Preview · 6 rows
+shot sidebar-drag-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot sidebar-drag-dark
+theme light

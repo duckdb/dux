@@ -1,6 +1,7 @@
 // What the result grid needs besides views: which cells are selected, how a column is sorted,
 // and the selection as text for the clipboard (TSV, CSV, Markdown, SQL).
 import DuckDBEngine
+// (CGFloat: CoreGraphics' on a Mac; where there is no CoreGraphics, Foundation has it.)
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif

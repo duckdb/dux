@@ -36,11 +36,9 @@ public struct SidebarVisibility: Equatable, Sendable {
     /// before there was a rule has no word about who decided: hidden then was hidden by hand
     /// (nothing else could hide it), shown was the way every window was.
     public init(restoring state: WindowState, expectsContent: Bool) {
-        if state.sidebarUserDecided == true || (state.sidebarUserDecided == nil && state.sidebarCollapsed == true) {
-            self.init(isCollapsed: state.sidebarCollapsed == true, userDecided: true)
-        } else {
-            self.init(isCollapsed: !expectsContent, userDecided: false)
-        }
+        let collapsed = state.sidebarCollapsed ?? false
+        let byHand = state.sidebarUserDecided ?? collapsed
+        self.init(isCollapsed: byHand ? collapsed : !expectsContent, userDecided: byHand)
     }
 
     /// Whether a catalog has anything for a sidebar: a table or a view in any schema of the

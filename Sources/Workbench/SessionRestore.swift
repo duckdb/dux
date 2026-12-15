@@ -154,7 +154,7 @@ extension DatabaseWindowModel {
             remoteConsentNeeded.removeAll { $0 == item.name }
         case .failed(let message):
             guard !restoreNotices.contains(where: { $0.id == item.name }) else { return }
-            let missing = !attachment.isRemote && attachment.path.hasPrefix("/") && !exists(attachment.path)
+            let missing = !attachment.isRemote && AskPath.isAbsolute(attachment.path) && !exists(attachment.path)
             restoreNotices.append(AttachmentNotice(attachment: PersistedAttachment(attachment), reason: missing ? .fileNotFound : .failed(message)))
         case .needsConsent:
             guard !remoteConsentNeeded.contains(item.name) else { return }

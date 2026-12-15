@@ -145,7 +145,7 @@ public enum AskFileViews {
         var plans: [Plan] = []
         for path in paths {
             // (A pattern that a statement read, kept with the conversation: one view over it, as it was made.)
-            if path.hasPrefix("/"), path.contains("*"), !FileManager.default.fileExists(atPath: path) {
+            if AskPath.isAbsolute(path), path.contains("*"), !FileManager.default.fileExists(atPath: path) {
                 if let plan = pattern(literally: path), !plans.contains(where: { $0.source == plan.source }) { plans.append(plan) }
                 continue
             }
@@ -256,7 +256,7 @@ public enum AskFileViews {
             var path = text.substring(with: range).replacingOccurrences(of: "''", with: "'")
             if path.hasPrefix("~/") { path = home + path.dropFirst() }
             // (A pattern is several files, or none: only a file by its own name.)
-            guard path.hasPrefix("/"), !AskSplitRead.isPattern(path), AskFileFacts.kind(ofName: (path as NSString).lastPathComponent).kind == .parquet else { continue }
+            guard AskPath.isAbsolute(path), !AskSplitRead.isPattern(path), AskFileFacts.kind(ofName: (path as NSString).lastPathComponent).kind == .parquet else { continue }
             var isFolder: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), !isFolder.boolValue, !found.contains(where: { $0.plan.source == path }) else { continue }
             found.append(Read(plan: file(path, kind: .parquet), columns: [], isPlain: true))
@@ -282,7 +282,7 @@ public enum AskFileViews {
             var entries = names.components(separatedBy: ", ").map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             // (A pattern over more than five files is followed by "...": it is still the one thing that was read.)
             if entries.count == 2, entries[1] == "...", plainly(entries[0]).contains("*") { entries.removeLast() }
-            guard entries.allSatisfy({ $0.hasPrefix("/") }) else { return }
+            guard entries.allSatisfy({ AskPath.isAbsolute($0) }) else { return }
             var plans: [Plan] = []
             if entries.count == 1, plainly(entries[0]).contains("*") {
                 guard !AskSplitRead.isPattern(entries[0].replacingOccurrences(of: "[[]", with: "").replacingOccurrences(of: "[*]", with: "").replacingOccurrences(of: "[?]", with: "").replacingOccurrences(of: "*", with: "")),
