@@ -391,7 +391,7 @@ extension LlamaAssistant {
                 if Task.isCancelled { throw AgentFailure.ended(.cancelled) }
                 if error.isContextOverflow { throw AgentFailure.ended(.failed(.contextFull)) }
                 if case .connection = error, attempt == 0 {
-                    await helper.stop()
+                    await helper.stopBroken()
                     yield(.status("The model stopped. Starting it again…"))
                     continue
                 }

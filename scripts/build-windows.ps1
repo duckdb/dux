@@ -4,7 +4,8 @@
 # built here, pinned and checked, and kept under build\ of this checkout.
 #
 # Every step runs on an x64 machine with Windows PowerShell 5.1, for x64 and (ARCH=arm64)
-# for ARM64. What has NOT run: the steps on an ARM64 machine, and LLAMA_GPU=vulkan or cuda.
+# for ARM64. What has NOT run: the steps on an ARM64 machine, and LLAMA_GPU=cuda; the helpers for
+# graphics cards (LLAMA_GPU=vulkan, opencl) are built and looked at, and have not computed on a card.
 # Those parts are marked "NOT RUN" below. docs\WINDOWS.md describes the app, and
 # docs\DEVELOPING.md, "The shared code on Windows", what the shared code does there.
 #
@@ -31,7 +32,7 @@
 #               A run of the program installs nothing
 #   llama       llama.cpp's llama-server.exe at the tag pinned in scripts/build-llama.sh, with
 #               the same switches off (no web UI, no HTTPS, no download of its own), for the
-#               processor only unless LLAMA_GPU says otherwise (vulkan: a second helper).
+#               processor only unless LLAMA_GPU says otherwise (vulkan, opencl: a second helper).
 #               Into build\llama\out\windows-<arm64|x86_64>
 #   build       `swift build -c release --product duckdb-ask`, then puts the program together
 #               in build\windows\duckdb-ask: duckdb-ask.exe, duckdb.dll, llama-server.exe,
@@ -84,7 +85,7 @@
 #   ARCH                arm64 or amd64. Default: what the installed Swift toolchain builds
 #                       for; without one, the machine's own.
 #   JOBS                parallel compile jobs. Default 4.
-#   LLAMA_GPU           off (default) | vulkan | cuda.
+#   LLAMA_GPU           off (default) | vulkan | opencl | cuda.
 #                       vulkan (x64): a second helper beside the plain one, llama-server-vulkan.exe,
 #                       which the app starts where Windows has Vulkan (any current graphics driver
 #                       brings it) and which puts on the graphics card as many of the model's
@@ -92,6 +93,13 @@
 #                       %VULKAN_SDK%, else the pinned one, which is downloaded and unpacked into
 #                       build\windows (no administrator, nothing installed; 1.7 GB). Nothing of the
 #                       SDK is in the app.
+#                       opencl (ARM64): a second helper beside the plain one, llama-server-opencl.exe,
+#                       for the Adreno graphics of Qualcomm's Snapdragon X processors, which the app
+#                       starts where Windows has OpenCL (OpenCL.dll, which Qualcomm's graphics driver
+#                       brings). It is built with Khronos' OpenCL headers and loader at the pinned
+#                       tag, which are downloaded; the loader is built for its import library only,
+#                       and OpenCL.dll is never in the app. Needs Python 3 (the Swift toolchain's
+#                       installer brings one) for llama.cpp's build of the kernels.
 #                       cuda: the one helper is built for CUDA, with the CUDA toolkit 12.x (nvcc).
 #   LLAMA_NATIVE        1 (x64 only): llama-server for this machine's own processor, with every
 #                       instruction it has. Such a helper stops at once on a processor that has
@@ -563,9 +571,44 @@ function Get-VulkanSdk {
 }
 $LlamaGraphics = 'llama-server-vulkan.exe'
 
+# OpenCL, for the helper for Qualcomm's Adreno graphics on ARM64 (llama.cpp's docs/backend/OPENCL.md, "Windows 11
+# Arm64"): Khronos' headers, and Khronos' loader, which is built first and of which only the import library
+# (OpenCL.lib) is used. The helper then needs OpenCL.dll, which is the graphics driver's and is never put into the
+# app. Both sources at one tag of Khronos' releases, checked against the sums in scripts\build-inputs.lock.
+# The kernels are llama.cpp's own, compiled by the driver on the machine that runs them. Qualcomm's library of
+# ready-made kernels, which llama.cpp's build would download by itself, is left out
+# (GGML_OPENCL_USE_ADRENO_BIN_KERNELS=OFF): it is for the X2 processors, has a licence of its own, and would be one
+# more download that is not pinned here.
+$OpenCLTag = 'v2026.05.29'
+$OpenCLHeadersSha = 'd9e6c48357de5002da11ce45de600e0c3ffe6ab4f628a3b9fe2b38603161658a'
+$OpenCLLoaderSha = '48fd0c5181db7cd046f4f731d5955694892e10998d49d09ee0d997e7e04fd939'
+function OpenCLUrl([string]$Part) { "https://github.com/KhronosGroup/OpenCL-$Part/archive/refs/tags/$OpenCLTag.tar.gz" }
+$LlamaOpenCL = 'llama-server-opencl.exe'
+# The helpers for graphics cards a build may have, each with the library of Windows it cannot start without.
+$LlamaGraphicsHelpers = @(@{ program = $LlamaGraphics; needs = 'vulkan-1.dll' }, @{ program = $LlamaOpenCL; needs = 'OpenCL.dll' })
+# Python 3, which llama.cpp's build puts the OpenCL kernels into the program with: one that runs (the name alone
+# may be Windows' pointer to its shop), else the one the Swift toolchain's installer brings.
+function Find-Python {
+  $candidates = @()
+  foreach ($name in @('python.exe', 'python3.exe')) { $candidates += @(Get-Command $name -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) }
+  if (Have 'swift') {
+    # ...\Swift\Toolchains\<version>\usr\bin\swift.exe -> ...\Swift\Python-<version>\usr\bin\python.exe
+    $swift = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Get-Command swift.exe).Source))))
+    $candidates += @(Get-ChildItem -Path (Join-Path $swift 'Python-*\usr\bin\python.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
+  }
+  foreach ($candidate in $candidates) {
+    $before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $said = @(& cmd.exe /d /c "`"$candidate`" --version 2>&1")
+    $ErrorActionPreference = $before
+    if ($LASTEXITCODE -eq 0 -and ($said | Where-Object { "$_" -match '^Python 3\.' })) { return $candidate }
+  }
+  $null
+}
+
 # Ran on x64 (a little over three minutes with JOBS=8; the archive unpacks as it is), for ARM64 on an x64 machine,
 # and with LLAMA_GPU=vulkan on x64 (on a machine without a graphics card: the helper was built, started and
-# computed on the processor; that it computes on a card is for a machine that has one to show).
+# computed on the processor; that it computes on a card is for a machine that has one to show), and with
+# LLAMA_GPU=opencl for ARM64 on an x64 machine (built and its imports looked at; it has not run anywhere).
 # NOT RUN: LLAMA_GPU=cuda. Its switches are the Linux build's (scripts/build-linux.sh), which builds the same tag.
 function Step-Llama {
   $arch = Get-Arch
@@ -584,6 +627,7 @@ function Step-Llama {
     '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_CONNECT=OFF', '-DLLAMA_OPENSSL=OFF',
     '-DLLAMA_BUILD_IS_DEV=OFF')
   $clang = $null
+  $graphics = $null
   if ($arch -eq 'arm64') {
     # The clang beside swift.exe, not another one that happens to be on the PATH first.
     $beside = if (Have 'swift') { Split-Path -Parent (Get-Command swift.exe).Source } else { $null }
@@ -600,7 +644,12 @@ function Step-Llama {
     'off' { $flags += @('-DGGML_VULKAN=OFF', '-DGGML_CUDA=OFF') }
     'vulkan' {
       # (The plain helper as ever; the one for graphics cards is built after it, beside it.)
-      if ($arch -ne 'amd64') { Fail "LLAMA_GPU=vulkan is for x64: the helper for ARM64 is built for the processor" }
+      if ($arch -ne 'amd64') { Fail "LLAMA_GPU=vulkan is for x64: the helper for graphics cards on ARM64 is LLAMA_GPU=opencl" }
+      $flags += @('-DGGML_VULKAN=OFF', '-DGGML_CUDA=OFF')
+    }
+    'opencl' {
+      # (Likewise: the plain helper, and the one for Adreno graphics after it, beside it.)
+      if ($arch -ne 'arm64') { Fail "LLAMA_GPU=opencl is for ARM64 (Qualcomm's Adreno graphics): the helper for graphics cards on x64 is LLAMA_GPU=vulkan" }
       $flags += @('-DGGML_VULKAN=OFF', '-DGGML_CUDA=OFF')
     }
     'cuda' {
@@ -614,9 +663,9 @@ function Step-Llama {
         if ($capability -match '^\d{2,3}$') { $flags += "-DCMAKE_CUDA_ARCHITECTURES=$capability" }
       }
     }
-    default { Fail "LLAMA_GPU is off, vulkan or cuda" }
+    default { Fail "LLAMA_GPU is off, vulkan, opencl or cuda" }
   }
-  $stamp = "$tag $sha $arch $($flags -join ' ')$(if ($gpu -eq 'vulkan') { " and $LlamaGraphics with $(if ($env:VULKAN_SDK) { $env:VULKAN_SDK } else { "the Vulkan SDK $VulkanSdkVersion" })" })"
+  $stamp = "$tag $sha $arch $($flags -join ' ')$(if ($gpu -eq 'vulkan') { " and $LlamaGraphics with $(if ($env:VULKAN_SDK) { $env:VULKAN_SDK } else { "the Vulkan SDK $VulkanSdkVersion" })" })$(if ($gpu -eq 'opencl') { " and $LlamaOpenCL with OpenCL $OpenCLTag" })"
   $stampFile = Join-Path $out '.stamp'
   if ((Test-Path -LiteralPath (Join-Path $out 'llama-server.exe')) -and (Test-Path -LiteralPath $stampFile) -and ((Get-Content -Raw -LiteralPath $stampFile).Trim() -eq $stamp)) {
     Say "build-windows: llama-server $tag ($arch, GPU: $gpu) is already in $out"
@@ -626,6 +675,17 @@ function Step-Llama {
   $url = "https://github.com/ggml-org/llama.cpp/archive/refs/tags/$tag.tar.gz"
   Fetch $url $archive
   Check $archive $sha 'the llama.cpp archive'
+  $python = $null
+  if ($gpu -eq 'opencl') {
+    # (Everything the second helper needs is looked for before the first is built.)
+    $python = Find-Python
+    if (-not $python) { Fail "LLAMA_GPU=opencl, and no Python 3 was found: llama.cpp's build puts the OpenCL kernels into the helper with it (the Swift toolchain's installer brings one; or: winget install Python.Python.3.12)" }
+    foreach ($part in @(@{ name = 'Headers'; sha = $OpenCLHeadersSha }, @{ name = 'ICD-Loader'; sha = $OpenCLLoaderSha })) {
+      $file = Join-Path $Downloads "OpenCL-$($part.name)-$OpenCLTag.tar.gz"
+      Fetch (OpenCLUrl $part.name) $file
+      Check $file $part.sha "Khronos' OpenCL-$($part.name) archive"
+    }
+  }
   $L = Join-Path $W 'llama'
   if (Test-Path -LiteralPath $L) { Remove-Item -Recurse -Force -LiteralPath $L }
   New-Item -ItemType Directory -Force -Path (Join-Path $L 'src') | Out-Null
@@ -674,11 +734,39 @@ function Step-Llama {
     $tools = @()
     if (Test-Path -LiteralPath "$clang/llvm-rc.exe") { $tools += "-DCMAKE_RC_COMPILER=$clang/llvm-rc.exe" }
     if (Test-Path -LiteralPath "$clang/lld-link.exe") { $tools += '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld' }
-    Run 'configuring llama.cpp' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build'), '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$($ninja.Replace('\', '/'))", '-DCMAKE_BUILD_TYPE=Release',
+    $cross = @('-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$($ninja.Replace('\', '/'))", '-DCMAKE_BUILD_TYPE=Release',
       '-DCMAKE_SYSTEM_NAME=Windows', '-DCMAKE_SYSTEM_PROCESSOR=arm64', "-DCMAKE_C_COMPILER=$clang/clang.exe", "-DCMAKE_CXX_COMPILER=$clang/clang++.exe",
-      '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc') + $tools + $flags)
+      '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc') + $tools
+    Run 'configuring llama.cpp' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build')) + $cross + $flags)
     Run 'building llama-server' $cmake @('--build', (Join-Path $L 'build'), '--target', 'llama-server', '-j', "$Jobs")
     $built = Join-Path $L 'build\bin\llama-server.exe'
+    if ($gpu -eq 'opencl') {
+      # The helper for Adreno graphics, with the same compiler and switches (Visual Studio's environment is still
+      # this build's). First Khronos' loader, for OpenCL.lib; then llama.cpp once more, with OpenCL on, in a build
+      # folder of its own.
+      $cl = Join-Path $L 'opencl'
+      foreach ($part in @('Headers', 'ICD-Loader')) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $cl $part) | Out-Null
+        Run "unpacking Khronos' OpenCL-$part" $Tar @('-xzf', (Join-Path $Downloads "OpenCL-$part-$OpenCLTag.tar.gz"), '-C', (Join-Path $cl $part), '--strip-components', '1')
+      }
+      $headers = (Join-Path $cl 'Headers').Replace('\', '/')
+      if (-not (Test-Path -LiteralPath "$headers/CL/cl.h")) { Fail "Khronos' OpenCL-Headers archive has no CL/cl.h" }
+      $shared = if (Test-Path -LiteralPath "$clang/lld-link.exe") { @('-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld') } else { @() }
+      Say "build-windows: Khronos' OpenCL loader $OpenCLTag (arm64), for its import library"
+      Run "configuring Khronos' OpenCL loader" $cmake (@('-S', (Join-Path $cl 'ICD-Loader'), '-B', (Join-Path $cl 'loader-build')) + $cross + $shared + @(
+        "-DOPENCL_ICD_LOADER_HEADERS_DIR=$headers", '-DOPENCL_ICD_LOADER_BUILD_SHARED_LIBS=ON', '-DENABLE_OPENCL_LAYERINFO=OFF', '-DOPENCL_ICD_LOADER_BUILD_TESTING=OFF', '-DBUILD_TESTING=OFF'))
+      Run "building Khronos' OpenCL loader" $cmake @('--build', (Join-Path $cl 'loader-build'), '--target', 'OpenCL', '-j', "$Jobs")
+      $library = (Join-Path $cl 'loader-build\OpenCL.lib').Replace('\', '/')
+      if (-not (Test-Path -LiteralPath $library)) { Fail "the build of Khronos' OpenCL loader produced no $library" }
+      $graphicsName = $LlamaOpenCL
+      $graphicsWith = "Khronos' OpenCL-Headers and OpenCL-ICD-Loader $OpenCLTag ($(OpenCLUrl 'Headers'), SHA-256 $OpenCLHeadersSha; $(OpenCLUrl 'ICD-Loader'), SHA-256 $OpenCLLoaderSha)"
+      Say "build-windows: $LlamaOpenCL $tag ($arch), with $graphicsWith"
+      $graphicsFlags = $flags + @('-DGGML_OPENCL=ON', '-DGGML_OPENCL_USE_ADRENO_KERNELS=ON', '-DGGML_OPENCL_EMBED_KERNELS=ON', '-DGGML_OPENCL_USE_ADRENO_BIN_KERNELS=OFF', '-DGGML_OPENCL_ADRENO_BIN_KERNELS_FETCH=OFF')
+      Run 'configuring llama.cpp with OpenCL' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build-opencl')) + $cross + $graphicsFlags + @(
+        "-DOpenCL_INCLUDE_DIR=$headers", "-DOpenCL_LIBRARY=$library", "-DPython3_EXECUTABLE=$($python.Replace('\', '/'))"))
+      Run "building $LlamaOpenCL" $cmake @('--build', (Join-Path $L 'build-opencl'), '--target', 'llama-server', '-j', "$Jobs")
+      $graphics = Join-Path $L 'build-opencl\bin\llama-server.exe'
+    }
     foreach ($item in (Get-ChildItem Env:)) { if (-not $environment.ContainsKey($item.Name)) { [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process') } }
     foreach ($name in $environment.Keys) { [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process') }
   } else {
@@ -697,11 +785,30 @@ function Step-Llama {
     Assert-LlamaLevel $arch $level
   }
   Say "build-windows: llama-server uses: $level"
+  if ($gpu -eq 'opencl') {
+    if (-not (Test-Path -LiteralPath $graphics)) { Fail "the build produced no $graphics" }
+    # It needs Windows' OpenCL.dll to start at all, and nothing else that the plain helper does not need: not
+    # Qualcomm's library of ready-made kernels, and no library that the build would have to put beside it.
+    $imports = @(Get-Imports $graphics)
+    if (-not ($imports -contains 'opencl.dll')) { Fail "$LlamaOpenCL does not use OpenCL.dll: it was built without OpenCL ($($imports -join ', '))" }
+    $more = @($imports | Where-Object { (@(Get-Imports $built) -notcontains $_) -and $_ -ne 'opencl.dll' })
+    if ($more.Count -gt 0) { Fail "$LlamaOpenCL needs libraries the plain helper does not: $($more -join ', ')" }
+    $beside = @(Get-ChildItem -LiteralPath (Split-Path -Parent $graphics) -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    if ($beside.Count -gt 0) { Fail "the build of $LlamaOpenCL put libraries beside it, which are not for the app: $($beside -join ', ')" }
+    # Asked like the plain one where it can start: an ARM64 machine that has OpenCL.
+    $graphicsLevel = "not asked: built on $(Get-HostArch) for $arch with the plain helper's switches; it uses OpenCL.dll"
+    if ((-not $Cross) -and (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\OpenCL.dll'))) {
+      $graphicsLevel = LlamaSystemInfo $graphics
+      Assert-LlamaLevel $arch $graphicsLevel
+    }
+    Say "build-windows: $LlamaOpenCL uses: $graphicsLevel"
+  }
   # The helper for graphics cards: the same sources and switches with Vulkan on (docs/build.md of the tag:
   # cmake -DGGML_VULKAN=ON, with the SDK's glslc, vulkan-1.lib and headers), in a build folder of its own.
-  $graphics = $null
   if ($gpu -eq 'vulkan') {
     $sdk = Get-VulkanSdk
+    $graphicsName = $LlamaGraphics
+    $graphicsWith = $sdk.what
     Say "build-windows: $LlamaGraphics $tag ($arch), with $($sdk.what)"
     $before = @{ sdk = $env:VULKAN_SDK; path = $env:PATH }
     $env:VULKAN_SDK = $sdk.folder
@@ -726,7 +833,7 @@ function Step-Llama {
   if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
   New-Item -ItemType Directory -Force -Path $out | Out-Null
   Copy-Item -LiteralPath $built -Destination (Join-Path $out 'llama-server.exe')
-  if ($graphics) { Copy-Item -LiteralPath $graphics -Destination (Join-Path $out $LlamaGraphics) }
+  if ($graphics) { Copy-Item -LiteralPath $graphics -Destination (Join-Path $out $graphicsName) }
   # (Libraries the build put beside the program, should there be any: it cannot start without them.)
   Get-ChildItem -LiteralPath (Split-Path -Parent $built) -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out }
   Copy-Item -LiteralPath (Join-Path $L 'src\LICENSE') -Destination (Join-Path $out 'LICENSE')
@@ -734,7 +841,7 @@ function Step-Llama {
     name = 'llama.cpp'; tag = $tag; archive = $url; archiveSHA256 = $sha
     architectures = (LlamaArch $arch); platform = 'windows'; gpu = $gpu
     generator = $(if ($generator) { $generator } else { 'the newest Visual Studio cmake found' }); flags = ($flags -join ' '); uses = $level
-    graphics = $(if ($graphics) { [ordered]@{ program = $LlamaGraphics; flags = ($graphicsFlags -join ' '); builtWith = $sdk.what; uses = $graphicsLevel } } else { $null })
+    graphics = $(if ($graphics) { [ordered]@{ program = $graphicsName; flags = ($graphicsFlags -join ' '); builtWith = $graphicsWith; uses = $graphicsLevel } } else { $null })
   } | ConvertTo-Json) + "`n")
   WriteText $stampFile "$stamp`n"
   # The build tree is not kept: the helper is the result.
@@ -971,17 +1078,20 @@ function Step-TestHelper {
   }
 '@
   }
-  # The plain helper, and the one for graphics cards when the build has it and this machine has Vulkan (without
-  # vulkan-1.dll it cannot start, and the app does not start it). That one is left to choose how many layers go to
-  # the card, as the app leaves it; on a machine without a card it must compute on the processor like the other.
+  # The plain helper, and the one for graphics cards when the build has it and this machine has the library it
+  # needs (Vulkan's, or OpenCL's on ARM64: without it the helper cannot start, and the app does not start it). That
+  # one is left to choose how many layers go to the card, as the app leaves it; on a machine without a card it can
+  # use it must compute on the processor like the other.
   $helpers = @($helper)
-  $other = Join-Path (LlamaOut $arch) $LlamaGraphics
-  if (Test-Path -LiteralPath $other) {
-    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\vulkan-1.dll')) { $helpers += $other }
-    else { Say "build-windows: $LlamaGraphics is not tested: this machine has no vulkan-1.dll, without which it does not start" }
+  $others = @()
+  foreach ($kind in $LlamaGraphicsHelpers) {
+    $other = Join-Path (LlamaOut $arch) $kind.program
+    if (-not (Test-Path -LiteralPath $other)) { continue }
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot "System32\$($kind.needs)")) { $helpers += $other; $others += $other }
+    else { Say "build-windows: $($kind.program) is not tested: this machine has no $($kind.needs), without which it does not start" }
   }
   foreach ($helper in $helpers) {
-    $graphics = $helper -eq $other
+    $graphics = $others -contains $helper
     $layers = if ($graphics) { 'auto' } else { '99' }
     [void][DuxBuild.Helper]::Said.Clear()
     $info = LlamaSystemInfo $helper
@@ -1017,7 +1127,7 @@ function Step-TestHelper {
         "  $info",
         ("  threads {0}; the small model (15 M parameters, Q4_0) loaded in {1:N2} s; read {2} tokens at {3:N0} a second; wrote {4} tokens at {5:N0} a second; no window" -f $threads, $load, $answer.timings.prompt_n, $answer.timings.prompt_per_second, $answer.timings.predicted_n, $answer.timings.predicted_per_second))
       # (Where it computed, as it says itself: the graphics card and how many layers went there, or nothing of the kind.)
-      $where = @(([DuxBuild.Helper]::Said.ToString() -split "`n") | Where-Object { $_ -match 'using device | layers to GPU|ggml_vulkan: No devices|no usable GPU' } | ForEach-Object { '  ' + ($_.Trim() -replace '^[\d.]+ \w \w+ +', '') })
+      $where = @(([DuxBuild.Helper]::Said.ToString() -split "`n") | Where-Object { $_ -match 'using device | layers to GPU|ggml_vulkan: No devices|no usable GPU|ggml_opencl: (selected platform|default device|OpenCL driver|platform IDs|could find any|unsupported GPU|drop unsupported|OpenCL 2\.0|device does not)' } | ForEach-Object { '  ' + ($_.Trim() -replace '^[\d.]+ \w \w+ +', '') })
       if ($graphics) { $lines += $(if ($where.Count -gt 0) { $where } else { '  it named no graphics card: it computed on the processor' }) }
       foreach ($line in $lines) { Say "build-windows: $line" }
       if ($env:GITHUB_STEP_SUMMARY) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "### The model's helper`n`n``````text`n" + ($lines -join "`n") + "`n```````n`n") }

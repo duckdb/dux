@@ -42,7 +42,29 @@ public struct LlamaAcceleration: Sendable, Equatable {
     static func isOfInterest(_ line: String) -> Bool {
         marks.contains { line.contains($0) }
     }
-    private static let marks = ["using device ", " layers to GPU", "system_info:", "no usable GPU", "ggml_vulkan:", "ggml_opencl:", "skipping device "]
+    private static let marks = deciding + ["ggml_vulkan:", "ggml_opencl:", "skipping device ", "Unsupported GPU Family"]
+    /// Of those, the lines the sentence is made of (the others are a backend's account of itself, for the log).
+    static func decides(_ line: String) -> Bool {
+        deciding.contains { line.contains($0) } || reason(in: line) != nil
+    }
+    private static let deciding = ["using device ", " layers to GPU", "system_info:", "no usable GPU"]
+
+    /// Why a helper for a graphics card found none it can use, in the helper's own lines: Vulkan's "No devices
+    /// found", and what the OpenCL backend says when it looks at what the driver offers (ggml-opencl.cpp of
+    /// llama.cpp: no driver that names a device, a device that is not Qualcomm's Adreno, a driver too old).
+    static func reason(in line: String) -> String? {
+        if line.contains("no usable GPU") || line.contains("No devices found") { return "no graphics card it can use was found" }
+        guard line.contains("ggml_opencl:") else { return nil }
+        if line.contains("platform IDs not available") || line.contains("could find any OpenCL devices") { return "OpenCL names no graphics processor on this computer" }
+        if let start = line.range(of: "unsupported GPU '") ?? line.range(of: "drop unsupported device '"),
+           let end = line.range(of: "'", options: .backwards, range: start.upperBound..<line.endIndex) {
+            return "\(line[start.upperBound..<end.lowerBound]) is not a graphics processor the helper can use"
+        }
+        if line.contains("OpenCL 2.0 or above is required") || line.contains("does not support FP16") || line.contains("does not support subgroups") {
+            return "the graphics driver's OpenCL lacks what the helper needs"
+        }
+        return nil
+    }
 
     /// What the kept lines say. `forGraphics`: the helper is one built for a graphics card (or runs where every
     /// helper is: a Mac); `fellBack`: that helper did not come up and the plain one runs in its place.
@@ -54,7 +76,7 @@ public struct LlamaAcceleration: Sendable, Equatable {
             if let name = device(in: line) { devices.append(name) }
             if let (some, all) = layers(in: line) { result.offloaded = some; result.layers = all }
             if let features = features(in: line) { result.processor = features }
-            if line.contains("no usable GPU") || line.contains("No devices found") { said.append("no graphics card it can use was found") }
+            if let reason = reason(in: line) { said.append(reason) }
         }
         if (result.offloaded ?? 0) > 0, let first = devices.first {
             result.device = devices.count > 1 ? "\(first) and \(devices.count - 1) more" : first
@@ -66,7 +88,8 @@ public struct LlamaAcceleration: Sendable, Equatable {
             result.why = "the helper for the graphics card did not start"
         } else if forGraphics {
             if let first = devices.first { result.why = "none of the model's layers went to \(first)" }
-            else { result.why = said.first ?? "no graphics card it can use was found" }
+            // (The most telling: what a backend said of the device it looked at, before the general "none found".)
+            else { result.why = said.first { $0 != "no graphics card it can use was found" } ?? said.first ?? "no graphics card it can use was found" }
         }
         return result
     }

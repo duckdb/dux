@@ -406,6 +406,143 @@ import Testing
     }
     #endif
 
+    /// A helper for a graphics card that came up and then ends in the middle of an answer (a fault of the graphics
+    /// driver ends it that way): the question is asked again of the plain helper, which stays, and the log says so.
+    @Test func whenTheHelperForTheGraphicsCardStopsWhileItWorksThePlainOneIsUsed() async throws {
+        let rig = try Rig(mode: "die-once", plain: Rig.fake)
+        let events = await rig.events(request())
+        #expect(events.last == .statement("SELECT 42 AS answer"), "\(events)")
+        #expect(events.contains(.status("The model stopped. Starting it again…")), "\(events)")
+        #expect(await rig.helper.usesPlain)
+        #expect(await rig.helper.acceleration?.why == "the helper for the graphics card stopped while it worked")
+        let log = try String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8)
+        #expect(log.contains("the helper for the graphics card came up and then stopped by itself"), "\(log)")
+        let before = try String(contentsOf: try #require(rig.helper.logFile).deletingPathExtension().appendingPathExtension("previous.log"), encoding: .utf8)
+        #expect(before.contains("the helper stopped by itself") && before.contains("is started in its place from here on"), "\(before)")
+        #expect(await rig.helper.starts == 2)
+        await rig.close()
+    }
+
+    /// The same end of a helper where there is no other: said in the log, and the same helper is started again.
+    @Test func aHelperThatStopsByItselfIsSaidInTheLog() async throws {
+        let rig = try Rig(mode: "die-once")
+        let events = await rig.events(request())
+        #expect(events.last == .statement("SELECT 42 AS answer"), "\(events)")
+        #expect(await rig.helper.usesPlain == false)
+        let before = try String(contentsOf: try #require(rig.helper.logFile).deletingPathExtension().appendingPathExtension("previous.log"), encoding: .utf8)
+        #expect(before.contains("the helper stopped by itself") && !before.contains("in its place"), "\(before)")
+        await rig.close()
+    }
+
+    /// Which helper is started: the one for a graphics card that is beside the plain one, when the system's library
+    /// it cannot start without loads; and the line for the log says which and why, or why not.
+    @Test func theHelperForAGraphicsCardIsChosenWhereItsLibraryLoads() {
+        let plain = URL(fileURLWithPath: "/app/llama-server.exe")
+        func choice(has: [String], loads: [String: UInt32?] = [:], environment: [String: String] = [:]) -> (helper: String?, note: String?) {
+            let found = LlamaRuntime.graphicsChoice(beside: plain, environment: environment, isThere: { has.contains($0.lastPathComponent) },
+                                                    loads: { loads[$0] ?? 126 })
+            return (found.helper?.lastPathComponent, found.note)
+        }
+        // ARM64: the helper for OpenCL, where OpenCL.dll loads.
+        var found = choice(has: ["llama-server-opencl.exe"], loads: ["OpenCL.dll": nil])
+        #expect(found.helper == "llama-server-opencl.exe")
+        #expect(found.note == "llama-server-opencl.exe is used: OpenCL.dll is in Windows' system folder. Should it not come up, or stop while it works, llama-server.exe takes its place")
+        // Without the library (no graphics driver that brings OpenCL), and with it switched off: the plain helper, and why.
+        found = choice(has: ["llama-server-opencl.exe"])
+        #expect(found.helper == nil)
+        #expect(found.note == "llama-server-opencl.exe is not used: Windows could not load OpenCL.dll from its system folder (error 126: it is not there); the graphics driver brings it")
+        found = choice(has: ["llama-server-opencl.exe"], loads: ["OpenCL.dll": 193])
+        #expect(found.helper == nil && found.note?.contains("(error 193)") == true)
+        found = choice(has: ["llama-server-opencl.exe"], loads: ["OpenCL.dll": nil], environment: ["DUCKDB_APP_GPU": "off"])
+        #expect(found.helper == nil && found.note == "llama-server-opencl.exe is not used: DUCKDB_APP_GPU is off")
+        // x64: the helper for Vulkan, as before. A build without either: nothing to say.
+        found = choice(has: ["llama-server-vulkan.exe"], loads: ["vulkan-1.dll": nil])
+        #expect(found.helper == "llama-server-vulkan.exe")
+        found = choice(has: [])
+        #expect(found.helper == nil && found.note == nil)
+        #if os(Windows)
+        // (Windows itself, asked: a library every Windows has in its system folder, and one that none has.)
+        #expect(LlamaRuntime.systemLibraryError("kernel32.dll") == nil)
+        #expect(LlamaRuntime.systemLibraryError("no-such-library-of-dux.dll") == 126)
+        #else
+        // (Not on Windows: no library of that kind loads, so the real answer is the plain helper.)
+        #expect(LlamaRuntime.systemLibraryError("OpenCL.dll") != nil)
+        #endif
+    }
+
+    /// What the helper for OpenCL gets of the environment: a folder among the app's own for the programs it compiled,
+    /// and the switches of llama.cpp's OpenCL backend the app was started with, and nothing else.
+    @Test func theHelperForOpenCLKeepsItsKernelsWithTheAppAndTakesTheBackendsSwitches() {
+        let state = URL(fileURLWithPath: "/state/Assistant", isDirectory: true)
+        var settings = LlamaHelper.openCLSettings(of: ["PATH": "/bin", "GGML_OPENCL_ADRENO_E17_QUIRKS": "1", "GGML_OPENCL_PLATFORM": "", "LLAMA_API_KEY": "k"], stateDirectory: state)
+        #expect(settings == ["GGML_OPENCL_ADRENO_E17_QUIRKS": "1", "GGML_OPENCL_KERNEL_CACHE_DIR": state.appendingPathComponent("opencl-kernels", isDirectory: true).path])
+        settings = LlamaHelper.openCLSettings(of: ["GGML_OPENCL_KERNEL_CACHE_DIR": "off"], stateDirectory: state)
+        #expect(settings == ["GGML_OPENCL_KERNEL_CACHE_DIR": "off"])
+        #expect(LlamaHelper.openCLSettings(of: [:], stateDirectory: nil).isEmpty)
+    }
+
+    /// The helper for OpenCL (Windows on ARM64, Qualcomm's Adreno graphics). The lines are the ones llama.cpp
+    /// writes at the pinned tag b12814, with their line numbers there; the names of platform, device and driver in
+    /// them are examples, the real ones are the driver's own.
+    ///   src/llama.cpp:306                      "%s: using device %s (%s) (%s) - %zu MiB free"
+    ///     (the device's name is "GPUOpenCL", ggml-opencl.cpp:18693; its description the driver's name for it, :18700)
+    ///   src/llama-model.cpp:2292, :2297        "%s: offloading %d repeating layers to GPU", "%s: offloaded %d/%d layers to GPU"
+    ///   common/arg.cpp:2796                    "warning: no usable GPU found, --gpu-layers option will be ignored"
+    ///   ggml/src/ggml-opencl/ggml-opencl.cpp   :9569 "ggml_opencl: platform IDs not available."
+    ///                                          :9611 "ggml_opencl: could find any OpenCL devices."
+    ///                                          :9702 "ggml_opencl: selected platform: '%s'"
+    ///                                          :9717 "\nggml_opencl: device: '%s (%s)'"
+    ///                                          :9739 "ggml_opencl: drop unsupported device '%s'."
+    ///                                          :9748 "ggml_opencl: default device: '%s (%s)'"
+    ///                                          :9766 "ggml_opencl: OpenCL device: %s", :9768 "ggml_opencl: OpenCL driver: %s"
+    ///                                          :9850 "ggml_opencl: unsupported GPU '%s'."
+    ///                                          :9860 "ggml_opencl: OpenCL 2.0 or above is required"
+    ///                                          :9882 "ggml_opencl: device does not support FP16"
+    ///                                          :2487 "ggml_opencl: loading OpenCL kernels" (and a dot for each)
+    ///                                          :67   "ggml_opencl: %s error %d at %s:%d" (after which the helper ends itself)
+    @Test func whereTheModelComputesIsReadFromWhatTheHelperForOpenCLSays() {
+        let arm = "0.00.012.101 I cmn  common_param: system_info: n_threads = 8 (n_threads_batch = 8) / 12 | CPU : NEON = 1 | ARM_FMA = 1 | DOTPROD = 1 | LLAMAFILE = 1 | REPACK = 1 |"
+        let probing = ["0.00.004.220 I ggml_opencl: selected platform: 'QUALCOMM Snapdragon(TM)'",
+                       "0.00.004.300 I ggml_opencl: device: 'QUALCOMM Adreno(TM) X1-85 GPU (OpenCL 3.0 Adreno(TM) X1-85)'",
+                       "0.00.004.310 I ggml_opencl: default device: 'QUALCOMM Adreno(TM) X1-85 GPU (OpenCL 3.0 Adreno(TM) X1-85)'"]
+        let device = "0.00.410.007 I llama_model_load_from_file_impl: using device GPUOpenCL (QUALCOMM Adreno(TM) X1-85 GPU) (unknown id) - 30630 MiB free"
+        let started = ["0.02.100.000 I ggml_opencl: OpenCL device: QUALCOMM Adreno(TM) X1-85 GPU", "0.02.100.010 I ggml_opencl: OpenCL driver: OpenCL 3.0 QUALCOMM build: 0808.0.3 Compiler E031.47.18.03",
+                       "0.02.100.020 I ggml_opencl: global mem size: 31654 MB", "0.02.100.030 I ggml_opencl: using kernels optimized for Adreno (GGML_OPENCL_USE_ADRENO_KERNELS)",
+                       "0.02.100.040 I ggml_opencl: loading OpenCL kernels..........................................."]
+
+        // The whole model on the Adreno, and a part of it.
+        var found = LlamaAcceleration.read([arm] + probing + [device, "load_tensors: offloading 32 repeating layers to GPU", "load_tensors: offloaded 33/33 layers to GPU"] + started, forGraphics: true)
+        #expect(found == LlamaAcceleration(device: "QUALCOMM Adreno(TM) X1-85 GPU", offloaded: 33, layers: 33, processor: "NEON with dot product"))
+        #expect(found.words == "runs on QUALCOMM Adreno(TM) X1-85 GPU, 33 of 33 layers" && found.usesGraphics)
+        found = LlamaAcceleration.read([arm] + probing + [device, "load_tensors: offloaded 20/33 layers to GPU"], forGraphics: true)
+        #expect(found.words == "runs on QUALCOMM Adreno(TM) X1-85 GPU, 20 of 33 layers")
+
+        // The helper for OpenCL on the processor, and why: no OpenCL driver that names a device; a device that is not
+        // an Adreno (OpenCL of another maker, or Windows' own stand-in over Direct3D); a driver too old; none of the layers.
+        let none = "warning: no usable GPU found, --gpu-layers option will be ignored"
+        // (These two lines as a helper wrote them on a Windows that has OpenCL.dll and no graphics driver behind it.)
+        #expect(LlamaAcceleration.read(["0.00.013.064 E ggml_opencl: platform IDs not available.", none, arm], forGraphics: true).words
+                == "runs on the processor (NEON with dot product): OpenCL names no graphics processor on this computer")
+        #expect(LlamaAcceleration.read(["E ggml_opencl: could find any OpenCL devices.", none, arm], forGraphics: true).words
+                == "runs on the processor (NEON with dot product): OpenCL names no graphics processor on this computer")
+        #expect(LlamaAcceleration.read(["I ggml_opencl: selected platform: 'OpenCLOn12'", "I ggml_opencl: device: 'Microsoft Basic Render Driver (OpenCL 1.2 D3D12 Implementation)'",
+                                        "W ggml_opencl: unsupported GPU 'Microsoft Basic Render Driver'.", "W ggml_opencl: drop unsupported device 'Microsoft Basic Render Driver'.", none, arm],
+                                       forGraphics: true).words
+                == "runs on the processor (NEON with dot product): Microsoft Basic Render Driver is not a graphics processor the helper can use")
+        #expect(LlamaAcceleration.read(probing + ["W ggml_opencl: OpenCL 2.0 or above is required", "W ggml_opencl: drop unsupported device 'QUALCOMM Adreno(TM) X1-85 GPU'.", none, arm], forGraphics: true).words
+                == "runs on the processor (NEON with dot product): the graphics driver's OpenCL lacks what the helper needs")
+        #expect(LlamaAcceleration.read(["W ggml_opencl: device does not support FP16", none, arm], forGraphics: true).why == "the graphics driver's OpenCL lacks what the helper needs")
+        found = LlamaAcceleration.read([arm] + probing + [device, "load_tensors: offloaded 0/33 layers to GPU"], forGraphics: true)
+        #expect(found.words == "runs on the processor (NEON with dot product): none of the model's layers went to QUALCOMM Adreno(TM) X1-85 GPU")
+
+        // What is kept of the helper's lines, and which of them are kept whatever the backend said before them.
+        for line in probing + started + [device, "ggml_opencl: clCreateBuffer(context, CL_MEM_READ_WRITE, size, NULL, &err) error -6 at ggml-opencl.cpp:18611"] {
+            #expect(LlamaAcceleration.isOfInterest(line), "\(line)")
+        }
+        #expect(LlamaAcceleration.decides(device) && LlamaAcceleration.decides("load_tensors: offloaded 33/33 layers to GPU") && LlamaAcceleration.decides(arm))
+        #expect(LlamaAcceleration.decides("W ggml_opencl: unsupported GPU 'Microsoft Basic Render Driver'.") && !LlamaAcceleration.decides(started[2]) && !LlamaAcceleration.decides(probing[0]))
+    }
+
     @Test func whereTheModelComputesIsReadFromWhatTheHelperSays() {
         let processor = "0.00.007.505 I cmn  common_param: system_info: n_threads = 8 (n_threads_batch = 8) / 16 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | AVX512 = 0 | LLAMAFILE = 1 | REPACK = 1 |"
         let arm = "system_info: n_threads = 12 (n_threads_batch = 12) / 12 | CPU : NEON = 1 | ARM_FMA = 1 | DOTPROD = 1 | LLAMAFILE = 1 | REPACK = 1 |"

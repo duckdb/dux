@@ -168,7 +168,7 @@ public final class LlamaAssistant: Assistant, @unchecked Sendable {
                 // The connection broke: the helper died (killed for memory, crashed, ended by
                 // hand). Once, it is started again and the question asked again.
                 if case .connection = error, attempt == 0, isWords != true {
-                    await helper.stop()
+                    await helper.stopBroken()
                     yield(.status("The model stopped. Starting it again…"))
                     continue
                 }

@@ -41,6 +41,12 @@ ea35ea38bb3460dc6c603b8c467d065e9ecbf756de1be26598c57c526a0ed23e  https://github
 # nothing of it is in the app.
 81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d  https://sdk.lunarg.com/sdk/download/1.4.357.0/windows/vulkansdk-windows-X64-1.4.357.0.exe
 
+# Khronos' OpenCL headers and loader that llama-server's variant for Qualcomm's Adreno graphics on Windows for ARM64
+# is built with (scripts/build-windows.ps1, llama with LLAMA_GPU=opencl): the headers, and the loader for its import
+# library. For the build only: the helper uses the OpenCL.dll of the graphics driver, none is in the app.
+d9e6c48357de5002da11ce45de600e0c3ffe6ab4f628a3b9fe2b38603161658a  https://github.com/KhronosGroup/OpenCL-Headers/archive/refs/tags/v2026.05.29.tar.gz
+48fd0c5181db7cd046f4f731d5955694892e10998d49d09ee0d997e7e04fd939  https://github.com/KhronosGroup/OpenCL-ICD-Loader/archive/refs/tags/v2026.05.29.tar.gz
+
 # A very small model (15 million parameters, 19 MB; the "tinyllamas" stories model, MIT, in the GGUF file that
 # llama.cpp's own tests use) for the test of llama-server on Windows (scripts/build-windows.ps1, test): fetched by
 # that test only, and never in the app.

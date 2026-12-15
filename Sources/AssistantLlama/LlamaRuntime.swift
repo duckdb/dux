@@ -22,7 +22,8 @@
 // $XDG_CACHE_HOME/duckdb-app (~/.cache/duckdb-app).
 //
 // On Windows (`duckdb-ask.exe`, scripts/build-windows.ps1) the same as on Linux, with the
-// places Windows has: the helper is llama-server.exe, a checkout has it in
+// places Windows has: the helper is llama-server.exe (and beside it, when the build has one, a
+// helper for graphics cards: `graphicsChoice`), a checkout has it in
 // build/llama/out/windows-<arm64|x86_64>; the models are in %LOCALAPPDATA%\DuckDB\Models
 // and what is written goes to %LOCALAPPDATA%\DuckDB\Cache. And one more thing beside the
 // program: `extensions`, where the build puts DuckDB's httpfs and fts (on a Mac and on
@@ -96,23 +97,50 @@ public struct LlamaRuntime {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
-    /// The helper that also computes on a graphics card through Vulkan, when the app has one beside the plain
-    /// helper and this computer has Vulkan (its loader, `vulkan-1.dll`, comes with the graphics driver; the helper
-    /// cannot start without it). `DUCKDB_APP_GPU=off` keeps to the plain helper. Without a card it can use, that
-    /// helper computes on the processor as the plain one does.
+    /// The helper that also computes on a graphics card, when the app has one beside the plain helper and this
+    /// computer has what it cannot start without: `llama-server-vulkan.exe` (x64) needs Vulkan's loader,
+    /// `vulkan-1.dll`; `llama-server-opencl.exe` (ARM64, for Qualcomm's Adreno graphics) needs OpenCL's,
+    /// `OpenCL.dll`. Both libraries come with the graphics driver and are looked for where Windows keeps them.
+    /// `DUCKDB_APP_GPU=off` keeps to the plain helper. Without a card it can use, such a helper computes on the
+    /// processor as the plain one does.
     public static let graphicsHelperName = "llama-server-vulkan.exe"
-    static func graphicsHelper(beside helper: URL, environment: [String: String]) -> URL? {
+    public static let openCLHelperName = "llama-server-opencl.exe"
+    /// The helpers for graphics cards a build may have, each with the system's library it needs.
+    static let graphicsHelpers: [(program: String, needs: String)] = [(graphicsHelperName, "vulkan-1.dll"), (openCLHelperName, "OpenCL.dll")]
+
+    /// Which helper for a graphics card is started in the plain one's place, and a line for the helper's log
+    /// when one is there and is not taken: a person who expected the graphics card reads there why not.
+    static func graphicsChoice(beside helper: URL, environment: [String: String],
+                               isThere: (URL) -> Bool = { FileManager.default.isExecutableFile(atPath: $0.path) },
+                               loads: (String) -> UInt32? = systemLibraryError) -> (helper: URL?, note: String?) {
+        var notes: [String] = []
+        for (program, needs) in graphicsHelpers {
+            let other = helper.deletingLastPathComponent().appendingPathComponent(program)
+            guard isThere(other) else { continue }
+            if setting("GPU", environment)?.lowercased() == "off" {
+                notes.append("\(program) is not used: DUCKDB_APP_GPU is off")
+                continue
+            }
+            if let error = loads(needs) {
+                notes.append("\(program) is not used: Windows could not load \(needs) from its system folder (error \(error)\(error == 126 ? ": it is not there" : "")); the graphics driver brings it")
+                continue
+            }
+            return (other, "\(program) is used: \(needs) is in Windows' system folder. Should it not come up, or stop while it works, \(helper.lastPathComponent) takes its place")
+        }
+        return (nil, notes.isEmpty ? nil : notes.joined(separator: "; "))
+    }
+
+    /// Whether a library of the system loads: `nil` when it does, else Windows' error number (126: there is no
+    /// such file). Looked for in the system's folder and nowhere else. Not on Windows: nothing loads.
+    static func systemLibraryError(_ name: String) -> UInt32? {
         #if os(Windows)
-        if setting("GPU", environment)?.lowercased() == "off" { return nil }
-        let other = helper.deletingLastPathComponent().appendingPathComponent(graphicsHelperName)
-        guard FileManager.default.isExecutableFile(atPath: other.path) else { return nil }
-        // (0x800: LOAD_LIBRARY_SEARCH_SYSTEM32. Looked for where Windows keeps it, and nowhere else.)
-        let loader: HMODULE? = "vulkan-1.dll".withCString(encodedAs: UTF16.self) { LoadLibraryExW($0, nil, DWORD(0x800)) }
-        guard let loader else { return nil }
+        // (0x800: LOAD_LIBRARY_SEARCH_SYSTEM32.)
+        let loader: HMODULE? = name.withCString(encodedAs: UTF16.self) { LoadLibraryExW($0, nil, DWORD(0x800)) }
+        guard let loader else { return UInt32(GetLastError()) }
         FreeLibrary(loader)
-        return other
-        #else
         return nil
+        #else
+        return 1
         #endif
     }
 
@@ -261,7 +289,9 @@ public struct LlamaRuntime {
         var configuration = LlamaHelperConfiguration(executable: executable, idleSeconds: idleSeconds,
                                                      stateDirectory: stateDirectory(home: home, environment: environment),
                                                      gpuLayers: gpuLayers(environment: environment), roomyIdleSeconds: roomyIdleSeconds)
-        if let other = graphicsHelper(beside: executable, environment: environment) {
+        let choice = graphicsChoice(beside: executable, environment: environment)
+        configuration.choiceNote = choice.note
+        if let other = choice.helper {
             configuration.plainExecutable = executable
             configuration.executable = other
         }

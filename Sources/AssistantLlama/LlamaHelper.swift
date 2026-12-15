@@ -166,8 +166,11 @@ public struct LlamaHelperConfiguration: Sendable {
     public var roomyIdleSeconds: Double?
     /// The helper that computes on the processor alone, where `executable` is one that also uses a graphics card:
     /// when that one does not come up (a driver it cannot work with), this one is started in its place, and is
-    /// the helper until the app ends.
+    /// the helper until the app ends. The same when that one stops by itself while it works.
     public var plainExecutable: URL?
+    /// Which helper was chosen and why, where the app has more than one (`LlamaRuntime.graphicsChoice`): a line
+    /// for the head of the helper's log.
+    public var choiceNote: String?
     /// How long a helper that is starting may give no sign of itself before it is given up: it neither says that
     /// it is loading the model (its /health) nor writes anything. A helper that says it is loading is waited for,
     /// however long the file takes to come off the disk, up to `loadCeiling`.
@@ -258,6 +261,8 @@ private final class ProcessBox: @unchecked Sendable {
     }
     var isRunning: Bool { lock.withLock { process?.isRunning ?? false } }
     var pid: Int32? { lock.withLock { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } } }
+    /// How the helper ended, when it is still known here and has ended by itself.
+    var endedWith: Int32? { lock.withLock { process.flatMap { $0.isRunning ? nil : $0.terminationStatus } } }
 
     func append(_ text: String) {
         lock.withLock {
@@ -271,15 +276,23 @@ private final class ProcessBox: @unchecked Sendable {
             guard partial.contains(where: \.isNewline) else { return }
             var lines = partial.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
             partial = String((lines.removeLast()).suffix(4_000))
-            for line in lines where kept.count < 60 && LlamaAcceleration.isOfInterest(line) { kept.append(String(line.prefix(600))) }
+            for line in lines where LlamaAcceleration.isOfInterest(line) {
+                // (A graphics backend talks at length; the few lines that decide are kept whatever came before them.)
+                let decides = LlamaAcceleration.decides(line)
+                if decides ? decided < 40 : kept.count - decided < 60 {
+                    kept.append(String(line.prefix(600)))
+                    if decides { decided += 1 }
+                }
+            }
         }
     }
     var logTail: String { lock.withLock { log } }
-    func clearLog() { lock.withLock { log = ""; partial = ""; kept = [] } }
+    func clearLog() { lock.withLock { log = ""; partial = ""; kept = []; decided = 0 } }
     /// The helper's lines about where it computes (`LlamaAcceleration`), since its start.
     var said: [String] { lock.withLock { kept } }
     private var partial = ""
     private var kept: [String] = []
+    private var decided = 0
     /// Who is told where the model computes, when a helper is ready and when it is stopped.
     private var listener: (@Sendable (LlamaAcceleration?) -> Void)?
     func listen(_ handler: (@Sendable (LlamaAcceleration?) -> Void)?) { lock.withLock { listener = handler } }
@@ -408,6 +421,8 @@ public actor LlamaHelper {
     /// The plain helper is used (`plainExecutable`), after the other one failed.
     public private(set) var usesPlain = false
     private var whyPlain = ""
+    /// The same in the words of `LlamaAcceleration.why`, when they are not "did not start".
+    private var plainWords: String?
     private var starting: Task<LlamaEndpoint, Error>?
     private var inFlight = 0
     /// Of those in flight: the ones that wait in `ready` for the others to end, before the model is changed.
@@ -515,12 +530,32 @@ public actor LlamaHelper {
     /// Stops the helper and frees the model's memory. The next `ready` starts it again.
     public func stop() { stopNow() }
 
+    /// The same after an answer broke off: the helper is given a moment to be gone, so that one that ended by
+    /// itself is known for it (the connection of a helper that crashes breaks before its process has ended).
+    public func stopBroken() async {
+        for _ in 0..<25 where box.isRunning { try? await Task.sleep(nanoseconds: 20_000_000) }
+        stopNow()
+    }
+
     /// The same without waiting for the actor: for `Assistant.unload`, which never blocks.
     public nonisolated func stopSoon() { Task { await self.stop() } }
 
     private func stopNow() {
         idle?.cancel()
         idle = nil
+        // A helper that had come up and is gone without the app having stopped it: it crashed, or was ended by
+        // the system or by hand. Said in the log; and when it was the one for the graphics card (a driver's
+        // fault ends it in the middle of an answer), the plain one is the helper from here on.
+        if endpoint != nil, !box.isRunning {
+            let how = box.endedWith.map { Self.ending($0) } ?? ""
+            box.note("the helper stopped by itself\(how)")
+            if let plain = configuration.plainExecutable, !usesPlain {
+                usesPlain = true
+                whyPlain = "came up and then stopped by itself\(how)"
+                plainWords = "the helper for the graphics card stopped while it worked"
+                box.note("it was the helper for the graphics card; \(plain.lastPathComponent) is started in its place from here on")
+            }
+        }
         endpoint = nil
         loaded = nil
         generation += 1
@@ -550,7 +585,7 @@ public actor LlamaHelper {
                     guard let plain = configuration.plainExecutable, !usesPlain, !Task.isCancelled else { throw reason }
                     usesPlain = true
                     box.note("the helper for the graphics card did not come up; \(plain.lastPathComponent) is started in its place")
-                    whyPlain = reason.message
+                    whyPlain = "did not come up (\(reason.message))"
                     lastError = reason
                     continue
                 }
@@ -596,7 +631,13 @@ public actor LlamaHelper {
             if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
         }
         if configuration.gpuLayers == 0 { environment["CUDA_VISIBLE_DEVICES"] = "" }
+        var openCL: [String: String] = [:]
+        if program.lastPathComponent == LlamaRuntime.openCLHelperName {
+            openCL = Self.openCLSettings(of: ProcessInfo.processInfo.environment, stateDirectory: configuration.stateDirectory)
+            environment.merge(openCL) { _, new in new }
+        }
         #else
+        let openCL: [String: String] = [:]
         var environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LLAMA_API_KEY": key]
         if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { environment["TMPDIR"] = tmp }
         #endif
@@ -625,11 +666,13 @@ public actor LlamaHelper {
         let said: [String] = Optional(process.arguments).flatMap { $0 } ?? []
         box.openFile(logFile, header: ["\(ProcessBox.stamp()) starting the model's helper",
                                        "program: \(program.path)"]
-                                      + (usesPlain ? ["the helper for the graphics card did not come up (\(whyPlain)): this is the plain one, which computes on the processor. What the other said is in llama-server.previous.log"] : [])
+                                      + (configuration.choiceNote.map { ["helpers: \($0)"] } ?? [])
+                                      + (usesPlain ? ["the helper for the graphics card \(whyPlain): this is the plain one, which computes on the processor. What the other said is in llama-server.previous.log"] : [])
                                       + [
                                        "model: \(model.path) (\(ByteText.size(size)))",
                                        "arguments: \(said.joined(separator: " "))",
-                                       "processors: \(ProcessInfo.processInfo.activeProcessorCount), memory: \(ByteText.size(Int64(ProcessInfo.processInfo.physicalMemory)))"])
+                                       "processors: \(ProcessInfo.processInfo.activeProcessorCount), memory: \(ByteText.size(Int64(ProcessInfo.processInfo.physicalMemory)))"]
+                                      + (openCL.isEmpty ? [] : ["OpenCL settings: " + openCL.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")]))
         #if os(Windows)
         process.output = { data in box.append(String(decoding: data, as: UTF8.self)) }
         #else
@@ -730,7 +773,8 @@ public actor LlamaHelper {
         #if canImport(Darwin)
         forGraphics = configuration.gpuLayers != 0
         #endif
-        let found = LlamaAcceleration.read(box.said, forGraphics: forGraphics, fellBack: usesPlain)
+        var found = LlamaAcceleration.read(box.said, forGraphics: forGraphics, fellBack: usesPlain)
+        if usesPlain, let plainWords { found.why = plainWords }
         acceleration = found
         box.note("the model \(found.words)")
         if forGraphics, !found.usesGraphics {
@@ -738,6 +782,19 @@ public actor LlamaHelper {
         }
         box.tell(found)
         return endpoint
+    }
+
+    /// What the helper for OpenCL is given of the environment beside the rest. Where it keeps the programs it
+    /// compiled for the graphics processor, so that the next start does not compile them again: among the app's
+    /// own files (by itself it makes a folder of its own beside the app's). And every switch of llama.cpp's OpenCL
+    /// backend that the app itself was started with (`GGML_OPENCL_…`: the workarounds its documentation names for
+    /// a driver that computes wrongly, its device and platform), so that one can be tried without another build.
+    static func openCLSettings(of environment: [String: String], stateDirectory: URL?) -> [String: String] {
+        var settings = environment.filter { $0.key.hasPrefix("GGML_OPENCL_") && !$0.value.isEmpty }
+        if settings["GGML_OPENCL_KERNEL_CACHE_DIR"] == nil, let stateDirectory {
+            settings["GGML_OPENCL_KERNEL_CACHE_DIR"] = stateDirectory.appendingPathComponent("opencl-kernels", isDirectory: true).path
+        }
+        return settings
     }
 
     private static func seconds(since began: Date) -> String { String(format: "%.1f s", Date().timeIntervalSince(began)) }

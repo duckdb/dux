@@ -1237,7 +1237,8 @@ own). The calls into Windows itself (`import WinSDK`) are only compiled on Windo
   (`OperatorTree.deepest`): a thread has 1 MB of stack there.
 - *A GPU for the helper*: `LLAMA_GPU=vulkan` (x64) builds a second helper for graphics cards
   (docs/WINDOWS.md); it has run on a machine without a card, where it computes on the
-  processor. `LLAMA_GPU=cuda` is written and has not been run.
+  processor. `LLAMA_GPU=opencl` (ARM64) builds one for Qualcomm's Adreno graphics; it is built
+  on an x64 machine and has not run anywhere. `LLAMA_GPU=cuda` is written and has not been run.
 
 **The build** (`scripts/build-windows.ps1`, Windows PowerShell 5.1; the head of the script
 has the steps, the environment variables and what must be on the machine):
@@ -1255,7 +1256,7 @@ else is for the account: Swift installs into `%LocalAppData%\Programs\Swift`, an
 stays under `build\`. Git is needed for the documentation pack (`docs`), which is cut from
 the documentation's sources at the commit pinned in `scripts/build-docs-pack.sh` and comes
 out as the Mac's does. The helper is built for the processor only unless `LLAMA_GPU` says
-otherwise (`vulkan`: a second helper for graphics cards beside it).
+otherwise (`vulkan` on x64, `opencl` on ARM64: a second helper for graphics cards beside it).
 
 `build\windows\duckdb-ask\` then holds `duckdb-ask.exe`, `duckdb.dll`, `llama-server.exe`,
 `extensions\`, `Assistant\` and the libraries the programs need that are not Windows' own:

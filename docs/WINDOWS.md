@@ -653,7 +653,9 @@ How the helper is started, and what the log says about it:
   plain words (`the model runs on NVIDIA GeForce RTX 4050 Laptop GPU, 25 of 33 layers`, or
   `the model runs on the processor (AVX2)`) and shows the same behind "In use" in Settings, Models. A helper
   for a graphics card that computes on the processor says why (no card it can use, none of the layers went
-  there, or it did not start), and the helper's lines about it follow in the log.
+  there, it did not start, or it stopped while it worked), and the helper's lines about it follow in the log.
+- *Which helper*, where the app has two: the log's line `helpers:` says which one was chosen and why, or why
+  the one for graphics cards was not (its library of Windows did not load, with Windows' error number).
 - *A model that the memory has room for three times* stays loaded for half an hour after the last question,
   others for five minutes: loading a model and reading the first prompt again are the slow part without a
   graphics card.
@@ -672,6 +674,32 @@ memory and puts there what fits beside the context, leaving a gigabyte free, and
 computes on the processor. With a discrete card and one in the processor, llama.cpp takes the discrete one.
 A machine without a card that Vulkan can use computes on the processor with this helper as with the plain
 one; `build-windows.ps1 test-helper` runs both where it can and prints what each said.
+
+**The helper for Adreno graphics** (ARM64, `LLAMA_GPU=opencl` when the helper is built): the same for the
+graphics processor of Qualcomm's Snapdragon X, which llama.cpp computes on through OpenCL
+(`docs/backend/OPENCL.md` of llama.cpp: Windows 11 on ARM64 with the Adreno X1-85 is among what it is made
+for, and the models' Q4_K weights among what it computes). A second program, `llama-server-opencl.exe`, beside
+the plain one, built with the same compiler and switches and `-DGGML_OPENCL=ON`. The build downloads Khronos'
+OpenCL headers and loader at the tag that `scripts/build-inputs.lock` pins, builds the loader for its import
+library, and needs Python 3 (llama.cpp puts its OpenCL kernels into the program with it; the Swift toolchain's
+installer brings one). The helper needs Windows' `OpenCL.dll`, which Qualcomm's graphics driver brings: it is
+never in the app, and the build fails if the helper would need any other library. Qualcomm's library of
+ready-made kernels is left out (`-DGGML_OPENCL_USE_ADRENO_BIN_KERNELS=OFF`): it is for the X2 processors and
+has a licence of its own. The kernels are compiled by the driver when the helper first starts, which takes a
+while once; the helper keeps them in `%LOCALAPPDATA%\DuckDB\Cache\Assistant\opencl-kernels`.
+
+The app starts this helper only where `OpenCL.dll` loads from `System32`, with `-ngl auto` as above (OpenCL
+does not say how much memory is free: llama.cpp takes what the driver gives as the whole, less a gigabyte).
+The plain helper takes its place, for as long as the app runs, when this one does not come up and when it
+stops by itself while it works: llama.cpp ends the program on any error the driver reports. The log says
+which of the two happened and with which exit code, and `llama-server.previous.log` has what the helper for
+graphics said last. A computer whose OpenCL is not an Adreno's (another maker's, or Windows' own OpenCL over
+Direct3D) computes on the processor with this helper, and the log says which device was turned down.
+`DUCKDB_APP_GPU=off` keeps to the plain helper. The switches of llama.cpp's OpenCL backend that the app was
+started with (`GGML_OPENCL_…`, for instance `GGML_OPENCL_ADRENO_E17_QUIRKS=1`, which its documentation names
+for a driver whose answers are wrong) are handed on to this helper, and the log's line `OpenCL settings:` lists
+them. Nothing here has run on an Adreno yet: the build machine is x64
+and builds this helper for ARM64 without being able to start it, and the hosted ARM64 machines have no Adreno.
 
 A signed run has four jobs after the tests. `plan` says what the run makes and, for a tag, stops unless the
 tag is `v` + `APP_VERSION` of `release/release.env`, `Windows/DUX/DUX.csproj` has the same `<Version>`, the
