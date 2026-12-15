@@ -20,7 +20,8 @@ import Workbench
 
 @MainActor
 public final class AppEnvironment {
-    public static let name = "DUX"
+    /// What the program calls itself on screen: the name it is started by, in lower case.
+    public static let name = "dux"
     /// The version of the Mac app whose windows these are.
     public nonisolated static let version = "0.3.0"
 

@@ -59,7 +59,8 @@ extension TerminalInterfaceTests {
         let (tui, environment) = try make()
         tui.present(AboutPanel(environment: environment))
         let text = frame(tui)
-        #expect(text.contains("DUX"))
+        #expect(text.contains("dux"))
+        #expect(!text.contains("DUX"))
         #expect(text.contains("Version \(AppEnvironment.version)"))
         #expect(text.contains("Everything runs on this computer. No telemetry."))
         #expect(text.contains("terminal interface of the Mac app"))
@@ -74,7 +75,7 @@ extension TerminalInterfaceTests {
         let panel = HelpPanel(environment: environment)
         tui.present(panel)
         var text = frame(tui)
-        #expect(text.contains("DUX Help"))
+        #expect(text.contains("dux Help"))
         for topic in HelpTopic.allCases { #expect(text.contains(topic.title)) }
         #expect(text.contains("Three ways to work"))
         send(tui, KeyEvent(.down))
@@ -96,6 +97,7 @@ extension TerminalInterfaceTests {
             #expect(others.isEmpty, "\(topic.rawValue): \(others)")
             #expect(!document.plainText.contains("{{"), "\(topic.rawValue) has an unfilled brace")
             #expect(!document.plainText.contains("⌘"), "\(topic.rawValue) names a key of the Mac")
+            #expect(!document.plainText.contains("DUX"), "\(topic.rawValue) writes the name as the Mac app does")
         }
     }
 

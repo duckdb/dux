@@ -56,7 +56,7 @@ extension TerminalInterfaceTests {
         @Test func theWindowHasItsMenusItsToolbarAndTheKeysAtTheBottom() async throws {
             let (tui, app) = try await make()
             let frame = tui.makeFrame().text
-            #expect(frame.contains("DUX  File  Edit  Query  View  DuckDB  Window  Help"))
+            #expect(frame.contains("dux  File  Edit  Query  View  DuckDB  Window  Help"))
             #expect(frame.contains("Scratch 1"))
             #expect(frame.contains("SQL  Terminal"))
             #expect(frame.contains("Ctrl+R Run"))

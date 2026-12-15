@@ -14,7 +14,7 @@ public enum DuxMain {
     static let usage = """
     usage: dux [file ...] [--light | --dark] [--colors 256] [--no-state]
 
-    DUX, the DuckDB User eXperience, in a terminal: ask questions about your data in plain
+    dux, the DuckDB User eXperience, in a terminal: ask questions about your data in plain
     language, write SQL in an editor that shows results as you type, or use the DuckDB
     command line client. Files named on the command line are opened: a DuckDB database in a
     window of its own, a .sql file as a query tab, data files and folders as something to ask about.

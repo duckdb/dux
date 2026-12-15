@@ -33,9 +33,11 @@ enum HelpFacts {
         return HelpMenu(items: items)
     }
 
-    /// The Mac's key names as this program's: what the pages' own tables of keys write.
+    /// The Mac's key names as this program's: what the pages' own tables of keys write. And the
+    /// Mac app's name as this program's, where a page spells it out (in the menu's name, in a
+    /// command's and in the words of the window: "DUX > Settings…").
     static func terminalKeys(_ text: String) -> String {
-        var out = KeyWords.forTerminal(text)
+        var out = KeyWords.forTerminal(text).replacingOccurrences(of: "DUX", with: AppEnvironment.name)
         for (mark, word) in [("⌃", "Ctrl+"), ("⌥", "Alt+"), ("⇧", "Shift+"), ("⌘", "Ctrl+"), ("↩", "Return")] {
             out = out.replacingOccurrences(of: mark, with: word)
         }

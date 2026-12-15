@@ -1219,7 +1219,7 @@ Mac's help does. The ones that differ from "⌘ is Ctrl":
 | ⌃Tab, ⌃⇧Tab (tabs) | Ctrl+PgDn, Ctrl+PgUp |
 | ⌘1, ⌘2 and the switch in the toolbar | F2 Ask, F3 SQL, F4 Terminal |
 | the menu bar | F10 (then arrows, letters, Return), or the mouse |
-| ⌘? Help, ⌘, Settings | F1; DUX > Settings… |
+| ⌘? Help, ⌘, Settings | F1; dux > Settings… |
 | a click into another part of the window | F6, or the click |
 
 In the Terminal mode every key is the client's, except F1 to F4 and F8 to F10 (F9 opens the
@@ -1253,8 +1253,9 @@ is left alone.
 - the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
   the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
   is Ctrl+W to most terminals, which closes a tab);
-- the help's pages are the Mac app's as they are: they say "this Mac" and "DUX for the Mac"
-  on Linux too (the keys in them are put into the terminal's);
+- the help's pages are the Mac app's as they are: they say "this Mac" and "dux for the Mac"
+  on Linux too (the keys in them are put into the terminal's, and the app's name is written
+  as the program's, `dux`);
 - which windows were open is kept as a list of paths (`TerminalOpenWindows`), not as the
   Mac's session store: a scratch database comes back empty;
 - the Terminal mode's client gets no mouse reports, and there is no Find in what it printed;
