@@ -348,7 +348,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
                 })
             Timeline.note("program: started")
         } catch {
-            NSLog("DUX: %@", error.localizedDescription)
+            NSLog("dux: %@", error.localizedDescription)
             show(message: SessionEnd.startFailureMessage(executable: executable, reason: error.localizedDescription))
         }
     }
@@ -380,7 +380,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         case .closeWindow:
             window.close()
         case .keepWindow(let message):
-            NSLog("DUX: %@", message)
+            NSLog("dux: %@", message)
             show(message: message)
         }
     }
@@ -444,7 +444,8 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
     /// Tests only (DUCKDB_APP_TEST_INPUT): each line is typed, a line later than the one
     /// before. Some lines are not typed: "!snapshot <file>" draws the window into that PNG
     /// file, "!snapshot-sheet <file>" the sheet on it (the question before closing),
-    /// "!snapshot-settings <file>" the Settings window if it is open, and "!menu
+    /// "!snapshot-settings <file>" the Settings window if it is open,
+    /// "!snapshot-about <file>" the About panel if it is open, and "!menu
     /// <title>" chooses the menu item of that title (New Window, Close, Bigger, Clear,
     /// Settings…, Dark, ...), as a click on it would.
     private func typeTestInput() {
@@ -452,7 +453,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         for (index, line) in testInput.enumerated() {
             // (Not weak: the lines that are commands go on when this window has been closed;
             // the tests of tabs close it on the way. And timers, not blocks on the main queue:
-            // a line that puts up an alert, "!menu Quit DUX", does not return until the
+            // a line that puts up an alert, "!menu Quit dux", does not return until the
             // alert is answered, and the main queue runs nothing else until it has.)
             let timer = Timer(timeInterval: delay * Double(index + 1), repeats: false) { [self] _ in MainActor.assumeIsolated {
                 guard !self.closed || line.hasPrefix("!") else { return }
@@ -506,6 +507,11 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
                 } else if line.hasPrefix("!snapshot-settings ") {
                     if let settingsWindow = NSApp.windows.first(where: { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }) {
                         Self.snapshot(settingsWindow, to: String(line.dropFirst("!snapshot-settings ".count)))
+                    }
+                } else if line.hasPrefix("!snapshot-about ") {
+                    // (The system's About panel: the one visible panel of the app that is neither a sheet nor a window of its own.)
+                    if let about = NSApp.windows.first(where: { $0.isVisible && type(of: $0) == NSPanel.self && !$0.isSheet && $0.identifier != SettingsWindowController.windowIdentifier }) {
+                        Self.snapshot(about, to: String(line.dropFirst("!snapshot-about ".count)))
                     }
                 } else if line.hasPrefix("!menu ") {
                     self.chooseMenuItem(titled: String(line.dropFirst("!menu ".count)), in: NSApp.mainMenu)
@@ -635,7 +641,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         do {
             try image?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         } catch {
-            NSLog("DUX: could not write %@: %@", path, error.localizedDescription)
+            NSLog("dux: could not write %@: %@", path, error.localizedDescription)
         }
     }
 

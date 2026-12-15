@@ -113,7 +113,7 @@ STATE="$(release_state)"
 if [ -z "$STATE" ]; then
   # --verify-tag: never make the tag here; a release belongs to a tag that was pushed.
   if gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag --latest=false \
-       --title "DUX $VERSION" --notes-file "$NOTES"; then
+       --title "dux $VERSION" --notes-file "$NOTES"; then
     echo "made the release"
   else
     echo "making the release failed; looking whether it is there now (made by another job)"

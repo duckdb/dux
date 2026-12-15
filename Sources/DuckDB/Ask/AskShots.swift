@@ -720,6 +720,17 @@ enum AskShots {
                 try Shots.capture(controller.window, "ask-follow-up" + suffix, in: options)
                 await close(controller)
             }
+            if wants("load") {
+                // The load bars in the line under the input, as while the model answers (the readings are made up: LoadShots.swift).
+                let controller = try await window(environment, assistant: ready())
+                _ = try await ask(controller, "What is our revenue by country?")
+                guard let bars = controller.surfaces.ask?.loadBars, bars.window != nil, !bars.isHiddenOrHasHiddenAncestor else { throw Shots.Failure(description: "the line under the Ask input has no load bars") }
+                let model = Shots.load(endingIn: .answering)
+                bars.show(model.reading, history: model.history)
+                await Shots.pause(0.6)
+                try Shots.capture(controller.window, "ask-load" + suffix, in: options)
+                await close(controller)
+            }
             if wants("chart") {
                 // A result's "Chart" switch: the rows as a chart above their table, kept with the conversation.
                 let controller = try await window(environment, assistant: ready())

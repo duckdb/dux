@@ -1,6 +1,13 @@
 // Builds the app's map file from Natural Earth's shapefiles (ThirdParty/natural-earth has
 // which files, their version and their licence; scripts/build-map-data.sh fetches them,
-// checks them and calls this).
+// checks them and calls this, and scripts/build-windows.ps1 does the same on Windows).
+// Foundation only, so that the file is made wherever the app is built: `dux-map-build` is
+// this as a program, and `geometry-check build-map` on a Mac is the same code.
+//
+// The same input gives the same file, byte for byte, on a Mac (arm64) and on Windows (x64),
+// where it has been built: nothing here or in the writer depends on the order of a dictionary
+// or on the machine's arithmetic beyond IEEE addition, multiplication, division and rounding.
+// scripts/build-map-data.sh pins the file's sum, and both builds hold what they made against it.
 //
 // What goes in, all from the 1:10m set, so that every level of the pyramid is the same
 // outline at another fineness and nothing jumps when the level changes:
@@ -20,28 +27,34 @@
 import Foundation
 import Geometry
 
-enum BuildMap {
-    static let layers = ["ne_10m_admin_0_countries", "ne_10m_admin_1_states_provinces_lines", "ne_10m_admin_1_states_provinces",
+/// What the program was not given.
+public struct BuildMapUsage: Error, CustomStringConvertible {
+    public var description: String
+}
+
+public enum BuildMap {
+    public static let layers = ["ne_10m_admin_0_countries", "ne_10m_admin_1_states_provinces_lines", "ne_10m_admin_1_states_provinces",
                          "ne_10m_admin_2_counties", "ne_10m_lakes", "ne_10m_rivers_lake_centerlines", "ne_10m_populated_places_simple"]
 
     /// Which parts of the source go in, to say what each costs.
-    struct Parts: OptionSet {
-        let rawValue: Int
-        static let countries = Parts(rawValue: 1)
-        static let states = Parts(rawValue: 2)
-        static let counties = Parts(rawValue: 4)
-        static let water = Parts(rawValue: 8)
-        static let places = Parts(rawValue: 16)
-        static let all: Parts = [.countries, .states, .counties, .water, .places]
+    public struct Parts: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let countries = Parts(rawValue: 1)
+        public static let states = Parts(rawValue: 2)
+        public static let counties = Parts(rawValue: 4)
+        public static let water = Parts(rawValue: 8)
+        public static let places = Parts(rawValue: 16)
+        public static let all: Parts = [.countries, .states, .counties, .water, .places]
     }
 
-    static func level(zoom: Double?, least: Int = 0, levels: Int) -> Int {
+    public static func level(zoom: Double?, least: Int = 0, levels: Int) -> Int {
         guard let zoom else { return least }
         return max(least, min(levels - 1, Int((zoom - 2.3).rounded(.up))))
     }
 
     /// Outer rings (clockwise in a shapefile) each begin a polygon; the rings after one are its holes.
-    static func polygons(_ parts: [[GeoPoint]]) -> [GeoPolygon] {
+    public static func polygons(_ parts: [[GeoPoint]]) -> [GeoPolygon] {
         var out: [GeoPolygon] = []
         for ring in parts where ring.count >= 4 {
             var twiceArea = 0.0
@@ -51,7 +64,7 @@ enum BuildMap {
         return out
     }
 
-    static func source(from folder: URL, parts: Parts = .all, levels: Int, countryNames prefix: String = "ne_10m") throws -> MapSource {
+    public static func source(from folder: URL, parts: Parts = .all, levels: Int, countryNames prefix: String = "ne_10m") throws -> MapSource {
         var source = MapSource()
         func name(_ layer: String) -> String { prefix + layer }
         if parts.contains(.countries) {
@@ -107,9 +120,9 @@ enum BuildMap {
 
     static func megabytes(_ bytes: Int) -> String { String(format: "%.2f MB", Double(bytes) / 1_048_576) }
 
-    /// `build-map <natural-earth-folder> <out> [--info <text>] [--report]`
-    static func run(_ arguments: [String]) throws {
-        guard arguments.count >= 2 else { fail("usage: geometry-check build-map <folder of unpacked Natural Earth archives> <out.duxmap> [--info <text>] [--report]") }
+    /// `<natural-earth-folder> <out> [--info <text>] [--report]`; `program` is what the usage line calls it.
+    public static func run(_ arguments: [String], program: String) throws {
+        guard arguments.count >= 2 else { throw BuildMapUsage(description: "usage: \(program) <folder of unpacked Natural Earth archives> <out.duxmap> [--info <text>] [--report]") }
         let folder = URL(fileURLWithPath: arguments[0])
         let writer = MapFileWriter()
         var source = try source(from: folder, levels: 8)

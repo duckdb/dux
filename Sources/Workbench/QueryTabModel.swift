@@ -250,6 +250,9 @@ public final class QueryTabModel {
     /// The tab's session is inside a transaction the person opened.
     public var isInTransaction: Bool { session?.isInTransaction ?? false }
     public var text: String { didSet { if text != oldValue { editedSinceRun = true; consentDeclined = false; onChange?(.text) } } }
+    /// What is shown is the run of the text as it is now: nothing was typed since. What the preview has to say
+    /// about the text (that such a statement is not previewed) is beside the point then.
+    public var showsTheRunOfItsText: Bool { shown == .run && !editedSinceRun }
     /// The text was changed after the last explicit run started. Until it is, a preview does not
     /// take the place of the run's result: it would show the first rows of the same statement.
     private var editedSinceRun = true

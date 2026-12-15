@@ -2,7 +2,7 @@
 # Stamps the version into a built app bundle, before signing. The one place that decides what
 # the bundle says its version is.
 #
-#   set-version.sh <DUX.app> <app version X.Y.Z> <app build N>
+#   set-version.sh <dux.app> <app version X.Y.Z> <app build N>
 #
 #   CFBundleShortVersionString = X.Y.Z   what people see: the app's own version (APP_VERSION)
 #   CFBundleVersion            = N       what Sparkle compares with the feed's sparkle:version

@@ -41,7 +41,7 @@ public static class Program
     private static readonly string Hash = new('a', 64);
 
     private static FeedInstaller Installer(string architecture, string version = "0.2.1", string? file = null, string? url = null) =>
-        new(architecture, file ?? $"DUX-{version}-windows-{architecture}.msi", url ?? Base.Replace("0.2.1", version) + (file ?? $"DUX-{version}-windows-{architecture}.msi"), 1000, Hash, "");
+        new(architecture, file ?? $"dux-{version}-windows-{architecture}.msi", url ?? Base.Replace("0.2.1", version) + (file ?? $"dux-{version}-windows-{architecture}.msi"), 1000, Hash, "");
 
     private static string Payload(string version = "0.2.1", int build = 7, params FeedInstaller[] installers) =>
         FeedWriter.Payload(version, build, "v" + version, "What is new.\n- One thing\n- Another", installers.Length > 0 ? installers : new[] { Installer("x64", version), Installer("arm64", version) });
@@ -62,7 +62,7 @@ public static class Program
         {
             var answer = UpdateFeed.Answer(release, Installed, architecture, Feed);
             Check(answer.Kind == UpdateAnswerKind.Newer, $"newer for {architecture}");
-            Check(answer.Installer?.File == $"DUX-0.2.1-windows-{architecture}.msi" && answer.Installer.Url.AbsoluteUri == Base + answer.Installer.File, $"the installer for {architecture} is the one for {architecture}");
+            Check(answer.Installer?.File == $"dux-0.2.1-windows-{architecture}.msi" && answer.Installer.Url.AbsoluteUri == Base + answer.Installer.File, $"the installer for {architecture} is the one for {architecture}");
             Check(answer.Installer?.Size == 1000 && answer.Installer.Sha256 == Hash, "size and checksum are read");
         }
         Check(release.Name(Installed) == "0.2.1", "a new version is named by its version");
@@ -152,19 +152,19 @@ public static class Program
         Check(UpdateFeed.Answer(armOnly, Installed, "x64", Feed).Kind == UpdateAnswerKind.NotForThisComputer, "arm64 alone is nothing for x64");
         Check(UpdateFeed.Answer(armOnly, Installed, "arm64", Feed).Kind == UpdateAnswerKind.Newer, "and is an update for arm64");
         // The installer for ARM filed under x64 (and the other way round) is refused, signed or not.
-        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "DUX-0.2.1-windows-arm64.msi"))), Keys), "the arm64 installer under x64");
-        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("arm64", file: "DUX-0.2.1-windows-x64.msi"))), Keys), "the x64 installer under arm64");
+        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "dux-0.2.1-windows-arm64.msi"))), Keys), "the arm64 installer under x64");
+        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("arm64", file: "dux-0.2.1-windows-x64.msi"))), Keys), "the x64 installer under arm64");
         // A right name with an address that leads to another file.
-        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: Base + "DUX-0.2.1-windows-arm64.msi"))), Keys), "an address of the other installer");
-        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "DUX-0.2.0-windows-x64.msi"))), Keys), "another version's installer");
-        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "setup.exe"))), Keys), "a file that is no installer of DUX");
+        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: Base + "dux-0.2.1-windows-arm64.msi"))), Keys), "an address of the other installer");
+        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "dux-0.2.0-windows-x64.msi"))), Keys), "another version's installer");
+        Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", file: "setup.exe"))), Keys), "a file that is no installer of dux");
     }
 
     private static void OnlyHttpsIsFetched()
     {
-        var plain = UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: "http://example.org/DUX-0.2.1-windows-x64.msi"))), Keys);
+        var plain = UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: "http://example.org/dux-0.2.1-windows-x64.msi"))), Keys);
         Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Answer(plain, Installed, "x64", Feed), "an installer over http");
-        var local = UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: "http://127.0.0.1:8000/DUX-0.2.1-windows-x64.msi"))), Keys);
+        var local = UpdateFeed.Read(Signed(Payload("0.2.1", 7, Installer("x64", url: "http://127.0.0.1:8000/dux-0.2.1-windows-x64.msi"))), Keys);
         Refused(UpdateRefusal.WrongInstaller, () => UpdateFeed.Answer(local, Installed, "x64", Feed), "an installer from this computer, for an app whose feed is not");
         Check(UpdateFeed.Answer(local, Installed, "x64", new Uri("http://127.0.0.1:8000/" + UpdateFeed.FileName)).Kind == UpdateAnswerKind.Newer, "a build that asks this computer for its feed fetches from it");
         Check(UpdateFeed.Address("https://example.org/feed.json") != null && UpdateFeed.Address("http://127.0.0.1:9/feed.json") != null, "https and this computer are feed addresses");
@@ -205,7 +205,7 @@ public static class Program
     {
         var bytes = new byte[300_000];
         new Random(7).NextBytes(bytes);
-        var name = $"DUX-{version}-windows-x64.msi";
+        var name = $"dux-{version}-windows-x64.msi";
         File.WriteAllBytes(Path.Combine(served, name), bytes);
         var installer = new FeedInstaller("x64", name, $"http://127.0.0.1:{server.Port}/{name}", bytes.Length, FeedWriter.Sha256Of(Path.Combine(served, name)), "");
         File.WriteAllBytes(Path.Combine(served, UpdateFeed.FileName), Signed(FeedWriter.Payload(version, build, "v" + version, "Notes.", new[] { installer })));
@@ -302,7 +302,7 @@ public static class Program
             Check(server.Requests.Count == 2, "one request for the feed and one for the installer");
             foreach (var request in server.Requests)
             {
-                Check(request[0] == $"GET /{UpdateFeed.FileName} HTTP/1.1" || request[0] == "GET /DUX-0.2.1-windows-x64.msi HTTP/1.1", $"a plain request for the file: {request[0]}");
+                Check(request[0] == $"GET /{UpdateFeed.FileName} HTTP/1.1" || request[0] == "GET /dux-0.2.1-windows-x64.msi HTTP/1.1", $"a plain request for the file: {request[0]}");
                 var headers = request.Skip(1).Select(line => line.Split(':', 2)).ToDictionary(pair => pair[0].Trim().ToLowerInvariant(), pair => pair[1].Trim());
                 Check(headers.Keys.OrderBy(k => k).SequenceEqual(new[] { "host", "user-agent" }), $"the request's headers are the host and who asks: {string.Join(", ", headers.Keys)}");
                 Check(headers.GetValueOrDefault("user-agent") == "dux/0.2.0", $"who asks is the app and its version: {headers.GetValueOrDefault("user-agent")}");

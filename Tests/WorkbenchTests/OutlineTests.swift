@@ -1,4 +1,4 @@
-// What a window that is not made of the Mac's views shows (DUX for Windows): the conversation, the sidebar and
+// What a window that is not made of the Mac's views shows (dux for Windows): the conversation, the sidebar and
 // the summary of a table as plain values (AskOutline, SidebarOutline, SummaryOutline), with the Mac views' rules
 // and words. Against the scripted assistant, on the mock engine.
 import Assistant
@@ -20,7 +20,7 @@ private func scripted(_ model: DatabaseWindowModel, _ script: MockScript) -> Ask
 
 @MainActor
 private func outline(_ ask: AskConversationModel) -> [String: Any] {
-    AskOutline.conversation(ask, chips: AskChipDetails(), appName: "DUX") { slot in ["key": "k", "rowCount": slot.current.rowCount] }
+    AskOutline.conversation(ask, chips: AskChipDetails(), appName: "dux") { slot in ["key": "k", "rowCount": slot.current.rowCount] }
 }
 
 private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
@@ -115,11 +115,11 @@ private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] 
     @Test func whatWaitsIsHeadedAsOnTheMac() async throws {
         let (_, window) = try await mockWindow()
         let ask = scripted(window, MockScript([.wait(0.3), .say("Done.")]))
-        #expect(AskOutline.queue(of: ask, appName: "DUX") == nil)
+        #expect(AskOutline.queue(of: ask, appName: "dux") == nil)
         ask.ask("first")
         ask.ask("and then by month")
         var queue = try #require(outline(ask)["queue"] as? [String: Any])
-        #expect(queue["title"] as? String == "Next, when DUX is ready" && queue["held"] as? Bool == false)
+        #expect(queue["title"] as? String == "Next, when dux is ready" && queue["held"] as? Bool == false)
         #expect(list(queue["items"]).map { $0["words"] as? String } == ["and then by month"])
         // Stop sends nothing: the queue is held until the person sends it.
         ask.cancel()

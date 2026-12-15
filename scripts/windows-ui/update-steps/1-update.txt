@@ -15,7 +15,7 @@ sleep 800
 absent Update.Text
 # By hand: Check for Updates… offers a skipped version all the same.
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 clickat Update.Check
 wait Update.Text 30 build {new}\) is available
 size 1200 800
@@ -41,13 +41,13 @@ size 780 560
 mode SQL
 wait Sql.Editor 30 .*
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 wait Update.Version 10 \(build {new}\)$
 key Escape
 key Escape
 # Asked again, the new version says that it is the newest.
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 clickat Update.Check
 wait Update.Text 30 is the newest version there is
 size 1200 800
@@ -59,25 +59,25 @@ size 780 560
 clickat CloseButton
 # The checks can be switched off, and on again.
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 toggled Update.Automatic on
 screenshot update-menu
 clickat Update.Automatic
 sleep 800
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 toggled Update.Automatic off
 key Escape
 key Escape
 theme dark
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 screenshot update-menu-dark
 clickat Update.Automatic
 theme light
 sleep 800
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 toggled Update.Automatic on
 key Escape
 key Escape

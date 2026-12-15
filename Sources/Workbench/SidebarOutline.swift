@@ -1,4 +1,4 @@
-// The sidebar and the summary of a table as a window shows them that is not made of the Mac's views (DUX for
+// The sidebar and the summary of a table as a window shows them that is not made of the Mac's views (dux for
 // Windows): the catalog's tree (CatalogTree) with what is open in it, each row's words, its menu and what each
 // item of the menu does, and the summary's parts, as plain values that go through the core's interface as JSON.
 // The rules are the ones of the Mac's sidebar (Sources/DuckDB/Window/SidebarViewController.swift): what is open

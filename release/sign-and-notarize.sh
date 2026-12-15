@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Signs DUX.app with a Developer ID Application identity (release/sign-app.sh: inside-out,
+# Signs dux.app with a Developer ID Application identity (release/sign-app.sh: inside-out,
 # hardened runtime, secure timestamp), notarizes it, staples the ticket, verifies, and writes
 # the archive Sparkle downloads.
 #
-#   sign-and-notarize.sh <DUX.app> <output.zip>
+#   sign-and-notarize.sh <dux.app> <output.zip>
 #
 # Environment:
 #   CODESIGN_IDENTITY     required. "Developer ID Application: Name (TEAMID)" for a release.

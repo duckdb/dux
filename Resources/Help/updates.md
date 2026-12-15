@@ -4,11 +4,11 @@
 
 ## Looking now {#check}
 
-{{menu:DUX > Check for Updates…}} looks at once. So does {{setting:General > Check Now}} in Settings.
+{{menu:dux > Check for Updates…}} looks at once. So does {{setting:General > Check Now}} in Settings.
 
 ## Switching the checks off {#off}
 
-Untick {{setting:General > Check for updates automatically}} in Settings. {{menu:DUX > Check for Updates…}} still works.
+Untick {{setting:General > Check for updates automatically}} in Settings. {{menu:dux > Check for Updates…}} still works.
 
 ## From the command line {#shell}
 

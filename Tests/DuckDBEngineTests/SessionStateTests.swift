@@ -8,7 +8,7 @@ import DuckDBEngineMock
 /// DuckDB's command line client as the app bundles it (the fetched one, before the app is built).
 func commandLineClient() -> URL? {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let bundled = root.appendingPathComponent("build/DUX.app/Contents/Helpers/duckdb")
+    let bundled = root.appendingPathComponent("build/dux.app/Contents/Helpers/duckdb")
     if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }
     let versions = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("build/duckdb"), includingPropertiesForKeys: nil)) ?? []
     return versions.map { $0.appendingPathComponent("duckdb") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }

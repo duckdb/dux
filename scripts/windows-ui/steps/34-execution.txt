@@ -1,0 +1,70 @@
+# The Execution side of a result: how the statement ran. The operators as boxes in a tree, the list of where the
+# time went, the size of the tree, the copy as text, and what stands there for a statement without a trace.
+size 1200 800
+mode SQL
+wait Sql.Show.Results 10 Results
+set Sql.Editor SELECT a.i % 7 AS k, count(*) AS n, sum(d.i) AS total FROM range(2000000) a(i) JOIN range(2000000) b(i) ON a.i = b.i JOIN range(1000) c(i) ON b.i % 1000 = c.i JOIN range(50) d(i) ON c.i % 50 = d.i GROUP BY ALL ORDER BY k;
+click Sql.Run
+wait Sql.Status 60 ^Run · 7 rows · 3 columns
+wait Sql.Results.Latest 5 ^Latest result
+is Sql.Show.Results on
+# The switch at the head of the result, with a real click: the rows give way to the picture of the run.
+clickat Sql.Show.Execution
+is Sql.Show.Execution on
+wait Sql.Execution.Title 10 ^Execution of the run\. Total time: .* Result rows: 7
+# (The Column Explorer is beside the rows only, as on the Mac.)
+gone Sql.Explorer.Title 5
+wait Sql.Execution.Box.4 10 GROUP_BY, .* 7 rows
+wait Sql.Execution.Box.6 5 ^HASH_JOIN, .*%\), 2,000,000 rows
+wait Sql.Execution.TimeTitle 5 Where the time went
+wait Sql.Execution.Time.0 5 ^Hash Join: .*%$
+wait Sql.Execution.Time.5 5 : .*%$
+# The plan is wider than the room beside the list: it is first seen whole, smaller than its own size.
+width Sql.Execution.Box.0 190 215
+clickat Sql.Execution.Actual
+width Sql.Execution.Box.0 250 262
+shot execution-actual-light
+clickat Sql.Execution.Fit
+width Sql.Execution.Box.0 190 215
+# A click on a box marks it and opens what DuckDB says about the operator; a click on the run of cheap operators
+# shows each of them.
+clickat Sql.Execution.Box.4
+wait Sql.Execution.Box.4 5 details shown, selected
+clickat Sql.Execution.Run.0
+wait Sql.Execution.Run.0 5 shown each
+wait Sql.Execution.Box.2 5 details hidden
+# With the keys: Enter on a box opens it, and the keyboard stays on it; Enter on a row of the list marks its box.
+focus Sql.Execution.Box.0
+key Enter
+wait Sql.Execution.Box.0 5 details shown, selected
+focused Sql.Execution.Box.0
+key Enter
+wait Sql.Execution.Box.0 5 details hidden, selected
+focus Sql.Execution.Time.0
+key Enter
+wait Sql.Execution.Time.0 5 selected
+wait Sql.Execution.Box.6 5 ^HASH_JOIN, .* selected
+wait Sql.Execution.Box.4 5 details shown$
+inside Sql.Execution.Box.6
+shot execution-light
+theme dark
+shot execution-dark
+theme light
+# The operators with their numbers as text, on the clipboard.
+clickat Sql.Execution.Copy
+clipboard 5 ^Execution of the run: (.|\n)*HASH_JOIN  .* rows
+# Back to the rows: the grid is there again as it was.
+clickat Sql.Show.Results
+is Sql.Show.Results on
+wait Sql.Grid.State 10 rows=7
+gone Sql.Execution.Title 5
+# A statement that fails has no trace: the Execution side says so, and the error is under Results.
+set Sql.Editor SELECT * FROM no_such_table;
+click Sql.Run
+wait Sql.Error 20 Catalog Error
+clickat Sql.Show.Execution
+wait Sql.Execution.Note 10 ^Nothing to show yet: .* Ctrl\+Enter
+gone Sql.Execution.Title 5
+shot execution-note-light
+clickat Sql.Show.Results
+wait Sql.Error 10 Catalog Error

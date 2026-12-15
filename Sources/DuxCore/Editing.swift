@@ -280,6 +280,16 @@ extension Core {
                                 "as": "typed", "typed": typed]
                     }
                 }
+                // A bracket or a quote typed over a selection goes around it. (The box has put the character in the
+                // selection's place already: what was selected is written back between the two.)
+                if text("origin").isEmpty, range.length > 0, (typed as NSString).length == 1,
+                   let pair = session.pair(typed: typed, selection: range), pair.range == range {
+                    _ = assistant.edited(replacing: range, with: typed, selection: chosen, origin: origin)
+                    tab.text = session.text
+                    return ["edit": ["start": range.location, "length": 1, "text": pair.replacement,
+                                     "selStart": pair.selection.location, "selLength": pair.selection.length] as [String: Any],
+                            "as": "typed", "typed": typed]
+                }
                 after = assistant.edited(replacing: range, with: typed, selection: chosen, origin: origin)
             } else {
                 after = assistant.edited(replacing: nil, with: Core.lines(text("text")), selection: chosen, origin: origin)

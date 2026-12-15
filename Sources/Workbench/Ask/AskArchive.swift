@@ -32,13 +32,17 @@ import CryptoKit
 import SHA256Fallback
 #endif
 import Foundation
+#if os(Windows)
+import Assistant
+#endif
 
 /// Starts a process. On Linux, with no signal blocked in it: a child has the signal mask of
 /// the thread that starts it, and the threads of the system's pool block nearly all signals,
 /// so a child started from one could not be asked to end (SIGTERM would wait for ever).
 /// (Windows has no signals: a process there is ended, not asked.)
+#if !os(Windows)
 private func runUnmasked(_ process: Process) throws {
-    #if canImport(Darwin) || os(Windows)
+    #if canImport(Darwin)
     try process.run()
     #else
     var none = sigset_t(), before = sigset_t()
@@ -48,6 +52,15 @@ private func runUnmasked(_ process: Process) throws {
     try process.run()
     #endif
 }
+#endif
+
+/// The tool as a process. On Windows one that is started without a window: tar is a program for the console,
+/// and its console would be a window on the screen for as long as an archive is unpacked (`WindowlessProcess`).
+#if os(Windows)
+typealias ArchiveTool = WindowlessProcess
+#else
+typealias ArchiveTool = Process
+#endif
 
 public enum AskArchive {
     public struct Limits: Sendable, Equatable {
@@ -131,10 +144,10 @@ public enum AskArchive {
     public final class Running: @unchecked Sendable {
         public static let shared = Running()
         private let lock = NSLock()
-        private var processes: [Process] = []
+        private var processes: [ArchiveTool] = []
         public init() {}
         private var registered = false
-        func add(_ process: Process) {
+        func add(_ process: ArchiveTool) {
             lock.withLock {
                 processes.append(process)
                 guard self === Running.shared, !registered else { return }
@@ -144,7 +157,7 @@ public enum AskArchive {
                 NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in AskArchive.Running.shared.endAll() }
             }
         }
-        func remove(_ process: Process) { lock.withLock { processes.removeAll { $0 === process } } }
+        func remove(_ process: ArchiveTool) { lock.withLock { processes.removeAll { $0 === process } } }
         var count: Int { lock.withLock { processes.count } }
         public func endAll() {
             for process in lock.withLock({ processes }) where process.isRunning {
@@ -183,21 +196,28 @@ public enum AskArchive {
     }
 
     private static func run(_ arguments: [String], tool: String, running: Running, until stop: (@Sendable () -> Bool)? = nil) -> (status: Int32, output: String, stopped: Bool) {
-        let process = Process()
+        let process = ArchiveTool()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
         process.environment = environment
+        let lock = NSLock()
+        #if os(Windows)
+        final class Collected: @unchecked Sendable { var data = Data() }
+        let said = Collected()
+        process.output = { data in lock.withLock { if said.data.count < 8 << 20 { said.data.append(data) } } }
+        do { try process.run() } catch { return (-1, error.localizedDescription, false) }
+        #else
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
         var collected = Data()
-        let lock = NSLock()
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             lock.withLock { if collected.count < 8 << 20 { collected.append(data) } }
         }
         do { try runUnmasked(process) } catch { return (-1, error.localizedDescription, false) }
+        #endif
         running.add(process)
         defer { running.remove(process) }
         var stopped = false
@@ -206,15 +226,16 @@ public enum AskArchive {
             Thread.sleep(forTimeInterval: 0.02)
         }
         process.waitUntilExit()
+        #if os(Windows)
+        // (The tool ends its lines as Windows does; to Swift that pair is one character, which is not "\n".)
+        let text = String(decoding: lock.withLock { said.data }, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+        #else
         output.fileHandleForReading.readabilityHandler = nil
         let rest = (try? output.fileHandleForReading.readToEnd()) ?? nil
         lock.withLock { if let rest { collected.append(rest) } }
-        var said = String(decoding: lock.withLock { collected }, as: UTF8.self)
-        #if os(Windows)
-        // (The tool ends its lines as Windows does; to Swift that pair is one character, which is not "\n".)
-        said = said.replacingOccurrences(of: "\r\n", with: "\n")
+        let text = String(decoding: lock.withLock { collected }, as: UTF8.self)
         #endif
-        return (process.terminationStatus, said, stopped)
+        return (process.terminationStatus, text, stopped)
     }
 
     /// A zip whose first entry is encrypted (bit 0 of its flags).

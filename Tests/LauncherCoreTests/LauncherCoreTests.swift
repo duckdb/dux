@@ -582,7 +582,7 @@ private func situation(_ bundle: String = "/Applications/DuckDB.app", translocat
     @Test func namesTheOtherDuckDBTheFileTheDirectoryAndWhichOneWins() {
         let text = ShellPath.alertText(startupFile: "/Users/someone/.zshrc", directory: helpers,
                                        otherDuckDB: "/Users/someone/.local/bin/duckdb", homeDirectory: "/Users/someone")
-        #expect(text == "Your PATH already has a duckdb: ~/.local/bin/duckdb.\n\nDUX can add one line to ~/.zshrc that puts /Applications/DuckDB.app/Contents/Helpers/bin at the front of your PATH. After that, typing duckdb in a new terminal window runs the DuckDB in this app; the other one stays where it is. To undo it, delete that line.")
+        #expect(text == "Your PATH already has a duckdb: ~/.local/bin/duckdb.\n\ndux can add one line to ~/.zshrc that puts /Applications/DuckDB.app/Contents/Helpers/bin at the front of your PATH. After that, typing duckdb in a new terminal window runs the DuckDB in this app; the other one stays where it is. To undo it, delete that line.")
     }
 
     @Test func tilde() {
@@ -595,24 +595,24 @@ private func situation(_ bundle: String = "/Applications/DuckDB.app", translocat
 @Suite struct WhatTheMoveAlertSays {
     @Test func fromTheDiskImage() {
         #expect(InstallLocation.moveAlertText(fromDiskImage: true, destinationDirectory: "/Applications", existingVersion: nil, homeDirectory: "/Users/someone")
-                == "DUX is running from its disk image. In the Applications folder it is still there after the disk image is gone, and it can keep itself up to date.")
+                == "dux is running from its disk image. In the Applications folder it is still there after the disk image is gone, and it can keep itself up to date.")
     }
 
     @Test func fromADownloadFolder() {
         #expect(InstallLocation.moveAlertText(fromDiskImage: false, destinationDirectory: "/Applications", existingVersion: nil, homeDirectory: "/Users/someone")
-                .hasPrefix("DUX is running from the place it was downloaded to. "))
+                .hasPrefix("dux is running from the place it was downloaded to. "))
     }
 
     @Test func saysWhenItGoesElsewhereAndWhenSomethingIsReplaced() {
         let text = InstallLocation.moveAlertText(fromDiskImage: true, destinationDirectory: "/Users/someone/Applications",
                                                  existingVersion: "2.0.0", homeDirectory: "/Users/someone")
         #expect(text.contains("\n\nIt will be put in ~/Applications."))
-        #expect(text.hasSuffix("\n\nThe DUX that is already there (version 2.0.0) will be replaced."))
+        #expect(text.hasSuffix("\n\nThe dux that is already there (version 2.0.0) will be replaced."))
         #expect(InstallLocation.moveAlertText(fromDiskImage: true, destinationDirectory: "/Applications", existingVersion: "", homeDirectory: "/Users/someone")
-                .hasSuffix("\n\nThe DUX that is already there will be replaced."))
+                .hasSuffix("\n\nThe dux that is already there will be replaced."))
         // What is there is the app under the name it had up to 0.1.13.
-        #expect(InstallLocation.moveAlertText(fromDiskImage: true, destinationDirectory: "/Applications", existingVersion: "0.1.13", formerName: true, homeDirectory: "/Users/someone")
-                .hasSuffix("\n\nDuckDB.app, which is DUX under its earlier name and is already there, (version 0.1.13) will be replaced."))
+        #expect(InstallLocation.moveAlertText(fromDiskImage: true, destinationDirectory: "/Applications", existingVersion: "0.1.13", formerName: "DuckDB.app", homeDirectory: "/Users/someone")
+                .hasSuffix("\n\nDuckDB.app, which is dux under its earlier name and is already there, (version 0.1.13) will be replaced."))
     }
 }
 

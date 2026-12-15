@@ -97,8 +97,30 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     /// owner let go of in that moment would be taken down by whoever looked, with this lock held.
     func forgetInstance(_ id: ObjectIdentifier) { lock.withLock { everyInstance[id] = nil } }
     func openInstances() -> [LocalInstance] {
-        lock.withLock { everyInstance.values.compactMap { $0.instance } }
+        looking { seen in everyInstance.values.compactMap { look($0, &seen) } }
     }
+
+    /// Runs `body` with the lock held. An instance that `body` looks at (`look`) is held until the lock is free
+    /// again: its owner may let go of it in that moment, and then whoever looked is the one who takes it down.
+    /// An instance that goes takes this lock (`forgetInstance`), so it must not go while the lock is held.
+    private func looking<T>(_ body: (inout [LocalInstance]) throws -> T) rethrows -> T {
+        var seen: [LocalInstance] = []
+        lock.lock()
+        defer {
+            lock.unlock()
+            withExtendedLifetime(seen) {}
+        }
+        return try body(&seen)
+    }
+    /// The instance behind a weak reference, held in `seen` (with the lock held, inside `looking`).
+    private func look(_ reference: WeakInstance?, _ seen: inout [LocalInstance]) -> LocalInstance? {
+        guard let instance = reference?.instance else { return nil }
+        seen.append(instance)
+        whileLooking?()
+        return instance
+    }
+    /// For the tests: called while an instance is held because somebody looked at it.
+    var whileLooking: (() -> Void)?
 
     public func shutdown() async {
         // An instance that is being opened this moment is closed as well: it is waited for
@@ -162,8 +184,7 @@ public final class LocalEngine: Engine, @unchecked Sendable {
 
     /// The names of the databases of the instances that are open, lower case.
     func openDatabaseNames() -> Set<String> {
-        let open = lock.withLock { instances.values.compactMap { $0.instance } }
-        return Set(open.map { $0.databaseName.lowercased() })
+        looking { seen in Set(instances.values.compactMap { look($0, &seen) }.map { $0.databaseName.lowercased() }) }
     }
     /// Not a word of SQL that would have to be quoted to be a name.
     func localSyntaxIsPlainName(_ name: String) -> Bool {
@@ -172,8 +193,8 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     public func openInstance(at file: URL) -> Instance? {
-        lock.lock(); defer { lock.unlock() }
-        return holders(of: LocalEngine.key(file)).first
+        let path = LocalEngine.key(file)
+        return looking { seen in holders(of: path, &seen).first }
     }
 
     /// Which file a path is on its volume, whatever it is called: a file has one of these and may have several
@@ -189,12 +210,12 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     /// The instances that have the file, as their own database or attached: under this path, or under another
-    /// name of the same file. (With the lock held.)
-    private func holders(of path: String) -> [LocalInstance] {
-        var found = [instances[path]?.instance, attached[path]?.instance].compactMap { $0 }
+    /// name of the same file. (With the lock held, inside `looking`.)
+    private func holders(of path: String, _ seen: inout [LocalInstance]) -> [LocalInstance] {
+        var found = [look(instances[path], &seen), look(attached[path], &seen)].compactMap { $0 }
         guard found.isEmpty, let identity = LocalEngine.identity(of: path) else { return found }
-        for (other, holder) in instances where other != path { if let instance = holder.instance, LocalEngine.identity(of: other) == identity { found.append(instance) } }
-        for (other, holder) in attached where other != path { if let instance = holder.instance, LocalEngine.identity(of: other) == identity { found.append(instance) } }
+        for (other, holder) in instances where other != path { if let instance = look(holder, &seen), LocalEngine.identity(of: other) == identity { found.append(instance) } }
+        for (other, holder) in attached where other != path { if let instance = look(holder, &seen), LocalEngine.identity(of: other) == identity { found.append(instance) } }
         return found
     }
 
@@ -204,13 +225,11 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     private var attached: [String: WeakInstance] = [:]
     /// The instance other than `asker` that has the file, as its own database or attached.
     func holder(of path: String, otherThan asker: LocalInstance?) -> LocalInstance? {
-        lock.withLock {
-            holders(of: path).first { $0 !== asker }
-        }
+        looking { seen in holders(of: path, &seen).first { $0 !== asker } }
     }
     func setAttached(_ paths: Set<String>, of instance: LocalInstance) {
-        lock.withLock {
-            attached = attached.filter { $0.value.instance != nil && $0.value.instance !== instance }
+        looking { seen in
+            attached = attached.filter { entry in look(entry.value, &seen).map { $0 !== instance } ?? false }
             for path in paths where attached[path] == nil { attached[path] = WeakInstance(instance: instance) }
         }
     }
@@ -221,8 +240,8 @@ public final class LocalEngine: Engine, @unchecked Sendable {
             let path = LocalEngine.key(file)
             key = path
             // The place is taken before the file is opened, so that two opens at once cannot both win.
-            let taken: Bool = lock.withLock {
-                if !holders(of: path).isEmpty || reserved.contains(path) { return true }
+            let taken: Bool = looking { seen in
+                if !holders(of: path, &seen).isEmpty || reserved.contains(path) { return true }
                 // (One that is being opened this moment under another name of the file.)
                 if let identity = LocalEngine.identity(of: path), reserved.contains(where: { LocalEngine.identity(of: $0) == identity }) { return true }
                 reserved.insert(path)
@@ -291,8 +310,10 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     func forget(path: String, instance: LocalInstance) {
-        lock.lock(); defer { lock.unlock() }
-        if instances[path]?.instance === instance || instances[path]?.instance == nil { instances[path] = nil }
+        looking { seen in
+            let known = look(instances[path], &seen)
+            if known === instance || known == nil { instances[path] = nil }
+        }
     }
 }
 

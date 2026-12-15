@@ -1,0 +1,44 @@
+# Nested values in the grid: a list, a struct and a map are a summary in their cell and fold out in place, with
+# the pointer and with the keys; a long list shows its first values and a line for more.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT i AS id, [i, i + 1, i + 2] AS short, range(i * 40) AS long, {'name': 'Mallard ' || i, 'kg': 1.2 + i, 'tags': ['a', 'hello, world', ''], 'note': NULL} AS duck, MAP {'k1': [1, 2, 3], 'k2': []} AS ml, CASE WHEN i % 3 = 0 THEN NULL ELSE [NULL, 'NULL', '12', 'plain'] END AS strs FROM range(1, 60) t(i);
+click Sql.Run
+wait Sql.Status 30 ^Run · 59 rows · 6 columns
+rows Sql.Grid 3
+wait Sql.Grid.State 10 rows=59 .* selection=none
+shot grid-nested-collapsed-light
+# A click on the struct's cell folds it out under its row.
+clickat Sql.Grid.Cell.0.3
+wait Sql.Grid.State 10 selection=r1c4:r1c4 .* open=r1\+4
+wait Sql.Grid.Line.0.3.0 5 name: Mallard 1
+# The line that holds a list opens with a click, and closes again with one.
+clickat Sql.Grid.Line.0.3.2
+wait Sql.Grid.State 10 open=r1\+7
+wait Sql.Grid.Line.0.3.4 5 hello, world
+shot grid-nested-open-light
+theme dark
+shot grid-nested-open-dark
+theme light
+clickat Sql.Grid.Line.0.3.2
+wait Sql.Grid.State 10 open=r1\+4
+# With the keys: the clicked line has the focus, up and down go through the lines, left goes to the cell and
+# then folds it in.
+wait Sql.Grid.State 5 focus=r1c4\.3
+key Up
+wait Sql.Grid.State 5 focus=r1c4\.2
+key Down
+key Down
+wait Sql.Grid.State 5 focus=r1c4\.4
+key Left
+key Left
+wait Sql.Grid.State 5 focus=r1c4 .* open= maps
+# The long list: right folds it out, its first fifty values and a line that shows more.
+key Down
+key Left
+key Right
+wait Sql.Grid.State 5 focus=r2c3 .* open=r2\+51
+focused Sql.Grid.View
+shot grid-nested-long-light
+key Left
+wait Sql.Grid.State 5 open= maps

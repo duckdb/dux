@@ -1,5 +1,5 @@
 // What stands beside the text of an editor whose text control is the system's own (`EditorAssistant`, and the
-// navigation of `EditorSession`): worked the way the window of DUX for Windows works it. A character is typed,
+// navigation of `EditorSession`): worked the way the window of dux for Windows works it. A character is typed,
 // the assistant is told what replaced what and where the cursor is, and what it answers is put into the text.
 // The engine is DuckDB, so the suggestions, signatures and errors are what the Mac editor shows for the same keys.
 import Foundation

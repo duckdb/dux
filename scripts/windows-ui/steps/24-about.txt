@@ -1,20 +1,20 @@
-# About DUX, from the menu with the keyboard: the name, the version, the DuckDB inside, whose work is in the app,
+# About dux, from the menu with the keyboard: the name, the version, the DuckDB inside, whose work is in the app,
 # and the licences, each of which opens as a file beside the program.
 size 1200 800
 mode SQL
 wait Sql.Editor 30 .*
 clickat Sql.Editor
 key F10
-wait Menu.DUX 5 ^DUX$
+wait Menu.dux 5 ^dux$
 key Right
-wait Menu.app.about 5 ^About DUX$
+wait Menu.app.about 5 ^About dux$
 key Enter
-wait About.Name 10 ^DUX$
+wait About.Name 10 ^dux$
 wait About.Version 5 ^Version \d
 wait About.Credits 5 With DuckDB \d+\.\d+\.\d+ inside
 wait About.Credits 5 SwiftTerm
 wait About.Credits 5 llama\.cpp
-count About.Licence. 8
+count About.Licence. 9
 wait About.Licence.0 5 ^Licence of DuckDB$
 wait About.Source 5 github\.com/duckdb/dux
 shot about-light

@@ -51,3 +51,37 @@ shot hover-pointer-dark
 theme light
 pointer Sql.Run
 gone Sql.Signature 5
+# Where the signature stands: above the line that is being typed, with the line before it left free, so that
+# both can be read; at the top of the text, where the editor has no room above, under the line.
+key Ctrl+A
+key Delete
+type select substr(
+wait Sql.Signature 5 ^substr\(
+wait Sql.EditorPaint 5 signature under$
+shot signature-top-light
+key Escape
+key Ctrl+A
+key Delete
+type -- the longest names first
+key Enter
+type -- of the ships that are still in service
+key Enter
+type -- (a card of three lines needs five lines above the one that is typed)
+key Enter
+type -- and the heaviest of them
+key Enter
+type select name, tonnage
+key Enter
+type from ships
+key Enter
+type where substr(
+wait Sql.Signature 5 ^substr\(
+wait Sql.EditorPaint 5 signature above, 1 line free$
+shot signature-place-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot signature-place-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+key Escape
+gone Sql.Signature 5

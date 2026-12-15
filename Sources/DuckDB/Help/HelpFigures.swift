@@ -5,6 +5,7 @@ import AppKit
 import Assistant
 import AssistantLlama
 import LauncherCore
+import SystemLoad
 import Workbench
 
 /// The menu bar read for the help: every command with where it is and its key.
@@ -84,6 +85,7 @@ enum HelpFigures {
         let support = LlamaRuntime.supportDirectory(home: home)
         let budget = WorkbenchSettings.defaultPreviewTimeBudget
         let kept = WorkbenchSettings.defaultResultCacheMegabytes
+        let load = LoadTuning()
         let info = bundle.infoDictionary ?? [:]
         var values: [String: String] = [
             "app": AppIdentity.name,
@@ -112,6 +114,12 @@ enum HelpFigures {
             "text.default": String(Int(AppSettings.defaultFontSize)),
             "text.smallest": String(Int(AppSettings.fontSizes.lowerBound)),
             "text.largest": String(Int(AppSettings.fontSizes.upperBound)),
+            // The load bars.
+            "load.disk-rate": LoadWords.rate(load.diskReferenceRate),
+            "load.network-rate": LoadWords.rate(load.networkReferenceRate),
+            "load.minute": "\(Int((Double(load.historyCapacity) * load.sampleInterval).rounded())) seconds",
+            "load.per-second": Words.count(Int((1 / load.sampleInterval).rounded())),
+            "load.warning": "\(Int((load.warningShare * 100).rounded()))%",
             // Where things are.
             "folder.support": underHome(support, home: home),
             "folder.caches": "~/Library/Caches/" + (bundle.bundleIdentifier ?? AppPaths.standardIdentifier),

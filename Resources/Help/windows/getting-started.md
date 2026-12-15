@@ -24,7 +24,7 @@ Ask and SQL work on the same database at the same moment. The terminal takes a d
 
 ## The menu {#menu}
 
-Windows apps of this kind have no menu bar. Every command is in the menu behind the button with the three dots at the right of the title bar, which F10 opens too. Inside it are the menus {{app}}, File, Edit, Query, View, DuckDB and Help; this help writes a command with its menu, as in {{menu:DUX > Settings…}}. Nearly every command has a key ([Keyboard shortcuts](help:shortcuts)).
+Windows apps of this kind have no menu bar. Every command is in the menu behind the button with the three dots at the right of the title bar, which F10 opens too. Inside it are the menus {{app}}, File, Edit, Query, View, DuckDB and Help; this help writes a command with its menu, as in {{menu:dux > Settings…}}. Nearly every command has a key ([Keyboard shortcuts](help:shortcuts)).
 
 The sidebar at the left lists the database's tables, views and columns ({{menu:View > Show Sidebar}}). A click on a table shows its summary.
 

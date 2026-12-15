@@ -1,4 +1,4 @@
-DuckDB (https://github.com/duckdb/duckdb): the official command line client, bundled unmodified in DUX.app as Contents/Helpers/duckdb.
+DuckDB (https://github.com/duckdb/duckdb): the official command line client, bundled unmodified in dux.app as Contents/Helpers/duckdb.
 
 Copyright 2018-2026 Stichting DuckDB Foundation
 

@@ -249,6 +249,10 @@ public enum EditorCommands {
         return !(last == first || last == "'" || text.hasSuffix("$$"))
     }
 
+    private static func isSpace(_ unit: unichar) -> Bool {
+        Unicode.Scalar(unit).map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+    }
+
     /// How many more of `open` than of `close` the statement at `offset` has, outside strings and comments.
     private static func surplus(of open: String, over close: String, at offset: Int, in snapshot: SyntaxSnapshot) -> Int {
         guard let statement = snapshot.statement(at: offset) ?? snapshot.statements.last(where: { $0.range.upperBound <= offset }) else { return 0 }
@@ -269,6 +273,8 @@ public enum EditorCommands {
     ///   - a closing bracket or quote typed where that very character already stands steps
     ///     over it (a bracket only when the statement has as many closing as opening ones:
     ///     somebody who is missing one gets one).
+    ///     The same when the bracket stands further on behind white space only, as the formatter leaves the one
+    ///     that closes a subquery: the cursor goes behind it.
     /// Never inside strings, quoted names and comments. `nil`: plain typing.
     public static func pair(typed: String, selection: NSRange, in snapshot: SyntaxSnapshot) -> TextEdit? {
         let text = snapshot.source
@@ -294,6 +300,18 @@ public enum EditorCommands {
                 let open = typed == ")" ? "(" : typed == "]" ? "[" : "{"
                 if surplus(of: open, over: typed, at: cursor, in: snapshot) <= 0 {
                     return TextEdit(range: NSRange(location: cursor, length: 0), replacement: "", selection: NSRange(location: cursor + 1, length: 0))
+                }
+            }
+        }
+        // A closing bracket that stands further on, with nothing but white space before it: the formatter puts the
+        // bracket that closes a subquery on a line of its own, below the cursor. The cursor goes behind it.
+        if [")", "]", "}"].contains(typed), let next, isSpace(next), !isInsideLiteral(cursor, in: snapshot) {
+            var index = cursor
+            while index < snapshot.length, isSpace(text.character(at: index)) { index += 1 }
+            if index < snapshot.length, String(utf16CodeUnits: [text.character(at: index)], count: 1) == typed, !isInsideLiteral(index, in: snapshot) {
+                let open = typed == ")" ? "(" : typed == "]" ? "[" : "{"
+                if surplus(of: open, over: typed, at: index, in: snapshot) <= 0 {
+                    return TextEdit(range: NSRange(location: cursor, length: 0), replacement: "", selection: NSRange(location: index + 1, length: 0))
                 }
             }
         }

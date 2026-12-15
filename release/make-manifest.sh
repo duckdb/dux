@@ -2,7 +2,7 @@
 # Signs the update archive with the Sparkle EdDSA key and writes the release manifest, from
 # which release/make-appcast.py writes the feed.
 #
-#   make-manifest.sh <DUX.app> <DUX-X.Y.Z-macos.zip> <manifest.json> [release-notes.txt]
+#   make-manifest.sh <dux.app> <dux-X.Y.Z-macos.zip> <manifest.json> [release-notes.txt]
 #
 # Environment:
 #   SPARKLE_KEYCHAIN_ACCOUNT  the Keychain account of the private key (default: duckdb-app).

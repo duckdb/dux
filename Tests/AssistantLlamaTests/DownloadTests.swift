@@ -152,7 +152,7 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
             #expect(address == model.url && address.scheme == "https" && address.host == "huggingface.co" && address.path.contains("/resolve/\(model.commit)/"))
             #expect(model.commit.count == 40 && model.entry.source == "huggingface.co/\(model.repository)")
         }
-        #expect(settings.userAgent.hasPrefix("DUX.app/") && !settings.userAgent.contains(NSUserName()))
+        #expect(settings.userAgent.hasPrefix("dux.app/") && !settings.userAgent.contains(NSUserName()))
     }
 
     @Test func aPauseKeepsThePartialAndResumeAsksForTheRest() async throws {

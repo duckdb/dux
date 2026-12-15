@@ -610,7 +610,16 @@ final class LocalSession: Session, @unchecked Sendable {
             default: break
             }
         }
-        let status = toStore(statement, kind: kind, prepared: nil, limit: nil, tick: tick)
+        var status = toStore(statement, kind: kind, prepared: nil, limit: nil, tick: tick)
+        // A file that was detached a moment ago is still held by a statement that began before that and looks at
+        // every database (the catalog being read for the sidebar, on the instance's own connection): DuckDB then
+        // says that the file is attached already. That statement is short and not the user's: it is waited for, and
+        // the file attached after it. (A transaction of another tab that still has the file is the user's own, and
+        // stays the error it is.)
+        if kind == .attach, case .failed(let error) = status, error.message.contains("Unique file handle conflict") {
+            instance.meta.queue.sync {}
+            status = toStore(statement, kind: kind, prepared: nil, limit: nil, tick: tick)
+        }
         switch status {
         case .failed, .interrupted:
             // After ROLLBACK or COMMIT failed or succeeded the transaction is over either way.

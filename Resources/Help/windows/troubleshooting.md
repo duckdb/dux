@@ -24,4 +24,4 @@ The message under the editor is DuckDB's own, and the place it names is underlin
 
 ## Telling us {#report}
 
-Problems and wishes are collected at [{{issues}}]({{issues}}). Say which version this is ({{menu:DUX > About DUX}} shows it) and what you did. Do not put data in a report that others should not see.
+Problems and wishes are collected at [{{issues}}]({{issues}}). Say which version this is ({{menu:dux > About dux}} shows it) and what you did. Do not put data in a report that others should not see.

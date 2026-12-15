@@ -6,7 +6,7 @@ mode SQL
 wait Sql.Editor 30 .*
 clickat Sql.Editor
 key F1
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 wait Help.Title 5 ^Getting started$
 count Help.Topic. 12
 wait Help.Topic.privacy 5 ^Privacy and security$
@@ -53,14 +53,14 @@ focused Sql.Editor
 key Ctrl+Comma
 wait Page.Title 10 ^Settings$
 click Settings.Help.editor
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 wait Help.Title 5 ^Settings$
 sleep 1000
 inside Help.Heading.sql-editor
 shot help-settings-light
 key Alt+Left
 gone Page.Title
-# From the menu: Help > DUX Help.
+# From the menu: Help > dux Help.
 key F10
 wait Menu.Help 5 ^Help$
 key Down
@@ -70,9 +70,9 @@ key Down
 key Down
 key Down
 key Right
-wait Menu.help.help 5 ^DUX Help$
+wait Menu.help.help 5 ^dux Help$
 key Enter
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 clickat Help.Topic.model
 wait Help.Title 5 ^The local model$
 shot help-model-light

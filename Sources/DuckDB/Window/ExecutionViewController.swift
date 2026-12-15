@@ -86,7 +86,7 @@ final class ExecutionViewController: NSViewController {
     private var keepsFirstView = false
     private var firstViewWidth: CGFloat = 0
 
-    private static let rankingWidth: CGFloat = 268
+    private static let rankingWidth = CGFloat(ProfileGraph.rankingWidth)
 
     override func loadView() {
         let root = NSView()
@@ -204,9 +204,7 @@ final class ExecutionViewController: NSViewController {
     /// of a run is going, that it is going.
     /// While a statement runs this view is up on either side of the pane (it has the progress): what it says is
     /// about the side that is chosen, the rows under "Results", the operators under "Execution".
-    static func runningWords(executionIsChosen: Bool) -> String {
-        executionIsChosen ? "Running… The operators with their times appear when the statement finishes." : "Running… The rows appear when the statement finishes."
-    }
+    static func runningWords(executionIsChosen: Bool) -> String { ExecutionWords.running(executionIsChosen: executionIsChosen) }
     /// The pane's Execution side is the chosen one (set by the pane before it shows a run).
     var executionIsChosen = true
 
@@ -222,11 +220,12 @@ final class ExecutionViewController: NSViewController {
         showsTree = !isRunning && trace != nil
         if showsTree, let trace, trace != self.trace {
             // A plan of another shape is looked at from its top again; new numbers in the same plan stay where they are.
-            let sameShape = self.trace.map { OperatorTree.rows(of: $0).map(\.path) == OperatorTree.rows(of: trace).map(\.path) } ?? false
+            let sameShape = self.trace.map { $0.hasSameShape(as: trace) } ?? false
             self.trace = trace
             tree.show(trace)
             if let graph = tree.graph {
                 ranking.show(graph)
+                figures.spoken = graph.figuresSpoken
                 figures.figures = graph.figures
                 captionLabel.stringValue = graph.notice ?? ""
                 captionLabel.toolTip = graph.notice
@@ -234,11 +233,8 @@ final class ExecutionViewController: NSViewController {
                 headerHeight?.constant = graph.notice == nil ? 36 : 56
             }
             titleLabel.stringValue = trace.title
-            switch trace.kind {
-            case .run: badge.show(nil)
-            case .preview(let limit): badge.show(limit.map { "LIMIT \(Words.count($0))" } ?? "PREVIEW", color: .controlAccentColor)
-            case .estimated: badge.show("NOT RUN", color: .secondaryLabelColor)
-            }
+            let words = trace.badge
+            badge.show(words?.text, color: words?.isAccent == true ? .controlAccentColor : .secondaryLabelColor)
             if !sameShape { awaitsFirstView = true }
         }
         scrollView.isHidden = !showsTree
@@ -248,7 +244,7 @@ final class ExecutionViewController: NSViewController {
         if isRunning {
             notice.stringValue = showsPipelines ? "" : ExecutionViewController.runningWords(executionIsChosen: executionIsChosen)
         } else {
-            notice.stringValue = showsTree ? "" : note ?? "Nothing to show yet: the execution of a query appears here as you type it or run it with ⌘↩."
+            notice.stringValue = showsTree ? "" : note ?? ExecutionWords.nothingYet()
         }
         notice.isHidden = notice.stringValue.isEmpty
     }
@@ -280,21 +276,19 @@ final class ExecutionViewController: NSViewController {
     /// The person zoomed or scrolled: from here on the plan stays as they put it.
     @objc private func personMoved(_ notification: Notification) { keepsFirstView = false }
 
-    private static let smallest: CGFloat = 0.4
-
     /// 1 when the plan is no wider than what is seen of it; else what makes it as wide, but not under `smallest`.
     private var fittingMagnification: CGFloat {
-        guard let graph = tree.graph, graph.width > 0 else { return 1 }
+        guard let graph = tree.graph else { return 1 }
         // (Beside a scroller that is always there, when the plan is taller than the area.)
         var room = scrollView.frame.width
         if scrollView.scrollerStyle == .legacy { room -= NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }
-        return min(1, max(Self.smallest, room / CGFloat(graph.width)))
+        return CGFloat(graph.fittingScale(room: Double(room)))
     }
 
     /// The list of where the time went stands beside the tree when there are times and the
     /// area is wide enough for both.
     private func placeRanking() {
-        let shows = showsTree && (tree.graph?.isTimed ?? false) && view.bounds.width >= 640
+        let shows = showsTree && (tree.graph?.showsRanking(areaWidth: Double(view.bounds.width)) ?? false)
         guard ranking.view.isHidden == shows || treeToRanking?.isActive != shows else { return }
         ranking.view.isHidden = !shows
         rankingDivider.isHidden = !shows
@@ -370,31 +364,16 @@ enum ProfilePalette {
     static let edge = dynamic(WorkbenchTheme.color(0xc4c4c6), WorkbenchTheme.color(0x5a5a5e))
     /// The outline and the bar of an operator that took time: gold, orange, red (DuckDB's page has the same steps).
     static func heat(_ heat: ProfileHeat) -> NSColor? {
-        switch heat {
-        case .none: return nil
-        case .moderate: return dynamic(WorkbenchTheme.color(0xc9b900), WorkbenchTheme.color(0xd6c72a))
-        case .high: return dynamic(WorkbenchTheme.color(0xff6900), WorkbenchTheme.color(0xff8a3d))
-        case .critical: return dynamic(WorkbenchTheme.color(0xcc0000), WorkbenchTheme.color(0xff5a52))
-        }
+        guard let light = heat.rgb(dark: false), let dark = heat.rgb(dark: true) else { return nil }
+        return dynamic(WorkbenchTheme.color(light), WorkbenchTheme.color(dark))
     }
     /// The same as the colour of a number: dark enough to read on the box.
     static func heatText(_ heat: ProfileHeat) -> NSColor {
-        switch heat {
-        case .none: return .labelColor
-        case .moderate: return dynamic(WorkbenchTheme.color(0x7a6f00), WorkbenchTheme.color(0xe6d84a))
-        case .high: return dynamic(WorkbenchTheme.color(0xc24e00), WorkbenchTheme.color(0xff9a57))
-        case .critical: return dynamic(WorkbenchTheme.color(0xc00000), WorkbenchTheme.color(0xff6a62))
-        }
+        guard let light = heat.textRGB(dark: false), let dark = heat.textRGB(dark: true) else { return .labelColor }
+        return dynamic(WorkbenchTheme.color(light), WorkbenchTheme.color(dark))
     }
     /// How much of the heat's colour is mixed into the box.
-    static func tint(_ heat: ProfileHeat, dark: Bool) -> CGFloat {
-        switch heat {
-        case .none: return 0
-        case .moderate: return dark ? 0.10 : 0.09
-        case .high: return dark ? 0.14 : 0.10
-        case .critical: return dark ? 0.18 : 0.10
-        }
-    }
+    static func tint(_ heat: ProfileHeat, dark: Bool) -> CGFloat { CGFloat(heat.tint(dark: dark)) }
 }
 
 @MainActor
@@ -409,12 +388,14 @@ private func drawText(_ string: String, _ font: NSFont, _ color: NSColor, _ rect
 /// The figures of the statement as a row of small tiles: "TOTAL TIME 38 ms". Those that do
 /// not fit are left out from the end; all of them are in the tooltip.
 final class ProfileFiguresView: NSView {
+    /// The same in one sentence, for a screen reader (set before the figures).
+    var spoken = ""
     var figures: [ProfileFigure] = [] {
         didSet {
             guard figures != oldValue else { return }
             needsDisplay = true
             toolTip = figures.isEmpty ? nil : figures.map(\.detail).joined(separator: "\n")
-            setAccessibilityValue(figures.map { "\($0.label): \($0.value)" }.joined(separator: ", "))
+            setAccessibilityValue(spoken)
         }
     }
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
@@ -462,15 +443,12 @@ final class ProfileFiguresView: NSView {
 /// and outlined by its share of the time. A click selects a box and opens what DuckDB says
 /// about the operator.
 final class ProfileTreeView: NSView {
-    private(set) var graph: ProfileGraph?
-    private var trace: ExecutionTrace?
-    private let metrics = ProfileGraph.Metrics()
-    /// The boxes whose details are open, by place in the tree and name: they stay open while
-    /// the plan keeps its shape, from one preview to the next.
-    private var open: Set<String> = []
-    /// The runs of cheap operators that are opened into their boxes, by the key of their first operator.
-    private var openRuns: Set<String> = []
-    private var selectedKey: String?
+    /// What is open and what is marked, and the picture made of it (Workbench/ExecutionOutline.swift): the boxes whose
+    /// details are open stay open while the plan keeps its shape, from one preview to the next.
+    private var state = ProfileTreeState()
+    var graph: ProfileGraph? { state.graph }
+    private var metrics: ProfileGraph.Metrics { state.metrics }
+    private var selectedKey: String? { state.selectedKey }
     /// The box that was selected (its index), or `nil` when none is.
     var onSelect: ((Int?) -> Void)?
     /// How much of the view is seen: the picture fills it and stands in the middle of its width.
@@ -491,30 +469,19 @@ final class ProfileTreeView: NSView {
     override var isFlipped: Bool { true }
 
     func show(_ trace: ExecutionTrace) {
-        self.trace = trace
-        rebuild()
+        state.show(trace)
+        changed()
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Operators of the statement")
         setAccessibilityValue(OperatorTree.text(of: trace))
     }
 
-    private func rebuild() {
-        guard let trace else { return }
-        var graph = ProfileGraph(trace, open: open, openRuns: openRuns, metrics: metrics)
-        let keys = Set(graph.boxes.map(\.key)), runKeys = Set(graph.runs.map(\.key))
-        if !open.isSubset(of: keys) || !openRuns.isSubset(of: runKeys) {
-            open.formIntersection(keys)
-            openRuns.formIntersection(runKeys)
-            graph = ProfileGraph(trace, open: open, openRuns: openRuns, metrics: metrics)
-        }
-        if let selectedKey, !keys.contains(selectedKey) { self.selectedKey = nil }
-        self.graph = graph
+    /// The picture is another one: it is placed again, and whoever listens hears which box is marked.
+    private func changed() {
         place()
-        onSelect?(selectedIndex)
+        onSelect?(state.selectedIndex)
     }
-
-    private var selectedIndex: Int? { selectedKey.flatMap { key in graph?.boxes.firstIndex { $0.key == key } } }
 
     private func place() {
         guard let graph else { return }
@@ -537,33 +504,24 @@ final class ProfileTreeView: NSView {
     }
 
     func open(boxes indexes: [Int]) {
-        guard let graph else { return }
-        for index in indexes where graph.boxes.indices.contains(index) && graph.boxes[index].hasDetails {
-            open.insert(graph.boxes[index].key)
-            if let run = graph.boxes[index].run { openRuns.insert(graph.runs[run].key) }
-        }
-        rebuild()
+        guard graph != nil else { return }
+        state.open(boxes: indexes)
+        changed()
     }
 
     /// For screenshots: opens or closes the run of cheap operators at this place (counted from the top of the plan).
     func setRun(_ place: Int, open isOpen: Bool) {
         guard let graph, graph.runs.indices.contains(place) else { return }
-        if isOpen { openRuns.insert(graph.runs[place].key) } else { openRuns.remove(graph.runs[place].key) }
-        rebuild()
+        state.setRun(place, open: isOpen)
+        changed()
     }
 
     /// Marks a box. One that is inside a closed run of cheap operators is shown first: the run opens.
     func select(box index: Int?, reveal: Bool) {
-        guard var graph else { return }
-        selectedKey = index.flatMap { graph.boxes.indices.contains($0) ? graph.boxes[$0].key : nil }
-        if let index = selectedIndex, graph.boxes[index].isHidden, let run = graph.boxes[index].run {
-            openRuns.insert(graph.runs[run].key)
-            rebuild()
-            guard let rebuilt = self.graph else { return }
-            graph = rebuilt
-        }
+        guard graph != nil else { return }
+        if state.select(box: index) { changed() }
         needsDisplay = true
-        if reveal, let index = selectedIndex { scrollToVisible(rect(graph.boxes[index].frame).insetBy(dx: -24, dy: -24)) }
+        if reveal, let graph, let index = state.selectedIndex { scrollToVisible(rect(graph.boxes[index].frame).insetBy(dx: -24, dy: -24)) }
     }
 
     func scrollToTop() {
@@ -574,29 +532,12 @@ final class ProfileTreeView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let graph else { return }
+        guard graph != nil else { return }
         let point = convert(event.locationInWindow, from: nil)
-        // A click on a run of cheap operators opens it into its boxes; one on its header closes it.
-        if let run = graph.run(atX: Double(point.x - offset.x), y: Double(point.y - offset.y)) {
-            let key = graph.runs[run].key
-            if openRuns.contains(key) { openRuns.remove(key) } else { openRuns.insert(key) }
-            // (A box that goes out of sight with its run is not the selected one any more.)
-            if let selected = selectedIndex, graph.boxes[selected].run == run, graph.runs[run].isOpen { selectedKey = nil }
-            rebuild()
-            return
-        }
-        guard let index = graph.box(atX: Double(point.x - offset.x), y: Double(point.y - offset.y)) else {
-            selectedKey = nil
-            needsDisplay = true
-            onSelect?(nil)
-            return
-        }
-        let box = graph.boxes[index]
-        selectedKey = box.key
-        if box.hasDetails {
-            if open.contains(box.key) { open.remove(box.key) } else { open.insert(box.key) }
-        }
-        rebuild()
+        // A click on a run of cheap operators opens it into its boxes; one on its header closes it. A click on
+        // a box marks it and opens or closes its details; one beside them marks none.
+        state.click(x: Double(point.x - offset.x), y: Double(point.y - offset.y))
+        changed()
     }
 
     @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
@@ -605,7 +546,7 @@ final class ProfileTreeView: NSView {
         if number < 0 {
             guard graph.runs.indices.contains(-number - 1) else { return "" }
             let run = graph.runs[-number - 1]
-            return run.description + "\n" + (run.isOpen ? "Click to show them as one again." : "Click to show each of them.")
+            return run.hint
         }
         guard graph.boxes.indices.contains(number - 1) else { return "" }
         return graph.boxes[number - 1].description
@@ -795,10 +736,11 @@ extension ProfileTreeView {
 
 /// The share of each kind of operator in the statement's time, as one bar in the kinds' colours.
 final class ProfileKindBarView: NSView {
+    /// What the bar says in words, the kind with the most time first (set before the kinds).
+    var words: [String] = []
     var kinds: [ProfileKindShare] = [] {
         didSet {
             needsDisplay = true
-            let words = kinds.filter { $0.seconds > 0 }.sorted { $0.seconds > $1.seconds }.map { "\($0.kind.label) (\($0.count)): \(Words.percent($0.fraction))" }
             toolTip = words.isEmpty ? nil : words.joined(separator: "\n")
             setAccessibilityValue(words.joined(separator: ", "))
         }
@@ -867,6 +809,7 @@ final class ProfileRankingViewController: NSViewController {
 
     func show(_ graph: ProfileGraph) {
         _ = view
+        kindBar.words = graph.kindWords
         kindBar.kinds = graph.kinds
         list.ranking = graph.ranking
     }
@@ -881,7 +824,7 @@ final class ProfileRankingView: NSView {
             setAccessibilityElement(true)
             setAccessibilityRole(.list)
             setAccessibilityLabel("Operators by time")
-            setAccessibilityValue(ranking.map { "\($0.title)\($0.subtitle.map { " " + $0 } ?? ""): \(Words.elapsed($0.seconds)), \(Words.percent($0.fraction))" }.joined(separator: "; "))
+            setAccessibilityValue(ranking.map(\.spoken).joined(separator: "; "))
         }
     }
     /// The box that is selected in the tree (its index), marked here.

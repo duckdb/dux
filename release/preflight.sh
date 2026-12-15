@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks a built, not yet release-signed DUX.app before any signing or notarization is spent
+# Checks a built, not yet release-signed dux.app before any signing or notarization is spent
 # on it. A release with a wrong feed or a wrong key can never be fixed by an update.
 #
-#   preflight.sh <DUX.app> <app version X.Y.Z> <app build N> <DuckDB version X.Y.Z>
+#   preflight.sh <dux.app> <app version X.Y.Z> <app build N> <DuckDB version X.Y.Z>
 #
 # The app's version and build are its own (release/set-version.sh); the DuckDB version is the
 # one that is expected inside. The feed and the public key are compared with
@@ -25,9 +25,9 @@ plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST" 2>/dev/null || tru
 setting() { "$HERE/load-env.sh" | sed -n "s/^$1=//p"; }
 
 [ -f "$PLIST" ] || fail "$PLIST not found"
-[ "$(basename "$APP")" = "DUX.app" ] || fail "the bundle is not named DUX.app"
+[ "$(basename "$APP")" = "dux.app" ] || fail "the bundle is not named dux.app"
 for key in CFBundleName CFBundleDisplayName; do
-  [ "$(plist_get "$key")" = "DUX" ] || fail "$key is not DUX"
+  [ "$(plist_get "$key")" = "dux" ] || fail "$key is not dux"
 done
 # What installed copies hang on is what it was when the app was called DuckDB (up to 0.1.13), and
 # must never change: the identifier (preferences, permissions, the Keychain, Sparkle's check that
@@ -157,4 +157,4 @@ else
     *) fail "version $VERSION (build $BUILD) must not be released after what is published" ;;
   esac
 fi
-echo "preflight ok: DUX.app $VERSION (build $BUILD), DuckDB $DUCKDB inside, feed $FEED"
+echo "preflight ok: dux.app $VERSION (build $BUILD), DuckDB $DUCKDB inside, feed $FEED"

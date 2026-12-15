@@ -1,20 +1,21 @@
 # Architecture of the UI mode
 
-DUX.app has two kinds of window: the terminal (the bundled command line client on a
+dux.app has two kinds of window: the terminal (the bundled command line client on a
 pseudo-terminal; `docs/DEVELOPING.md`) and a native window with
 a sidebar, a SQL editor and a result grid that runs DuckDB inside the app's process. This file
 describes the second kind: its modules and the contracts between them. `docs/DEVELOPING.md` is the
 description of the app as a whole, of how it is built and how it is released.
 
-The app is DUX, short for "DuckDB User eXperience", and its bundle is `DUX.app`; up to 0.1.13
-it was DuckDB, in `DuckDB.app`. What state hangs on kept the old word: the bundle identifier
+The app is dux, short for "DuckDB User eXperience", and its bundle is `dux.app`; up to 0.1.13
+it was DuckDB, in `DuckDB.app`, and from 0.1.14 to 0.3.0 its name was written in capitals, the
+bundle having the former name `DUX.app`. What state hangs on kept the old word: the bundle identifier
 `org.duckdb.DuckDB`, the executable `Contents/MacOS/DuckDB`, the folders under Application
 Support and Caches, the marks of the app's lines in a shell's startup file and `TERM_PROGRAM`
-(`AppIdentity` in `Sources/LauncherCore`). A copy installed as `DuckDB.app` keeps that file
-name through the update, because Sparkle installs at the host's path, and renames its own
-bundle to `DUX.app` at its next ordinary launch from an Applications folder
+(`AppIdentity` in `Sources/AppBasics`). A copy installed under one of the earlier file names
+keeps that file name through the update, because Sparkle installs at the host's path, and renames
+its own bundle to `dux.app` at its next ordinary launch from an Applications folder
 (`InstallLocation.renameTarget`, `FormerName` in `Sources/DuckDB/Startup.swift`); the move to
-Applications replaces a `DuckDB.app` that is there (`InstallLocation.formerBundle`). "DuckDB"
+Applications replaces a copy under an earlier name that is there (`InstallLocation.formerBundles`). "DuckDB"
 without ".app" in this file is the database: the engine and the command line client inside.
 
 Everything is AppKit (SwiftUI only for leaf panels), built with the Command Line Tools, for
@@ -32,7 +33,8 @@ macOS 13, arm64 and x86_64. No web views, no third-party editor or grid componen
 | `Workbench` | `Sources/Workbench` | Models and controllers of the windows: query tabs, live querying, result paging, statistics scheduling. No views; tested without a screen | `DuckDBEngine`, `Assistant`, Foundation |
 | `Geometry` | `Sources/Geometry` | Geometry values without a screen: reading WKB and WKT, which columns hold geometries, the sketch of a value, its label, the map's projection and viewport, the map file (see "Geometries and the map") | Foundation |
 | `GeometryViews` | `Sources/GeometryViews` | The sketch drawn, and the map panel: a view that shows geometries on the world's outlines | `Geometry`, `VegaLite` (the palette), AppKit |
-| `geometry-check` | `Sources/GeometryCheck` | The geometry parts as a program: pictures, measurements, a window on a statement's geometries, and the builder of the map file. Not in the bundle | `Geometry`, `GeometryViews`, `DuckDBEngine` |
+| `geometry-check` | `Sources/GeometryCheck` | The geometry parts as a program: pictures, measurements, a window on a statement's geometries, and the builder of the map file. Not in the bundle | `Geometry`, `GeometryViews`, `MapBuild`, `DuckDBEngine` |
+| `MapBuild`, `dux-map-build` | `Sources/MapBuild`, `Sources/DuxMapBuild` | The builder of the map file: reads Natural Earth's shapefiles itself and writes `world.duxmap`. As a program for the builds, on the Mac and on Windows. Not in the bundle | `Geometry`, Foundation |
 | `AppViews` | `Sources/AppViews` | Views that are tested without the app (the executable cannot be imported by tests): the line that says the app is working | AppKit, QuartzCore |
 | `AssistantLlama` | `Sources/AssistantLlama` | The runtime behind `Assistant`: a local model run by llama.cpp's `llama-server` on 127.0.0.1 | `Assistant`, Foundation |
 | `AskCommandLine` | `Sources/AskCommandLine` | `--ask`: a conversation without a window, printed and written as JSON. One implementation for the app and for `duckdb-ask` | `Workbench`, `AssistantLlama`, `DuckDBEngine`, `Assistant` |
@@ -538,7 +540,7 @@ added) is the only use of the network for asking, and happens only when the pers
 Download or Resume: one GET for the catalogue's address (`LlamaCatalogueModel.url`: https,
 huggingface.co, a pinned commit) and the redirect to the storage it answers with. The
 session is ephemeral, without cookies, cache or credentials; the request says
-"DUX.app/<version>" (the app's own version, 0.1.0) and nothing else. No telemetry, no account, no token.
+"dux.app/<version>" (the app's own version, 0.1.0) and nothing else. No telemetry, no account, no token.
 
 - The bytes are appended to `<file>.partial` in the models folder. **The partial file is
   the whole state of a download**: its length is where the next request begins (`Range`),
@@ -1100,9 +1102,13 @@ Geometries on both sides of the antimeridian are drawn as one shape (`GeoExtent`
 
 **The map** is drawn by the app from one file of its own, `world.duxmap`: no map service, no
 tiles from anywhere, no network. The file is made at build time by
-`scripts/build-map-data.sh` from Natural Earth's 1:10m data (public domain;
+`scripts/build-map-data.sh` (on Windows by `scripts/build-windows.ps1 map`, which reads its
+pins from that script) from Natural Earth's 1:10m data (public domain;
 `ThirdParty/natural-earth/NOTICE.md`): countries, state and province lines, the counties of
-the United States, lakes, rivers, names. It is a pyramid of squares of longitude and
+the United States, lakes, rivers, names. The builder is `dux-map-build` (`Sources/MapBuild`,
+Foundation only). The same archives give the same file on a Mac and on Windows, byte for
+byte, so its SHA-256 is pinned beside the archives' (`MAP_SUM` in the script) and each build
+refuses a map that is another file. It is a pyramid of squares of longitude and
 latitude at four levels (90°, 22.5°, 5.6° and 1.4° wide), each level reduced from the same
 source to what its squares can show, clipped to the square with a margin, and written as
 small whole numbers (`MapFile.swift` has the format). A view reads the squares it shows at
@@ -1124,6 +1130,27 @@ drawing follows when the gesture has ended (`MapRenderer.draw(in:viewport:moving
 `MapPanelView.settleDelay`). The same picture serves a view that is drawn again unchanged.
 Without the map file (a build that left `scripts/build-map-data.sh` out) the geometry is
 shown on a graticule alone, with a line that says so.
+
+**The panel without AppKit** (`MapScene.swift`, `MapSession.swift`, `MapPalette.swift` in
+`Sources/Geometry`). For a window on another toolkit the panel exists a second time as
+values. `MapSession` is what the view keeps: the geometries, their placement and extent, the
+viewport, and fit, pan, zoom and resize with the view's rules (a fitted view stays fitted
+when it is resized; a step that changes nothing does not unfit it), the read-out and the
+sentences for a screen reader. `MapSceneBuilder` makes a `MapScene` of it: the picture as a
+list of operations in view coordinates (fill, clip to a tile, path with fill and stroke,
+ellipse, rounded box, text with or without a halo), in which everything `MapRenderer.draw`
+decides is already decided: the level, the reduction far out, what is in sight, the six
+passes over the world, the graticule and its labels, the geometries with their simplified
+outlines kept per factor of two, markers and the ring around a speck, the names by rank
+without overlap and outside the corners, the scale, the note. A drawer only follows the
+list and says how large a text is in its fonts. `MapPalette` has the colours as numbers
+(the theme's values; the charts' category colours are handed in, Geometry does not know
+VegaLite). `MapRenderer` does not draw from the list: it keeps its paths as `CGPath` and
+its picture of the world for gestures, and is as it was. That the two are the same
+picture is a test (`Tests/GeometryViewsTests/SceneTests.swift`): the list drawn with Core
+Graphics against `MapRenderer`'s drawing, pixel by pixel, on a small map and on the app's
+from the whole world to a street. DUX for Windows draws the list with GDI+
+(`Sources/DuxCore/MapPicture.swift`, `MapCore.swift`; `docs/WINDOWS.md`, "The map panel").
 
 **In the result grid** (`Workbench/GeometryCells.swift`, `ResultGridViewController`,
 `GridGeometryMaps.swift`). `GeometryCells` belongs to one result: it knows which columns
@@ -1157,24 +1184,24 @@ row ids of the pages), and implements:
    picture coordinates with y down; `GeometrySketchRenderer` is forty lines) and the label
    of `GeometryCellContent`, the placeholder while it is `nil`, and `spoken` for the screen
    reader;
-2. the map's drawing: what `MapRenderer` does with `WorldMap` (tiles of a level:
-   `tiles(in:level:)`, `tile(_:)`, layers of rings and lines, labels), `MapViewport`
-   (projection, `toView`, `visiblePlane`), `Graticule`, `MapScale` and `MapReadout`: land,
-   lakes, rivers and borders per layer in the theme's colours, names, the geometries, the
-   graticule with its labels, the scale bar, the note of `GeometryPlacement`; and the
-   picture that is moved during a gesture;
+2. the map's drawing: follow a `MapScene` (`MapSceneBuilder.scene(_:palette:measure:)`:
+   rectangles, clipped paths, ellipses, boxes and texts in view coordinates, in order, with
+   the colours of `MapPalette`), and show the last picture moved and scaled during a
+   gesture;
 3. the map's hands: drag, wheel, pinch, double click and keys turned into
-   `MapViewport.panned`, `zoomed(by:around:)` and the fit (`fittedViewport`), the read-out
-   under the pointer, the three buttons and the one for a window;
+   `MapSession.panned`, `zoomed(by:around:)` and `fitted()`, the read-out under the pointer
+   (`MapSession.readout(at:)`), the three buttons and the one for a window;
 4. hosting: a row that grows by `GeometryCells.map(row:)?.height` with the map under it, the
    handle on its lower edge (`setMapHeight`), the window for one or several geometries
    (`GeometryCells.geometry` and `geometries`), the menu item, and the keys (right, left,
    Space) calling `toggleMap`;
-5. finding the map file beside the program (`WorldMapFile.url` is the Mac's answer).
+5. finding the map file beside the program (`WorldMapFile.url` is the Mac's answer,
+   `MapPanels.mapFile` the one of DUX for Windows).
 
 `geometry-check` is all of this as a program: `sheet` and `shots` write pictures, `map` one
 picture of a statement's geometries, `show` opens the panel in a window, `measure` prints
-what a cell and a drawing cost, `build-map` writes the map file.
+what a cell and a drawing cost, `build-map` writes the map file (what `dux-map-build` does,
+which the builds use because it needs no AppKit).
 
 Not built: reprojection (a geometry in a projected system is shown on a plane, not moved
 onto the map); a more detailed map as a download; counties outside the United States
@@ -1698,7 +1725,7 @@ Four things have a version, and none follows from another.
 
 - **The app's version** (`CFBundleShortVersionString`, `APP_VERSION` in
   `release/release.env`, `0.1.0`): for people. The About panel, Settings, the names of the disk
-  image and the archive, the release tag, "DUX.app/0.1.0" in the model download's request,
+  image and the archive, the release tag, "dux.app/0.1.0" in the model download's request,
   `TERM_PROGRAM_VERSION` in the terminal windows. Raised by hand for every release. The app
   only ever asks whether it is the same as another one ("Not Now" for the PATH holds until
   the version is another one, `ShellPath.shouldLook`); nothing in the app orders two of them.
@@ -1710,7 +1737,7 @@ Four things have a version, and none follows from another.
 - **The DuckDB inside**: whatever `scripts/fetch-duckdb.sh` fetched, the same for the linked
   engine and the bundled command line client (the build checks that). It is in the bundle as
   `Contents/Resources/duckdb-source.json` and is said beside the app's version wherever that
-  is said in full (`AppIdentity.versionLine`: "DUX.app 0.1.0 (18), with DuckDB 2.0.1
+  is said in full (`AppIdentity.versionLine`: "dux.app 0.1.0 (18), with DuckDB 2.0.1
   inside"; the first line of the DuckDB menu asks the engine itself). It is not in
   `Info.plist`, and no code may take the bundle's version for it.
 - **The formats** of what is kept (`SessionSnapshot.currentVersion`, `SessionState.currentVersion`,

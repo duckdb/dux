@@ -4,10 +4,10 @@
 // and its tests work against the protocols, `AssistantMock` stands in until there is one.
 import Foundation
 
-/// The app's name, in one place: every sentence that says it reads it from here. (DUX, short for
+/// The app's name, in one place: every sentence that says it reads it from here. (dux, short for
 /// "DuckDB User eXperience"; DuckDB is the database inside. `AppIdentity` in LauncherCore has the same.)
 public enum AppName {
-    public static let display = "DUX"
+    public static let display = "dux"
 }
 
 /// How much memory a Mac has, in the steps models are recommended for.

@@ -1,4 +1,4 @@
-// Ask, as the window of DUX for Windows shows it: the conversation in front (Workbench's AskOutline: the same
+// Ask, as the window of dux for Windows shows it: the conversation in front (Workbench's AskOutline: the same
 // things, words and rules as the Mac's views), the start page, the models while none answers, and the commands
 // of everything that can be clicked in an answer.
 #if os(Windows)

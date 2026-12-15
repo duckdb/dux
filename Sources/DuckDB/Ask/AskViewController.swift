@@ -158,6 +158,7 @@ final class AskViewController: NSViewController, NSTextViewDelegate {
         return button
     }()
     private let footRow = AskTheme.stack(vertical: false, spacing: 8, alignment: .centerY)
+    let loadBars = LoadIndicator.bars()
     private lazy var modelButton = AskTheme.smallButton("", target: self, action: #selector(showModels(_:)))
     private lazy var newButton = AskTheme.smallButton("New Conversation", symbol: "plus.bubble", target: self, action: #selector(newConversation(_:)))
     private var editing: AskTurn?
@@ -263,7 +264,8 @@ final class AskViewController: NSViewController, NSTextViewDelegate {
         modelButton.contentTintColor = .secondaryLabelColor
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for view in [modelButton, spacer, newButton] as [NSView] { footRow.addArrangedSubview(view) }
+        // (Between them, at the trailing end: the load of the app itself, of which the model is the largest part.)
+        for view in [modelButton, spacer, loadBars, newButton] as [NSView] { footRow.addArrangedSubview(view) }
         queueView.onRemove = { [weak self] id in self?.conversation.removeQueued(id) }
         queueView.onSend = { [weak self] in self?.conversation.sendQueued() }
         // From the top: what the conversation is about, what waits to be sent, the progress line, the input.

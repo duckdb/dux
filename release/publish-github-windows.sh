@@ -73,7 +73,7 @@ def sha256(path):
 with open(feed_path, encoding="utf-8-sig") as f:
     s = json.load(f)
 if s.get("schema") != 1: stop("the feed has schema %r: this script reads schema 1" % s.get("schema"))
-if s.get("app") != "DUX": stop("the feed is not of DUX")
+if s.get("app") != "DUX": stop("the feed is not of dux")
 if s.get("tag") != tag: stop("the files are of %s, the tag is %s" % (s.get("tag"), tag))
 version = s.get("app_version", "")
 if tag != "v" + version: stop("version %s does not belong to tag %s" % (version, tag))
@@ -84,14 +84,14 @@ lines = []
 for arch in ("x64", "arm64"):
     i = installers[arch]
     name = i.get("file", "")
-    if name != "DUX-%s-windows-%s.msi" % (version, arch): stop("the installer for %s is named %r" % (arch, name))
+    if name != "dux-%s-windows-%s.msi" % (version, arch): stop("the installer for %s is named %r" % (arch, name))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name): stop("%r is not a file name for a release" % name)
     if not i.get("signer"): stop("%s is not signed (the feed records no signer)" % name)
     path = os.path.join(folder, name)
     if not os.path.isfile(path): stop("%s is not there" % path)
     if sha256(path) != i.get("sha256") or os.path.getsize(path) != i.get("size"):
         stop("%s is not the file the feed describes" % name)
-    fixed = "DUX-windows-%s.msi" % arch
+    fixed = "dux-windows-%s.msi" % arch
     fixed_path = os.path.join(folder, fixed)
     if not os.path.isfile(fixed_path): stop("%s is not there" % fixed_path)
     if sha256(fixed_path) != i["sha256"]: stop("%s is not a copy of %s" % (fixed, name))
@@ -120,7 +120,7 @@ STATE="$(release_state)"
 if [ -z "$STATE" ]; then
   # --verify-tag: never make the tag here; a release belongs to a tag that was pushed.
   if gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag --latest=false \
-       --title "DUX $VERSION" --notes-file "$NOTES"; then
+       --title "dux $VERSION" --notes-file "$NOTES"; then
     echo "made the release"
   else
     echo "making the release failed; looking whether it is there now (made by another job)"

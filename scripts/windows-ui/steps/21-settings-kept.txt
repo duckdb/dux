@@ -6,7 +6,7 @@ is Mode.Terminal on
 wait Terminal.Screen 30 D 
 # The help from the terminal, and back to it.
 key F1
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 key Escape
 gone Page.Title
 focused Terminal.Screen
@@ -36,7 +36,7 @@ gone Close.DoNotAsk
 wait Terminal.Screen 5 D 
 # Everything back to what it is as it comes, with the mouse this time.
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 clickat Menu.app.settings
 wait Page.Title 10 ^Settings$
 clickat Setting.TerminalFontSize

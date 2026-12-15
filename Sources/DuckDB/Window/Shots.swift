@@ -29,6 +29,8 @@
 // column, a view, an attached database's table, a part that is still being read, one that
 // was not previewed), y geometries (GeometryShots.swift: the sketches in the cells, the map under a row and in a
 // window, several on one map, a column in another coordinate system, geometries in BLOB and text columns).
+// load: the load bars at the end of the status line (LoadShots.swift: idle, busy, the memory warning, a download) and
+// their detail panel.
 //
 // Run it with HOME and CFFIXED_USER_HOME pointing at a scratch directory: the tabs' texts
 // then go there, and the terminal's client reads no startup file of the user's. Preferences
@@ -92,6 +94,9 @@ enum Shots {
         // Before anything asks for a preference: the run's own, in its scratch home.
         ShotDefaults.install(ShotDefaults(file: chosen.home.appendingPathComponent("Preferences/shots.plist")))
         MainActor.assumeIsolated {
+            // The load bars of these windows read nothing: a picture does not depend on what the machine was
+            // doing (the scene that shows them, `load`, hands them the readings it wants to show).
+            LoadIndicator.isLive = false
             let application = NSApplication.shared
             // No Dock icon, never in front.
             application.setActivationPolicy(.accessory)
@@ -426,6 +431,7 @@ enum Shots {
             guard controller.results.explorer.view.frame.width >= ColumnExplorerViewController.minimumWidth else { throw Failure(description: "the Column Explorer is \(controller.results.explorer.view.frame.width) pt wide") }
             try capture(controller.window, "a-main" + suffix, in: options)
         }
+        if wants("load") { try await loadScene(controller, options, suffix: suffix) }
         if wants("d") {
             controller.results.showExecution(true)
             await pause(0.2)

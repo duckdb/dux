@@ -45,7 +45,7 @@ internal static class Core
         }
         catch (DllNotFoundException)
         {
-            return "A part of DUX is missing beside the program: DuxCore.dll, or a library it needs (duckdb.dll, Swift's runtime).";
+            return "A part of dux is missing beside the program: DuxCore.dll, or a library it needs (duckdb.dll, Swift's runtime).";
         }
         finally { Marshal.FreeCoTaskMem(list); }
     }

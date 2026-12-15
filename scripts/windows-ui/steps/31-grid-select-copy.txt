@@ -1,0 +1,84 @@
+# The result grid under the hands: a click selects, Shift and the arrows make a rectangle, the row's number takes
+# the row, Ctrl+A all; what is selected is copied as text, with names, as CSV; a header sorts with a click, three
+# clicks and it is as it came; a divider is dragged and double-clicked; a long value is shown whole.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT i AS id, 'name ' || i AS name, i * 1.5 AS amount, CASE WHEN i % 4 = 0 THEN NULL ELSE 'x' || i END AS tag, repeat('long text ', 40) || i AS story FROM range(1, 2001) t(i);
+click Sql.Run
+wait Sql.Status 30 ^Run · 2,000 rows · 5 columns
+wait Sql.Grid.State 10 rows=2000 .* selection=none
+# A click, then Shift with the arrows: a rectangle, and what the status line says of it.
+clickat Sql.Grid.Cell.1.1
+wait Sql.Grid.State 5 selection=r2c2:r2c2 focus=r2c2
+wait Sql.Grid.Selection 5 ^row 2$
+key Shift+Down
+key Shift+Right
+wait Sql.Grid.State 5 selection=r2c2:r3c3 focus=r3c3
+wait Sql.Grid.Selection 5 ^2 × 2 cells
+shot grid-selection-light
+key Ctrl+c
+clipboard 5 ^name 2\t3\.0\r?\nname 3\t4\.5\s*$
+key Ctrl+Shift+c
+clipboard 5 ^name\tamount\r?\nname 2\t3\.0\r?\n
+# The menu of the selection, opened with the other button: the Mac's commands.
+rclickat Sql.Grid.Cell.2.2
+some Sql.Grid.Menu.copyHeader
+some Sql.Grid.Menu.copyMarkdown
+some Sql.Grid.Menu.copyInsert
+some Sql.Grid.Menu.inspect
+enabled Sql.Grid.Menu.copyInList no
+screenshot grid-menu-light
+click Sql.Grid.Menu.copyCsv
+clipboard 5 ^name,amount\r?\nname 2,3\.0\r?\nname 3,4\.5
+# A click with Shift held extends from where the selection began.
+clickat Sql.Grid.Cell.0.0
+wait Sql.Grid.State 5 selection=r1c1:r1c1
+key Ctrl+Down
+wait Sql.Grid.State 5 top=19\d\d .*selection=r2000c1:r2000c1
+key Ctrl+Up
+wait Sql.Grid.State 5 selection=r1c1:r1c1
+# The row's number takes the whole row; Ctrl+A everything.
+clickat Sql.Grid.Row.4
+wait Sql.Grid.State 5 selection=r5c1:r5c5
+key Ctrl+a
+wait Sql.Grid.State 5 selection=r1c1:r2000c5
+wait Sql.Grid.Selection 5 ^2,000 × 5 cells
+key Ctrl+c
+clipboard 5 ^1\tname 1\t1\.5\tx1\tlong text
+# One column selected: a list for IN (…).
+clickat Sql.Grid.Cell.0.0
+key Shift+Down
+key Shift+Down
+rclickat Sql.Grid.Cell.1.0
+enabled Sql.Grid.Menu.copyInList yes
+click Sql.Grid.Menu.copyInList
+clipboard 5 ^\(1, 2, 3\)$
+# A header sorts: ascending, descending, and as it came. The grid is at its top after each.
+clickat Sql.Grid.Header.2
+wait Sql.Grid.State 10 sort=3a
+clickat Sql.Grid.Header.2
+wait Sql.Grid.State 10 top=0 .* sort=3d
+rows Sql.Grid 1
+wait Sql.Grid.Cell.0.0 5 ^2,?000$
+theme dark
+shot grid-sorted-dark
+theme light
+clickat Sql.Grid.Header.2
+wait Sql.Grid.State 10 sort= open
+wait Sql.Grid.Cell.0.0 5 ^1$
+# A divider: dragged it makes the column wider, a double click fits it to what it holds.
+dragedge Sql.Grid.Header.1 80
+wait Sql.Grid.State 5 widths=\d+,(1[6-9]\d|2\d\d),
+dbledge Sql.Grid.Header.4
+wait Sql.Grid.State 5 widths=\d+,\d+,\d+,\d+,([4-9]\d\d|1[01]\d\d|1200)
+# A long value whole: a double click, or Space; Escape closes it.
+key Ctrl+Home
+dblclickat Sql.Grid.Cell.0.4
+wait Sql.Grid.Inspector.Title 5 story
+wait Sql.Grid.Inspector.Detail 5 VARCHAR · row 1
+wait Sql.Grid.Inspector.Text 5 long text long text .* 1$
+shot grid-inspector-light
+click Sql.Grid.Inspector.CopyValue
+clipboard 5 ^long text long text .*long text 1$
+key Escape
+gone Sql.Grid.Inspector.Title

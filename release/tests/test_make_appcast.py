@@ -27,7 +27,7 @@ FLAT = "https://install.duckdb.org/app/macos/{file}"
 def manifest(version, build=None, **over):
     """A release. Without a build: one of the old scheme (build <version>.1), which had a
     release per DuckDB version; with one: the app's own version and its build number."""
-    m = {"version": version, "build": str(build) if build is not None else version + ".1", "file": "DUX-%s-macos.zip" % version,
+    m = {"version": version, "build": str(build) if build is not None else version + ".1", "file": "dux-%s-macos.zip" % version,
          "length": 1000 + len(version), "edSignature": SIG, "sha256": "0" * 64, "minimumSystemVersion": "13.0",
          "releaseNotes": "Notes for %s & <more>" % version, "publishedAt": 1794000000000}
     m.update(over)
@@ -51,7 +51,7 @@ class Build(unittest.TestCase):
         first = items[0]
         enc = first.find("enclosure")
         self.assertEqual(enc.get("url"),
-                         "https://github.com/duckdb/dux/releases/download/v0.9.0/DUX-0.9.0-macos.zip")
+                         "https://github.com/duckdb/dux/releases/download/v0.9.0/dux-0.9.0-macos.zip")
         self.assertNotIn("?", enc.get("url"))
         self.assertEqual(enc.get("length"), str(1000 + len("0.9.0")))
         self.assertEqual(enc.get(S + "edSignature"), SIG)
@@ -66,19 +66,19 @@ class Build(unittest.TestCase):
         items = self.items(xml)
         self.assertEqual([i.find("s:version", NS).text for i in items], ["18", "2.0.1.17", "2.0.0.1"])
         self.assertEqual([i.find("s:shortVersionString", NS).text for i in items], ["0.1.0", "2.0.1", "2.0.0"])
-        self.assertTrue(items[0].find("enclosure").get("url").endswith("/download/v0.1.0/DUX-0.1.0-macos.zip"))
+        self.assertTrue(items[0].find("enclosure").get("url").endswith("/download/v0.1.0/dux-0.1.0-macos.zip"))
         # The old releases keep the addresses they were published at, when their template is given.
         xml = make_appcast.build(pairs(manifest("2.0.1", "2.0.1.17")), GITHUB, "v{version}-{build}")
-        self.assertTrue(self.items(xml)[0].find("enclosure").get("url").endswith("/download/v2.0.1-17/DUX-2.0.1-macos.zip"))
+        self.assertTrue(self.items(xml)[0].find("enclosure").get("url").endswith("/download/v2.0.1-17/dux-2.0.1-macos.zip"))
 
     def test_the_download_address_is_independent_of_the_feed(self):
         """The feed can be on duckdb.org and the archives elsewhere: only the template counts."""
         xml = make_appcast.build(pairs(manifest("0.1.0", 18)), FLAT)
         self.assertEqual(self.items(xml)[0].find("enclosure").get("url"),
-                         "https://install.duckdb.org/app/macos/DUX-0.1.0-macos.zip")
+                         "https://install.duckdb.org/app/macos/dux-0.1.0-macos.zip")
         xml = make_appcast.build(pairs(manifest("0.1.0", 18)), "https://example.org/{version}/{build}/{file}", "r{build}")
         self.assertEqual(self.items(xml)[0].find("enclosure").get("url"),
-                         "https://example.org/0.1.0/18/DUX-0.1.0-macos.zip")
+                         "https://example.org/0.1.0/18/dux-0.1.0-macos.zip")
 
     def test_expect_newest(self):
         make_appcast.build(pairs(manifest("0.1.0", 18), manifest("0.1.1", 19)), GITHUB, expect_newest="19")
@@ -118,7 +118,7 @@ class Build(unittest.TestCase):
     def test_a_local_address_only_when_asked_for(self):
         """release/test-update-local.sh serves the archive from this Mac; nothing else may."""
         xml = make_appcast.build(pairs(manifest("2.0.0")), "http://127.0.0.1:8123/{file}", allow_local=True)
-        self.assertEqual(self.items(xml)[0].find("enclosure").get("url"), "http://127.0.0.1:8123/DUX-2.0.0-macos.zip")
+        self.assertEqual(self.items(xml)[0].find("enclosure").get("url"), "http://127.0.0.1:8123/dux-2.0.0-macos.zip")
         for template in ("http://example.org/{file}", "http://localhost.example.org:80/{file}", "http://127.0.0.1/{file}"):
             with self.assertRaises(make_appcast.AppcastError, msg=repr(template)):
                 make_appcast.build(pairs(manifest("2.0.0")), template, allow_local=True)

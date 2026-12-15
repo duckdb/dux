@@ -29,13 +29,13 @@ public enum SettingsPane: String, CaseIterable, Sendable {
         }
     }
 
-    /// The preference keys whose controls are in this pane. The first five of General are
-    /// not this module's: the four of LauncherCore.AppSettings (the look of the windows and
-    /// the question before closing) and Sparkle's own key for its automatic checks.
+    /// The preference keys whose controls are in this pane. The first six of General are
+    /// not this module's: the five of LauncherCore.AppSettings (the look of the windows, the
+    /// question before closing and the load bars) and Sparkle's own key for its automatic checks.
     public var keys: [String] {
         switch self {
         case .general:
-            return ["Appearance", "TerminalFontName", "TerminalFontSize", "ConfirmBeforeClosing", "SUEnableAutomaticChecks",
+            return ["Appearance", "TerminalFontName", "TerminalFontSize", "ConfirmBeforeClosing", "ShowLoadIndicator", "SUEnableAutomaticChecks",
                     WorkbenchSettings.Key.restoreWindows, WorkbenchSettings.Key.defaultMode]
         case .ask:
             return [AskSettings.Key.model, AskSettings.Key.hidesQueryLog]

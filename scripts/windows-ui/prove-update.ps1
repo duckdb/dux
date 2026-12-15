@@ -1,8 +1,8 @@
-# Proves, on a Windows desktop, that an installed DUX updates itself: it installs an older build for this
+# Proves, on a Windows desktop, that an installed dux updates itself: it installs an older build for this
 # account, serves a newer build's installer and its signed feed from this computer, and works the window with
 # real clicks (drive.ps1, the steps in update-steps\): the update is found, its notes are shown, it is fetched,
 # checked, installed, and the app comes back as the new build. Then it shows what is refused: an installer of
-# which one byte was changed, and a feed signed with another key. At the end DUX is removed again.
+# which one byte was changed, and a feed signed with another key. At the end dux is removed again.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\windows-ui\prove-update.ps1 -Old <older installer.msi> -Served <folder> [-Shots <folder>] [-Port 8765] [-Only 13]
 #
@@ -42,7 +42,7 @@ function Installer([string]$Arguments) {
 function Installed-Version { [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Split-Path -Parent $installed) 'DUX.dll')).Version.ToString() }
 function Remove-Dux {
   Get-Process -Name DUX -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed } | ForEach-Object { $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(8000)) { Stop-Process -Id $_.Id -Force } }
-  # (Every DUX that is installed, by what all its installers have in common: Windows\Installer\DUX.wxs, UpgradeCode.)
+  # (Every dux that is installed, by what all its installers have in common: Windows\Installer\DUX.wxs, UpgradeCode.)
   foreach ($code in @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts('{A42CD6B0-7C11-46B9-B720-607A522ADF44}'))) { Installer "/x $code /qn" }
 }
 function Install-Old {
@@ -76,13 +76,13 @@ Copy-Item -LiteralPath $feedFile -Destination $keptFeed
 try {
   $was = Install-Old
   $oldBuild = $was.Split('.')[3]
-  Write-Output "installed: DUX $was; on the server: build $new"
+  Write-Output "installed: dux $was; on the server: build $new"
 
   # ---- 1. found, shown, fetched, installed, opened again
   if ($Only.Contains('1')) {
     if (-not (Scene '1-update.txt' $oldBuild)) { $failed += '1-update.txt' }
     $now = Installed-Version
-    Write-Output "installed now: DUX $now"
+    Write-Output "installed now: dux $now"
     if ($now -ne $feed.version) { $failed += "after the update the installed version is $now, not $($feed.version)" }
     $kept = Get-Content -Raw -LiteralPath $state | ConvertFrom-Json
     if ($kept.Skipped -ne $feed.version) { $failed += "the skipped version was not remembered ($($kept.Skipped))" }
@@ -100,7 +100,7 @@ try {
     $now = Installed-Version
     if ($now -ne $was) { $failed += "the changed installer was installed: $now" }
     if (Test-Path (Join-Path $env:LOCALAPPDATA 'DuckDB\Updates\*')) { $failed += 'something of the changed installer was kept' }
-    Write-Output "installed still: DUX $now"
+    Write-Output "installed still: dux $now"
   }
 
   # ---- 3. a feed signed with another key is not read

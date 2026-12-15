@@ -165,12 +165,6 @@ internal sealed class AskPane : UserControl
 
     // MARK: what the core says
 
-    public void Rows(JsonElement page)
-    {
-        var id = page.Text("target");
-        foreach (var data in turnViews.Values.SelectMany(t => t.Data)) if (data.Target == id) data.Rows(page);
-    }
-
     public void Chart(JsonElement e)
     {
         var id = e.Text("target");
@@ -206,7 +200,7 @@ internal sealed class AskPane : UserControl
         var ready = ask.Flag("ready");
         input.IsEnabled = ready;
         send.IsEnabled = ready;
-        ToolTipService.SetToolTip(send, running ? "Send when DUX is ready (Enter)" : "Ask (Enter)");
+        ToolTipService.SetToolTip(send, running ? "Send when dux is ready (Enter)" : "Ask (Enter)");
         ring.IsActive = running;
         progress.Text = ask.Text("progress");
         progressRow.Visibility = running ? Visibility.Visible : Visibility.Collapsed;

@@ -1,30 +1,31 @@
-# DUX
+# dux
 
 **Everything runs locally. Your data, your questions and the answers never leave your computer.**
 **No telemetry, no analytics, no usage statistics, no account, no sign-in.**
 
-DUX, the DuckDB User eXperience, is an app for looking at and analysing your own data
+dux, the DuckDB User eXperience, is an app for looking at and analysing your own data
 files with [DuckDB](https://duckdb.org). You can ask questions in plain language, and a model that
 runs on your own computer answers them with DuckDB queries; you can write SQL in an editor that shows
 results, column statistics and how a query was executed; or you can use the DuckDB command
 line client in a terminal window. The three are modes of the same window.
 
-![A DUX window in Ask mode: the question "Plot body mass against flipper length, by species", the query that was run for it, and the answer with a scatter chart of the Palmer penguins](docs/images/overview.png)
+![A dux window in Ask mode: the question "Plot body mass against flipper length, by species", the query that was run for it, and the answer with a scatter chart of the Palmer penguins](docs/images/overview.png)
 
-[![Download DUX](docs/images/download.svg)][download]
+[![Download dux](docs/images/download.svg)][download]
 
-The button downloads the disk image of the latest release (`DUX.dmg`). It needs macOS 13
+The button downloads the disk image of the latest release (`dux.dmg`). It needs macOS 13
 or later and runs on Apple silicon and Intel Macs. All releases and their notes are on the
 [releases page](https://github.com/duckdb/dux/releases).
 
-DUX is a Mac app today. A version for Windows is planned.
+dux is a Mac app today. A version for Windows is planned.
 
 This is a preview: things may change from one release to the next. Official DuckDB
 downloads are at https://duckdb.org.
 
-Up to version 0.1.13 the app was called DuckDB, and its bundle `DuckDB.app`. It is the same
-app: a copy that is installed updates itself to DUX and takes the new name, with its
-settings, its models and its saved windows where they were.
+Up to version 0.1.13 the app was called DuckDB, and its bundle `DuckDB.app`; up to 0.3.0 its
+name was written in capitals. It is the same app: a copy that is installed updates itself to
+dux and takes the new name, with its settings, its models and its saved windows where they
+were.
 
 ## Contents
 
@@ -37,8 +38,8 @@ settings, its models and its saved windows where they were.
 
 ## Install and first start
 
-1. Open the disk image and drag DUX to the Applications folder.
-2. Open DUX from Applications. If you open it from the disk image instead, it offers to
+1. Open the disk image and drag dux to the Applications folder.
+2. Open dux from Applications. If you open it from the disk image instead, it offers to
    move itself to Applications.
 
 The app and the disk image are signed with the Developer ID of the Stichting DuckDB
@@ -57,7 +58,7 @@ are kept in `~/Library/Application Support/DuckDB/Models`. A model file you alre
 ![The list of models: Qwen3.5 35B-A3B, 27B, 9B and 4B, each with the size of its download and the memory it needs, one of them in use](docs/images/models.png)
 
 **Updates.** The app looks for a new version by itself, about once a day, and tells you when
-there is one. It never downloads or installs an update without your word. DUX > Check
+there is one. It never downloads or installs an update without your word. dux > Check
 for Updates… looks now; the automatic check can be switched off in Settings > General.
 On Windows both are in the menu behind the three dots in the title bar.
 
@@ -86,7 +87,7 @@ A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
 - Follow-up questions refer to what came before. A question typed while an answer is still
   being worked on is queued.
 - The model can only read. When you ask for something that changes data (a new table, a
-  file written to disk), it proposes the statement: "DUX proposes a change. Nothing has
+  file written to disk), it proposes the statement: "dux proposes a change. Nothing has
   been run." It runs only when you press Run This.
 - The files of a conversation appear in the SQL editor as views in a database named `files`
   in the sidebar, so `FROM files.<name>` works in any query tab. Nothing is written into
@@ -112,6 +113,15 @@ A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
 
   ![A result with a geometry column: each cell has a sketch of its shape and a label, and the row of a route from Amsterdam to Rome is expanded to a map of Europe with the route on it](docs/images/geometry.png)
 
+- The status line under a result says what is shown (preview or run, rows, columns, time)
+  and, for selected cells, their count and for numbers their sum, average, smallest and
+  largest. At its right end, three thin bars show the load of dux itself (the app and the
+  helper programs it started; nothing else on the Mac): processor time against all cores,
+  memory against the Mac's memory, and disk and network transfer. The network half counts
+  only what dux counts itself, the download of a model, because macOS does not tell an app
+  its network bytes. Click the bars for the numbers and the last 60 seconds. Nothing of it
+  is stored or sent anywhere, and Settings > General switches the bars off. The same bars
+  are under the input in Ask.
 - View > Show Column Explorer (⌘I) shows statistics for every column of a result.
 - The switch Results | Execution shows how the statement was executed: its operators with
   their times and row counts.
@@ -154,7 +164,7 @@ columns with their types; the first lines of a SQL file.
 
 ### Settings
 
-DUX > Settings… (⌘,) has four panes: General (appearance, font, what opens at launch,
+dux > Settings… (⌘,) has four panes: General (appearance, font, what opens at launch,
 updates, the command line), Ask (models, the query log), SQL Editor (live preview, format,
 editor) and Data (databases, results, extensions).
 
@@ -220,14 +230,14 @@ there is DuckDB's own business: it reads and writes what your statements say.
   `~/Library/Application Support/DuckDB/Logs/quit.log`. If macOS showed a crash report,
   that is useful as well.
 - **Reporting a problem.** Open an issue at
-  https://github.com/duckdb/dux/issues. Say which version you have (DUX >
-  About DUX), which macOS and which Mac, and what you did. Attach the last lines of the
+  https://github.com/duckdb/dux/issues. Say which version you have (dux >
+  About dux), which macOS and which Mac, and what you did. Attach the last lines of the
   quit log if the app went away. Look through what you attach first: file names and SQL may
   be in it.
 
 ## In a terminal, on Linux
 
-There is no DUX app for Linux. The same window can be used in a terminal there, also over
+There is no dux app for Linux. The same window can be used in a terminal there, also over
 SSH: `dux`, with Ask, the SQL editor and the DuckDB command line client as its three modes,
 the same menus, and keys in place of ⌘ (F10 opens the menus, F1 the help).
 
@@ -279,8 +289,8 @@ swift test                     # the tests
 
 scripts/build-llama.sh         # optional: the helper that runs the model; without it the app has no Ask
 scripts/build-demo-data.sh     # optional: the penguins sample of the start page
-scripts/build-app.sh           # build/DUX.app, universal, signed for this Mac only
-open build/DUX.app
+scripts/build-app.sh           # build/dux.app, universal, signed for this Mac only
+open build/dux.app
 ```
 
 `swift build` and `swift test` need only what `scripts/fetch-duckdb.sh` leaves in `build/`.
@@ -309,4 +319,4 @@ licences and notices of third-party parts are under [`ThirdParty/`](ThirdParty/)
 name and logo are trademarks of the Stichting DuckDB Foundation
 (https://duckdb.org/trademark_guidelines).
 
-[download]: https://github.com/duckdb/dux/releases/latest/download/DUX.dmg
+[download]: https://github.com/duckdb/dux/releases/latest/download/dux.dmg

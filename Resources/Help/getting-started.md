@@ -34,9 +34,9 @@ The **Open Recent** submenu of the File menu lists the last {{recent.count}} thi
 
 When a window shows Ask and has no data yet, the start page offers {{ui:Try it with the Palmer penguins}}. It is a small table of penguins measured in Antarctica that comes with the app: nothing is downloaded. Click it, and {{app}} looks into the data and suggests questions to go on with.
 
-## The DUX menu and the DuckDB menu {#menus}
+## The dux menu and the DuckDB menu {#menus}
 
-The menu bar has the app's own menu, called {{app}}, and right beside it a menu whose title is the DuckDB mark. This help writes the second as "DuckDB": {{menu:DUX > Settings…}} is in the first, {{menu:DuckDB > Extensions…}} and {{menu:DuckDB > Models…}} are in the second, with the version of DuckDB inside the app at its top.
+The menu bar has the app's own menu, called {{app}}, and right beside it a menu whose title is the DuckDB mark. This help writes the second as "DuckDB": {{menu:dux > Settings…}} is in the first, {{menu:DuckDB > Extensions…}} and {{menu:DuckDB > Models…}} are in the second, with the version of DuckDB inside the app at its top.
 
 ## Where to go next {#next}
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Signs the DUX disk image with the Developer ID Application identity, notarizes it,
+# Signs the dux disk image with the Developer ID Application identity, notarizes it,
 # staples the ticket to it and verifies what Gatekeeper will see when someone opens the
 # downloaded file. The app inside is already signed, notarized and stapled; this covers the
 # container, so the image opens without a warning, also offline.
 #
-#   sign-and-notarize-dmg.sh <DUX-X.Y.Z.dmg>
+#   sign-and-notarize-dmg.sh <dux-X.Y.Z.dmg>
 #
 # Environment (as release/sign-and-notarize.sh):
 #   CODESIGN_IDENTITY     required. "Developer ID Application: Name (TEAMID)". "-" (ad-hoc) only

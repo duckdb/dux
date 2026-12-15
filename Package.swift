@@ -2,7 +2,7 @@
 import PackageDescription
 import Foundation
 
-// DUX.app: a small AppKit app whose windows are terminals (SwiftTerm) running the DuckDB
+// dux.app: a small AppKit app whose windows are terminals (SwiftTerm) running the DuckDB
 // command line client, plus the updater (Sparkle). The client itself is not built here;
 // scripts/fetch-duckdb.sh downloads the official binary and scripts/build-app.sh puts it into
 // the bundle. The same script fetches the engine the app links for its own (non-terminal)
@@ -60,7 +60,7 @@ if !engineMissing.isEmpty {
     // (Shown when SwiftPM evaluates this file, which it does not do on every build. What always
     // shows is where the build stops: "'run-scripts-fetch-duckdb-first.h' file not found", the
     // first include of Sources/CDuckDB/include/shim.h.)
-    FileHandle.standardError.write(Data("DUX.app: the DuckDB engine is missing (\(engineMissing.joined(separator: ", ")) not in build/engine). Run \(engineScript) first.\n".utf8))
+    FileHandle.standardError.write(Data("dux.app: the DuckDB engine is missing (\(engineMissing.joined(separator: ", ")) not in build/engine). Run \(engineScript) first.\n".utf8))
 }
 let engineInclude = ["-I", engineDir + "/include"]
 #if os(macOS)
@@ -73,7 +73,7 @@ let engineInclude = ["-I", engineDir + "/include"]
 // build/engine/lib (the rpath below, which scripts/build-app.sh takes out of what goes into
 // the bundle).
 if engineMissing.isEmpty, !FileManager.default.fileExists(atPath: engineDir + "/lib/libduckdb-app.dylib") {
-    FileHandle.standardError.write(Data("DUX.app: build/engine/lib/libduckdb-app.dylib is missing. Run scripts/build-duckdb-dylib.sh first.\n".utf8))
+    FileHandle.standardError.write(Data("dux.app: build/engine/lib/libduckdb-app.dylib is missing. Run scripts/build-duckdb-dylib.sh first.\n".utf8))
 }
 let engineLink: [LinkerSetting] = [
     .unsafeFlags(["-L" + engineDir + "/lib", "-Xlinker", "-rpath", "-Xlinker", engineDir + "/lib"]),
@@ -127,6 +127,11 @@ let portableTargets: [Target] = [
     // What the app is called, and its own settings (appearance, text size, the question before closing): for the
     // Mac's windows (through LauncherCore) and for the window for Windows. Foundation only.
     .target(name: "AppBasics", path: "Sources/AppBasics"),
+    // The load indicator's core: the app's own processor, memory and transfer load as samples, smoothed, with a
+    // minute of history and the words for it. Foundation only; the one file that reads the system is the Mac's
+    // (LoadSamplerMac.swift), and the window for Windows can feed the same model from its own readings.
+    .target(name: "SystemLoad", path: "Sources/SystemLoad"),
+    .testTarget(name: "SystemLoadTests", dependencies: ["SystemLoad"], path: "Tests/SystemLoadTests", swiftSettings: testSettings),
     // The engine behind the app's own windows: the public contract (protocols and value types)
     // and its implementation on DuckDB. Foundation only; see ARCHITECTURE.md.
     .target(name: "DuckDBEngine", dependencies: ["CDuckDB", "ClientIdentity", sha256Fallback], path: "Sources/DuckDBEngine",
@@ -149,10 +154,15 @@ let portableTargets: [Target] = [
     // is GeometryViews. The map's data is Natural Earth's (ThirdParty/natural-earth).
     .target(name: "Geometry", path: "Sources/Geometry"),
     .testTarget(name: "GeometryTests", dependencies: ["Geometry"], path: "Tests/GeometryTests", swiftSettings: testSettings),
+    // The build of the map file from Natural Earth's shapefiles, which it reads itself, and that as a program for
+    // the builds (scripts/build-map-data.sh, scripts/build-windows.ps1). Foundation only; in no product of the app.
+    .target(name: "MapBuild", dependencies: ["Geometry"], path: "Sources/MapBuild"),
+    .executableTarget(name: "dux-map-build", dependencies: ["MapBuild"], path: "Sources/DuxMapBuild"),
+    .testTarget(name: "MapBuildTests", dependencies: ["MapBuild", "Geometry"], path: "Tests/MapBuildTests", swiftSettings: testSettings),
     .target(name: "Workbench", dependencies: ["DuckDBEngine", "Assistant", "VegaLite", "Geometry", "AppBasics", sha256Fallback], path: "Sources/Workbench", swiftSettings: engineSwift),
     // The runtime behind the Assistant contract: a local model run by llama.cpp's server as
     // a bundled helper on 127.0.0.1 (scripts/build-llama.sh). Foundation only.
-    .target(name: "AssistantLlama", dependencies: ["Assistant", sha256Fallback], path: "Sources/AssistantLlama"),
+    .target(name: "AssistantLlama", dependencies: ["Assistant", "SystemLoad", sha256Fallback], path: "Sources/AssistantLlama"),
     // SHA-256 where there is no CryptoKit (Linux, Windows): the three places that hash import it
     // there under CryptoKit's names. Our own few lines, no package; on the Mac it is only
     // built for its test, which holds it against CryptoKit.
@@ -201,7 +211,7 @@ let terminalTargets: [Target] = [
     .testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"], path: "Tests/TerminalKitTests", swiftSettings: testSettings),
     .target(name: "CPty", path: "Sources/CPty"),
     .target(name: "DuxTerminal",
-            dependencies: ["TerminalKit", "CPty", "DuckDBEngine", "DuckDBEngineMock", "Workbench", "Assistant", "AssistantLlama", "VegaLite",
+            dependencies: ["TerminalKit", "CPty", "DuckDBEngine", "DuckDBEngineMock", "Workbench", "Assistant", "AssistantLlama", "VegaLite", "SystemLoad",
                            .product(name: "SwiftTerm", package: "SwiftTerm")],
             path: "Sources/DuxTerminal", swiftSettings: engineSwift),
     .executableTarget(name: "dux", dependencies: ["DuxTerminal"], path: "Sources/DuxCommand", swiftSettings: engineSwift),
@@ -221,9 +231,10 @@ let appDependencies: [Package.Dependency] = [
 ]
 let appTargets: [Target] = [
     // Views of the app that are checked without the app (the executable cannot be imported by
-    // tests): AppKit and Core Animation only. Today the line that says the app is working.
-    .target(name: "AppViews", path: "Sources/AppViews"),
-    .testTarget(name: "AppViewsTests", dependencies: ["AppViews"], path: "Tests/AppViewsTests", swiftSettings: testSettings),
+    // tests): AppKit and Core Animation only. The line that says the app is working, and the load indicator
+    // (three thin bars and their detail panel, over SystemLoad).
+    .target(name: "AppViews", dependencies: ["SystemLoad"], path: "Sources/AppViews"),
+    .testTarget(name: "AppViewsTests", dependencies: ["AppViews", "SystemLoad"], path: "Tests/AppViewsTests", swiftSettings: testSettings),
     // Charts on screen: draws a compiled scene (VegaLite) with Core Graphics, as a view with
     // hover and a description for VoiceOver, and as PNG and PDF. AppKit; no web view.
     .target(name: "ChartViews", dependencies: ["VegaLite"], path: "Sources/ChartViews"),
@@ -243,15 +254,15 @@ let appTargets: [Target] = [
     .testTarget(name: "GeometryViewsTests", dependencies: ["GeometryViews", "Geometry"], path: "Tests/GeometryViewsTests", swiftSettings: testSettings),
     // The geometry views without the app: pictures of sketches and of the map panel for a query's
     // result, timings, the panel in a window of its own, and the build of the map file from its
-    // sources. Not in the app's bundle.
-    .executableTarget(name: "geometry-check", dependencies: ["Geometry", "GeometryViews", "DuckDBEngine"], path: "Sources/GeometryCheck", swiftSettings: engineSwift),
+    // sources (MapBuild). Not in the app's bundle.
+    .executableTarget(name: "geometry-check", dependencies: ["Geometry", "GeometryViews", "MapBuild", "DuckDBEngine"], path: "Sources/GeometryCheck", swiftSettings: engineSwift),
     // What can be tested without a screen: where the app is, the move to Applications, the
     // shell PATH, a program on a pseudo-terminal and its environment. Foundation only.
     .target(name: "LauncherCore", dependencies: ["CPty", "AppBasics"], path: "Sources/LauncherCore"),
     // (CPty, starting a program on a pseudo-terminal, is among the terminal's targets, above.)
     .executableTarget(
         name: "DuckDB",
-        dependencies: ["AppViews", "ChartViews", "VegaLite", .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), "LauncherCore",
+        dependencies: ["AppViews", "SystemLoad", "ChartViews", "VegaLite", .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), "LauncherCore",
                        "DuckDBEngine", "Workbench", "Assistant", "AssistantLlama", "AskCommandLine", "Geometry", "GeometryViews",
                        // The canned engine behind `DuckDB --mock-engine` and `DuckDB --editor-demo`, for developing the interface.
                        "DuckDBEngineMock"],
@@ -317,7 +328,7 @@ let appTargets: [Target] = [
                 path: "Tests/LauncherCoreTests", swiftSettings: testSettings),
 ]
 #elseif os(Windows)
-// DUX for Windows: the window is a WinUI 3 program (Windows/DUX, C#), and everything behind it is this package,
+// dux for Windows: the window is a WinUI 3 program (Windows/DUX, C#), and everything behind it is this package,
 // as a library with a C interface (DuxCore.dll): the engine, the same models as the Mac app's (Workbench), the
 // assistant, the charts (drawn with GDI+), the terminal (the system's pseudo-console). No web view.
 // One package of the Mac app's is used here as well, at the same version: the terminal emulation (without its views),
@@ -327,11 +338,11 @@ let appTargets: [Target] = [
     // GDI+'s flat C interface (the system's header for it is C++ only).
     .target(name: "CWinGraphics", path: "Sources/CWinGraphics", linkerSettings: [.linkedLibrary("gdiplus")]),
     .target(name: "DuxCore",
-            dependencies: ["CWinGraphics", "VegaLite", "DuckDBEngine", "Workbench", "Assistant", "AssistantLlama", "ClientIdentity", "AppBasics",
+            dependencies: ["CWinGraphics", "VegaLite", "DuckDBEngine", "Workbench", "Assistant", "AssistantLlama", "ClientIdentity", "AppBasics", "Geometry",
                            .product(name: "SwiftTerm", package: "SwiftTerm")],
             path: "Sources/DuxCore", swiftSettings: engineSwift),
     // The core without its window: commands in, state and events out, against the real engine.
-    .testTarget(name: "DuxCoreTests", dependencies: ["DuxCore", "Workbench"], path: "Tests/DuxCoreTests", swiftSettings: testSettings + engineSwift),
+    .testTarget(name: "DuxCoreTests", dependencies: ["DuxCore", "Workbench", "Geometry"], path: "Tests/DuxCoreTests", swiftSettings: testSettings + engineSwift),
 ]
 #else
 let appDependencies: [Package.Dependency] = []

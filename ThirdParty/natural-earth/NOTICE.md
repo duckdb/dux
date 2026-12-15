@@ -7,8 +7,9 @@ rivers, and the names of countries, states, counties and some seven thousand pla
 Nothing of Natural Earth is in this repository. `scripts/build-map-data.sh` fetches seven
 archives of the 1:10m vector data from the project's download host
 (https://naciscdn.org/naturalearth/10m/), checks each against a pinned SHA-256 sum, and has
-`geometry-check build-map` make one file of them, `build/map/world.duxmap` (about 8 MB), which
-the app carries in `Contents/Resources/Map`. The file holds the same outlines cut into
+`dux-map-build` make one file of them, `build/map/world.duxmap` (about 8 MB), which
+the app carries in `Contents/Resources/Map` (on Windows, where `scripts/build-windows.ps1`
+does the same, in `Map` beside the program). The file holds the same outlines cut into
 squares at four levels of detail, reduced for each level and written as small whole numbers;
 no attribute of the source other than the names and the ISO codes of countries is kept.
 

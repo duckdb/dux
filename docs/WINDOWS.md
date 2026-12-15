@@ -1,6 +1,6 @@
-# DUX for Windows: for developers
+# dux for Windows: for developers
 
-DUX for Windows is the same app as on the Mac with a window made for Windows. This page says how it is put
+dux for Windows is the same app as on the Mac with a window made for Windows. This page says how it is put
 together, how to build and test it, and how to check a change by looking at the window.
 
 ## How it is put together
@@ -28,8 +28,54 @@ the process's main thread and the core's main actor:
 
 The window holds no state of its own beyond what is on screen. The core says `{"event": "state"}` when something
 changed; the window then asks for the state (`{"cmd": "state"}`) and shows it (`MainWindow.Render`). What is large
-or slow comes as an event of its own: `rows` (a page of a result), `chart` (a picture file), `terminal`. A result
-is named by its target: `sql` (the editor's), `ask:<id>` (one of an answer's), `summary` (a table's rows).
+or slow comes as an event of its own: `grid` (a result's rows or widths changed), `chart` (a picture file),
+`map`, `terminal`. A result is named by its target: `sql` (the editor's), `ask:<id>` (one of an answer's),
+`summary` (a table's rows).
+
+### The result grid
+
+`ResultGrid.cs` is a grid of its own, not a list control: it has views only for the rows in sight (a pool of
+row views that are filled again as the grid moves, and only the columns in sight in each), scrolls by row and
+not by pixel height (a result of millions of rows has no tall panel behind it), and rows are as high as what
+is folded out under them. What it shows and what the keyboard and the pointer do is not decided in C#: the
+core holds, for each target, a `Workbench.GridSession` (`Sources/DuxCore/GridCore.swift`), which is the Mac
+grid's rules without a view: the pages of rows (`ResultPageCache`), the selection as one rectangle
+(`GridSelection`), the widths (fitted to the first rows, grown as more are seen, kept once set by hand), what
+is folded out (`InlineNestedGrid`, `GeometryCells`), the selection's numbers for the status line, and what a
+key does. The window asks for the rows in sight (`gridRows`), tells what was pressed (`gridPointer`, `gridKey`,
+`gridToggle`, `gridWidth`, `gridFit`) and draws the answer. The head of `GridCore.swift` lists the commands.
+
+- **Nested values.** A list, a struct, a map or a VARIANT is a summary in its cell
+  (`NestedFormatter.summary`) with a mark that folds it out under its row, line by line, a list's first fifty
+  items and a line that shows more. A click on the cell or a line, Space or Enter, Right and Left fold; Alt
+  with the click or the key folds all levels; Up and Down go through the lines.
+- **Geometries.** A geometry's cell has a small drawing of its shape (`GeometrySketch`, drawn as a XAML path)
+  and what it is. A click on the drawing, or Space, opens the map under the row (`MapPanel`, below); its lower
+  edge is dragged to make it higher; it opens in a window of its own; "Show on Map" in the grid's menu shows
+  the selected cells' geometries on one map.
+- **Selection and copying.** A click, Shift with a click or the arrows, a drag, the row's number, Ctrl+A,
+  Ctrl with an arrow to the edge, Page Up and Down, Home and End. The menu has the Mac's commands: Copy
+  (Ctrl+C, tab-separated), Copy with Column Names (Ctrl+Shift+C), as CSV, as Markdown, as SQL INSERT, as an
+  IN (…) list, Inspect Value, Show on Map. The text is made by `SelectionCopy` and put on the clipboard by
+  the core (it can be hundreds of megabytes, and does not travel through the window); a long copy shows its
+  progress and can be cancelled.
+- **Sorting and widths.** A click on a header sorts by the engine: ascending, descending, as it came. A
+  divider is dragged; a double click fits the column to the rows in sight. Widths are fitted by counting
+  characters, as the Mac's first fit is; a word of wide letters can be cut by a few points until its divider is
+  dragged.
+- **A value whole.** A double click, Space or Enter on a cell that does not fold: a flyout with the value as
+  text, or as an outline for a nested one, with "Copy value" and "Copy path" (`Workbench.CellInspection`,
+  `CellInspector.cs`).
+- **Earlier results.** Every run leaves a card in the strip over the result (`ResultStripBar.cs`; the entries
+  and their words are `Workbench.ResultHistory` and `ResultStrip`, `Sources/DuxCore/HistoryCore.swift`
+  describes them): "Latest" first, then the newest the strip has room for, and the list of all at its end.
+  A click shows that result again, Escape in the grid goes back to the latest; a card's menu runs its
+  statement again, copies its SQL, inserts it into the editor, pins or removes it. Query > Show Older Result,
+  Show Newer Result and Show Latest Result are Alt+Left, Alt+Right and Alt+Home. Settings >
+  "Keep previous results up to" is the memory they may use. They are kept while the window is open.
+
+With `DUX_GRID_TIMING` set to a file's name the grid writes a line for each layout and for each frame that
+came late while it moved; scene 32 uses it for a result of a hundred thousand rows.
 
 What a view shows is made in `Workbench`, as values, by code that both the Mac's tests and the Windows tests
 run: `AskOutline` (a conversation: questions, steps with their statements, text, results, proposals, what
@@ -37,6 +83,19 @@ waits), `AskStart` (the start page), `SidebarOutline` (the tree of databases, it
 `SummaryOutline` (a table's summary). The wording and the rules are the Mac's; `Sources/DuxCore/AskCore.swift`
 and `SidebarCore.swift` put them into the state and take the commands; the views are `AskPane.cs`,
 `TurnView.cs`, `SidebarPane.cs` and `SummaryPane.cs`.
+
+The editor's result has two sides, as on the Mac: a switch at its head ("Results | Execution", kept with the tab)
+shows its rows, or how the statement that is shown was run. The Execution side (`Windows/DUX/ExecutionView.cs`)
+draws what `Sources/DuxCore/TraceCore.swift` describes (the command `execution`) from `Workbench`'s
+`ProfileGraph`, with the measures of a box in the window's fonts: the figures of the statement, its operators as
+boxes in a tree with the lines between them, each box in the colour of its share of the time, and beside the
+tree the list of where the time went. A click (or Enter) on a box opens what DuckDB says about the operator, one
+on a run of cheap operators shows each of them, one on a row of the list brings its box into sight; what is open
+and what is marked is the core's (`Workbench.ProfileTreeState`, which the Mac's view draws by too). "Fit" and
+"100%" set the size of the tree (Ctrl and the wheel go further), "Copy as Text" puts the operators with their
+numbers on the clipboard. A statement without a trace (one that failed, a tab in which nothing was run) has a
+sentence there instead. There is no live preview on Windows yet, so the trace is always that of a run; the
+progress of a running statement per pipeline is not shown on either platform.
 
 To add a feature:
 
@@ -75,14 +134,18 @@ and `NameLookup`, and the rules the Mac's view controller has around them, so th
   move in it, Tab takes the row, Enter takes it once the person has looked at the list (moved in it or typed on),
   Esc dismisses it, Ctrl+Space calls it and sends it away. A dot, a comma, a space or an opening bracket takes
   the row that was chosen with the arrows first. A click takes a row.
-- **Signatures.** Inside the brackets of a call, a card above the line shows the function's signature with the
-  argument that is being written in bold (and said in words in its accessible name). Shift+Alt+Down and
+- **Signatures.** Inside the brackets of a call, a card shows the function's signature with the argument that
+  is being written in bold (and said in words in its accessible name). It stands above the line that is being
+  typed with the line before it left free, so that both can be read; under the line where there is no room above. Shift+Alt+Down and
   Shift+Alt+Up go through the function's other signatures. Esc sends it away.
 - **What a name is.** The pointer at rest on a function, a table or a column, or Shift+F1 with the cursor in it,
-  shows the same card with what the name is. (F1 alone is DUX Help everywhere in the window, as ⌘? is on the
+  shows the same card with what the name is. (F1 alone is dux Help everywhere in the window, as ⌘? is on the
   Mac, where the editor's own key is the help's key with one more held, ⌃⌘?.)
 - **Live preview.** A query is run while it is written (as the Mac does it: limited, never a statement that
-  changes something) and its rows are in the result pane; the status line says "Preview". What DuckDB says is
+  changes something) and its rows are in the result pane; the status line says "Preview". The status line is at
+  the foot of the view, as wide as the window: it takes a second line in a narrow window before anything is cut.
+  For a statement that is not previewed it says why, and while the rows of an earlier preview are still there
+  they are dimmed and the line says that they are those of the last preview. What DuckDB says is
   wrong is marked where it is while typing, with the fix when DuckDB proposes one. A query on a table that a
   statement further up would make is not an error: that statement gets a mark in the margin ("needed"), the status
   line says what the query depends on, and a button runs the statements above. The Live button in the row at the
@@ -121,10 +184,29 @@ only when the window does not have it (`textHave`, `textId`).
 No key is Ctrl+Alt with a letter: that is AltGr, which types characters on many keyboards. The Format button's
 menu has when the editor formats by itself (while typing, as on the Mac, unless chosen otherwise).
 
+### The Column Explorer
+
+Beside the editor's result stands the Column Explorer (`Windows/DUX/ColumnExplorer.cs`, put in its place by
+`MainWindow.Explorer.cs`): one card for each column, with the share of NULLs, the number of distinct values, the
+mean and the range, and a histogram for numbers and dates or the most frequent values for text. The numbers are
+computed by the engine, in the background, through the Mac's own model (`StatisticsModel`), only while the
+explorer is in sight, and histograms only for the cards in sight. What a card says, every number as text and
+how long every bar is, is made by `ColumnCardOutline` and `ExplorerOutline` in `Workbench`, which the Mac's view
+draws from as well; `Sources/DuxCore/ExplorerCore.swift` hands them to the window (`explorer`, and the event
+`explorer` when numbers arrive), and the window only draws: a list whose rows are the cards, so a result of
+hundreds of columns makes the cards in sight. A click on a card, or Enter or Space on it, selects its column in
+the grid and brings it into sight; a column selected in the grid marks its card. The button "Columns" over the
+editor, Ctrl+I, View > Show Column Explorer and the line of Settings "Show the Column Explorer beside results"
+are one switch, the setting the Mac keeps under the same name. As on the Mac the explorer is shown when it is
+wanted, the result has rows, the tab shows the rows and not the Execution side, and the place for a result is
+at least 640 wide (`ExplorerOutline.isShown`: the
+window says how wide that place is, the core says whether the explorer is there). Its width is fixed; the Mac's
+can be dragged.
+
 ### Around the modes: the menu, Settings, the help, About, the models
 
 A WinUI window has no menu bar. The Mac's commands are in one menu behind the button with the three dots at the
-right of the title bar (F10 opens it), in the Mac's menus as menus inside it: DUX, File, Edit, Query, View,
+right of the title bar (F10 opens it), in the Mac's menus as menus inside it: dux, File, Edit, Query, View,
 DuckDB, Help. So a command has the same path on both platforms, and the help can name it. Which commands there
 are, where they stand, and their keys on both platforms is one list, `AppCommands` in
 `Sources/Workbench/Commands/AppCommands.swift`. A test on the Mac holds it against the menu bar the Mac app
@@ -137,7 +219,7 @@ Mac's only, not built yet (with what it waits for), or a place another part fill
 | --- | --- | --- |
 | F10 | The menu | the menu bar |
 | Ctrl+, | Settings… | ⌘, |
-| F1 | DUX Help | ⌘? |
+| F1 | dux Help | ⌘? |
 | Ctrl+N, Ctrl+Shift+N | New Window, New Terminal Window | ⌘N, ⌥⌘N |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New Tab, Close Tab, Reopen Closed Query Tab | ⌘T, ⌘W, ⌥⌘T |
 | Ctrl+O | Open… | ⌘O |
@@ -147,6 +229,7 @@ Mac's only, not built yet (with what it waits for), or a place another part fill
 | Ctrl+Shift+L | Live Preview | ⇧⌘L |
 | F2, F12, Alt+Enter or Ctrl+. | Rename…, Go to Definition, Apply Fix (the editor's keys) | none, ⌃⌘J, ⌥↩ |
 | Ctrl+1, Ctrl+2, Ctrl+3 | Ask, SQL, Terminal | ⌘1 (Editor), ⌘2 (Terminal) |
+| Ctrl+I | Show or Hide Column Explorer | ⌘I |
 | F11 | Full Screen | the system's ⌃⌘F |
 
 The editor's keys are in the table of the section above; the menu names them and does not listen for them a
@@ -183,7 +266,7 @@ What of the Mac's window this one has, where a setting or a command depends on i
 `updates`): naming a feature there brings its lines of Settings and its commands of the menu, in the Mac's places
 and words. All three are there. The editor's lines of Settings are written to the preferences the editor reads
 (`Editing` in the core), and the core brings the tab's editor in step when one changes. The updater is there. Its commands are made in `MainWindow.xaml` and kept by `MainWindow.Updates.cs`;
-when the menu opens they are put into the DUX menu, where the list of commands has `app.updates` (DUX > Check
+when the menu opens they are put into the dux menu, where the list of commands has `app.updates` (dux > Check
 for Updates…, the switch, and this copy's version). The line of Settings "Check for updates automatically" is
 the same switch, read and written through the updater's own `UpdateSettings`, not through the preferences.
 
@@ -194,8 +277,23 @@ Things that were learned the hard way:
 - Use the system's brushes and styles (`ThemeResource`), so that light, dark and high contrast follow the system.
   A brush looked up in code (`Application.Current.Resources[...]`) is the theme's of that moment and stays so
   when the theme changes: name it in markup instead (a style or a template made with `XamlReader`).
+- A program for the console that the app starts beside itself (the model's helper, the system's `tar`) must be
+  started with `CREATE_NO_WINDOW`: the app has no console, and Windows gives such a child one of its own, which
+  is a window on the person's screen for as long as the child runs. Foundation's `Process` cannot say so;
+  `WindowlessProcess` (Sources/Assistant) starts these, and .NET's `ProcessStartInfo.CreateNoWindow` does it for
+  what the window starts. The scenes play the model's answers from a file and start no helper, which is how
+  this was missed: the scene with the model (5, `-Ask`) now fails when a window or a console comes up with the
+  helper, ends the app outright and fails when the helper is still there afterwards.
 - A job that drives the window must not open a console window of its own: it takes the keyboard away mid-scene.
-- `DUX_LOG=<file>` also gets `<file>.window`: what the window says when something in it fails.
+  The same goes for every other job that starts in that desktop session while a scene runs, a build as much as a
+  scene: its console is in front for about half a second, and the keys that are struck meanwhile go to it. That
+  is what a character missing from a typed text was (one `n` of a word, once in some eighty typings); start such
+  jobs without a window (`conhost.exe --headless cmd.exe /c ...`). `drive.ps1` says in a `note:` line whose
+  window was in front when it sees one there.
+- `DUX_LOG=<file>` also gets `<file>.window`: what the window says when something in it fails, and
+  `<file>.edits`: a line for every key and character the editor's text box was given, every change of its text
+  with what the core was told, every change the editor made itself, and when the window or the box lost the
+  keyboard. When a typed text is not what was typed, the lines say whether the character arrived.
 - Commands belong where they cannot be pushed out of sight at a small window size: in the row at the top.
 - An element can be the child of one panel only. Make a new one for a view that is made anew; adding the old one
   again ends the app ("No installed components were detected").
@@ -220,9 +318,11 @@ Things that were learned the hard way:
   `ActualTheme` fixes it: it then stays light when the system goes dark.
 - Foundation on Windows writes the preferences when it is told to (`synchronize`), not when the program ends:
   the core does so whenever the state changed.
-- A key that is injected as a character (the scenes' `type`) reaches the text box as text: `BeforeTextChanging`
-  does not see it the way it sees a key of the keyboard. What must happen before a typed character (the chosen
-  suggestion taken by a comma) is therefore also done by the core when the character arrives (`edit`).
+- What must happen in the place of a typed character (the chosen suggestion taken by a comma, a closing bracket
+  typed over its partner) is done by the core when the character has arrived (`edit`), as a change after it.
+  `BeforeTextChanging` cannot be used for it: by then the box has moved its cursor past the character already,
+  for a key of the keyboard as for one that is injected as a character (the scenes' `type`), and what is worked
+  out from the cursor there is worked out for the wrong place.
 - A popup that is a child of the editor's own grid is in the window's picture (`PrintWindow`) and in its
   automation tree; a `Flyout` is a window of its own and in neither.
 - Rows made in code keep the brushes they were made with: when the theme changes, make them again. A
@@ -230,6 +330,37 @@ Things that were learned the hard way:
   `ThemeDictionaries`.
 - A button's access key (Alt+F) also answers to Shift+Alt+F. A key of the editor with Alt in it must not share
   its letter with an access key.
+
+### The map panel
+
+Geometries on the world's outlines, as on the Mac: `Windows/DUX/MapPanel.cs` (the control `MapPanel`, and
+`MapWindow`, a window with one panel), `Sources/DuxCore/MapCore.swift` (`MapPanels`: the panels of the core) and
+`MapPicture.swift` (the drawing). What is on the map is not decided on this side: `Sources/Geometry` has the
+panel as values (`MapSession`: the geometries, the view, fit, pan and zoom; `MapScene`: the picture as a list of
+drawing operations; `ARCHITECTURE.md`, "Geometries and the map"), tested on the Mac against the Mac's own
+drawing. `MapPicture` follows that list with GDI+ into a PNG, as the charts are drawn, with Segoe UI for the
+names. The world's outlines are the app's map file, `Map\world.duxmap` beside the program (`DUX_MAP` names
+another); without it the geometries stand on a graticule with a line that says so. No map service, no tiles
+from a server, no web view.
+
+A panel is opened in the core for an id (`MapPanels.open(id:items:crs:title:)`, by whoever has the geometries:
+the result grid) and shown by a `MapPanel` made for the same id. The control tells the core its size, the
+display's scale and whether it is dark (`mapView`), and the picture arrives as the event `map`; the head of
+`MapCore.swift` has the commands and the event. A picture of the whole world is some ten thousand line pieces
+and is drawn on a queue of its own, never on the window's thread. While a gesture runs, the control moves and
+scales the picture it has (within the limits the core sent with it) and sends the gesture's steps when it has
+settled (`MapPanel.SettleDelay`, the Mac's 0.18 s; at once when the button is let go, or for a key or a
+button); only the newest picture asked for is drawn and shown. The read-out under the pointer is asked of the
+core for each move (`mapReadout`): it is arithmetic, not a drawing.
+
+Hands and keys: drag moves; Ctrl and the wheel zoom around the pointer (in a window the wheel alone does; a
+panel inside something that scrolls, `Inline`, leaves the plain wheel to that); a double click zooms in by
+two, with Shift out; with the keyboard on the map + and − zoom, 0 fits, the arrows move by 80, and Escape is
+the host's (`EscapePressed`; a `MapWindow` closes). The buttons are Zoom Out, Zoom In, Zoom to Fit and, in an
+inline panel, Open in a Window (`OpenInWindow` is the host's too). For a screen reader the panel is an image
+named by what it shows ("3 geometries: 1 line, 2 points, from … to …, shown on a map of the world"), with
+where the view is as its help text; its ids are the one the host gives and, after it, `.ZoomOut`, `.ZoomIn`,
+`.ZoomToFit`, `.OpenInWindow` and `.Readout`.
 
 ## Building
 
@@ -262,6 +393,13 @@ While working on the window alone, `dotnet build Windows\DUX\DUX.csproj -p:Platf
 sources and with the checksums that `scripts/build-demo-data.sh` pins for the Mac build) and puts it beside the
 program (`Demo\penguins`), so both installers carry it.
 
+`app` makes the world map as well (`map`: `build\map\world.duxmap`, 8 MB, from the seven Natural Earth archives
+that `scripts/build-map-data.sh` names and pins, each checked before it is read; 31 MB are fetched once) and puts
+it beside the program (`Map\world.duxmap`, with `Map\source.json` and the notice in `Licenses`). The builder is
+this repository's own `dux-map-build` (`Sources/MapBuild`), built for the machine that builds, also when the app is
+for ARM64. The file is the Mac build's, byte for byte: both builds hold it against the one sum pinned in that
+script (`MAP_SUM`) and stop when it is another file. A second run finds the map there and makes nothing.
+
 `DUX_LOG=<file>` makes the core write a log.
 `DUX_WINDOW_STATE=<folder>` keeps what the window remembers about itself (the sidebar's width, whether it is
 shown) in that folder instead of the person's. `DUX_ASK_SCRIPT=<file>` plays answers from a file in place of a
@@ -282,7 +420,7 @@ and library, Microsoft's) are never signed again.
 
 ## Updates
 
-An installed DUX looks for a new version by itself, about once a day, and when DUX > Check for Updates… is
+An installed dux looks for a new version by itself, about once a day, and when dux > Check for Updates… is
 chosen in the menu behind "More" (the button with three dots in the title bar). It offers what it finds with the release notes
 (Install Update, Skip This Version, Remind Me Later), fetches the installer when told to, and on Install and
 Relaunch closes, lets Windows Installer replace it, and opens again. "Check for updates automatically" in the
@@ -379,8 +517,8 @@ tag is `v` + `APP_VERSION` of `release/release.env`, `Windows/DUX/DUX.csproj` ha
 commit is on `main` and `release/notes/<version>.md` is there. `build` makes the app's folder for each
 architecture from nothing (no cache), without any secret. `sign` takes the two folders, has Azure Trusted
 Signing sign what `sign-list` names, makes the installers from the signed folders, has those signed, and runs
-`verify-signed`; it compiles nothing. `release` (tags only) puts `DUX-<version>-windows-x64.msi`,
-`DUX-<version>-windows-arm64.msi`, their copies `DUX-windows-x64.msi` and `DUX-windows-arm64.msi`, and
+`verify-signed`; it compiles nothing. `release` (tags only) puts `dux-<version>-windows-x64.msi`,
+`dux-<version>-windows-arm64.msi`, their copies `dux-windows-x64.msi` and `dux-windows-arm64.msi`, and
 `dux-update-windows.json` on the release, the feed last, and reads them back by checksum. The installer's
 fourth number is `APP_BUILD`.
 
@@ -421,15 +559,15 @@ typing" at "Ask first" a query on a remote file is not previewed and a line says
 and can allow it for the window. In Ask: the
 Column Explorer of a result ("Columns"), the recent files on the start page, sources that open the
 documentation, renaming and reordering conversations, colours in the statements. In the sidebar: the summary's
-distribution of a column's values. Among the rest: a value that is a list, a struct or a map is shown in the grid as
-DuckDB writes it (`[1, 2, 3]`, `{'a': 1, 'b': [x, NULL]}`), in one cell; it does not open in place as on the Mac.
+distribution of a column's values.
 Of the Mac's menu bar these commands are not in the menu yet (`AppCommands` says what each waits for): New
 Database File…, Save Database… and Save Database As…, Reopen Closed Window, Reopen Windows from Last Session,
-Use Selection for Find, Keep Result and the earlier results of a tab, Clear (the terminal's screen), and
+Use Selection for Find, Keep Result (which keeps a live preview's result), Clear (the terminal's screen), and
 Extensions…. Find Next and Find Previous are the editor's keys only (F3, Shift+F3). Of the Mac's settings these
 are not there, because what they are about is not: the font, bringing windows and tabs back at launch,
-reattaching databases, scratch databases on disk, the Column Explorer, kept results. Windows and tabs are not
-kept between launches.
+reattaching databases, scratch databases on disk, keeping results between launches.
+Windows and tabs are not kept between launches. In the result: the Query menu has no list of the earlier
+results (the strip's button has it), and a line of that list has no menu of its own.
 `docs/DEVELOPING.md`, "The shared code on Windows", lists what the shared code itself does differently there.
 
 ## Looking at the window
@@ -452,12 +590,17 @@ A scene is a text file of steps (`drive.ps1` lists them). Two kinds of input:
   the pointer is moved and pressed and keys are struck as the system sees a mouse and a keyboard do it. Use it
   for everything a person clicks or types into. The pointer cannot leave the screen, and a window of 1200 by 800
   may be larger than the screen: `drive.ps1` moves the window so that what is clicked is on it.
+  `typefast` and `typekeys` hand a whole text to the system in one piece, as characters and as keys of the
+  keyboard: it arrives as fast as the app takes it, and `squeezed` then looks for every character of it.
 
 Every scene has a number of its own (`-Only` goes by it): 1 to 4 and 6 to 9 are the window, files, the terminal
 and the editor's text; 10 to 15 Ask and the sidebar; 16 to 19 what stands beside the editor's text (suggestions,
 signatures and cards, the live preview, the cursor's ways); 20 to 27 Settings, the menu and its keys, the help,
-About and the list of models; 28 a name dragged out of the sidebar; 29 a copy that does not update itself; 5 is
-the one with the model (`-Ask`). Every scene keeps its settings under a name of its own (`DUX_SETTINGS`), never
+About and the list of models; 28 a name dragged out of the sidebar; 29 a copy that does not update itself; 30 to
+36 the result (nested values, the selection and what is copied, a hundred thousand rows, the Column Explorer, the
+Execution side, the earlier results, geometries and their maps); 37 statements typed faster than anybody types; 38
+the status line; 39 a new window, and the sidebar that comes with its first table; 5 is the one with the model
+(`-Ask`). Every scene keeps its settings under a name of its own (`DUX_SETTINGS`), never
 among the person's, and begins with the settings as they come; 21 and 26 look at what the scene before them left
 (as 14 does with the window's state of 13), so run them with it: `-Only 20,21`. The models that are downloaded
 are small files from `model-server.ps1` on the same computer (`DUX_MODEL_CATALOGUE`).

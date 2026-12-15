@@ -242,7 +242,7 @@ public final class TabStore: @unchecked Sendable {
             number += 1
         }
         do { try FileManager.default.moveItem(at: file, to: target) } catch {
-            NSLog("DUX: could not set aside %@: %@", file.path, error.localizedDescription)
+            NSLog("dux: could not set aside %@: %@", file.path, error.localizedDescription)
         }
     }
 
@@ -263,7 +263,7 @@ public final class TabStore: @unchecked Sendable {
             try encoder.encode(tabs).write(to: url(key), options: .atomic)
             return true
         } catch {
-            NSLog("DUX: could not save the query tabs to %@: %@", url(key).path, error.localizedDescription)
+            NSLog("dux: could not save the query tabs to %@: %@", url(key).path, error.localizedDescription)
             return false
         }
     }

@@ -19,6 +19,8 @@
 // is ended outright wherever a Mac asks first (Foundation's `terminate` is TerminateProcess
 // there); in place of the watcher the helper is put into a job that Windows ends when this
 // process is gone (`HelperJob`); and the port is asked of Winsock.
+// The helper is a program for the console and the app is not: it is started without a
+// window there (`WindowlessProcess`), or Windows would put a console on the screen for it.
 import Assistant
 import Foundation
 #if canImport(Darwin)
@@ -43,8 +45,26 @@ private func sendSignal(_ pid: Int32, _ signal: Int32) {
 }
 #endif
 
+/// The helper as a process. On Windows one that is started without a window: the helper is a program for the
+/// console, and Windows gives such a program a console window of its own when a program with windows starts it
+/// (`WindowlessProcess`).
+#if os(Windows)
+private typealias Helper = WindowlessProcess
+#else
+private typealias Helper = Process
+#endif
+
+/// The watcher (there is none on Windows, where a job does its work).
+private func endWatcher(_ watcher: Process) {
+    #if os(Windows)
+    watcher.terminate()
+    #else
+    sendSignal(watcher.processIdentifier, SIGKILL)
+    #endif
+}
+
 /// Ends a process of ours outright: SIGKILL; on Windows TerminateProcess.
-private func endOutright(_ process: Process) {
+private func endOutright(_ process: Helper) {
     #if os(Windows)
     process.terminate()
     #else
@@ -81,8 +101,9 @@ private enum HelperJob {
 /// Starts a process. On Linux, with no signal blocked in it: a child has the signal mask of
 /// the thread that starts it, and the threads of the system's pool block nearly all signals,
 /// so a child started from one could not be asked to end (SIGTERM would wait for ever).
+#if !os(Windows)
 private func runUnmasked(_ process: Process) throws {
-    #if canImport(Darwin) || os(Windows)
+    #if canImport(Darwin)
     try process.run()
     #else
     var none = sigset_t(), before = sigset_t()
@@ -92,6 +113,7 @@ private func runUnmasked(_ process: Process) throws {
     try process.run()
     #endif
 }
+#endif
 
 public struct LlamaHelperConfiguration: Sendable {
     /// The `llama-server` executable.
@@ -134,12 +156,12 @@ public struct LlamaEndpoint: Sendable, Equatable {
 /// The process, where code that cannot wait for the actor reaches it (the app is quitting).
 private final class ProcessBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var process: Process?
+    private var process: Helper?
     private var watcher: Process?
     private var watcherPipe: Pipe?
     private var log = ""
 
-    func set(_ process: Process?, watcher: Process?, pipe: Pipe?) {
+    func set(_ process: Helper?, watcher: Process?, pipe: Pipe?) {
         lock.withLock {
             self.process = process
             self.watcher = watcher
@@ -160,14 +182,14 @@ private final class ProcessBox: @unchecked Sendable {
 
     /// Ends the helper now: asked first, killed after a moment. Safe from any thread, at exit too.
     func kill(wait: Double = 2) {
-        let (process, watcher, pipe): (Process?, Process?, Pipe?) = lock.withLock {
+        let (process, watcher, pipe): (Helper?, Process?, Pipe?) = lock.withLock {
             // (The process stays in reach until it has gone: the app may leave during the wait below, and must find it.)
             defer { self.watcher = nil; self.watcherPipe = nil }
             return (self.process, self.watcher, self.watcherPipe)
         }
         defer { lock.withLock { if self.process === process { self.process = nil } } }
         // The watcher first: it must not end a process that later has the helper's number.
-        if let watcher, watcher.isRunning { endOutright(watcher) }
+        if let watcher, watcher.isRunning { endWatcher(watcher) }
         try? pipe?.fileHandleForWriting.close()
         guard let process, process.isRunning else { return }
         process.terminate()
@@ -182,12 +204,12 @@ private final class ProcessBox: @unchecked Sendable {
     /// parent has gone. (Asked and waited for, a quit took as long as the helper took to put
     /// away a model of several gigabytes, or the whole wait when it was busy.)
     func killForExit() {
-        let (process, watcher, pipe): (Process?, Process?, Pipe?) = lock.withLock {
+        let (process, watcher, pipe): (Helper?, Process?, Pipe?) = lock.withLock {
             defer { self.process = nil; self.watcher = nil; self.watcherPipe = nil }
             return (self.process, self.watcher, self.watcherPipe)
         }
         // The watcher first, as above.
-        if let watcher, watcher.isRunning { endOutright(watcher) }
+        if let watcher, watcher.isRunning { endWatcher(watcher) }
         try? pipe?.fileHandleForWriting.close()
         if let process, process.isRunning { endOutright(process) }
     }
@@ -364,7 +386,7 @@ public actor LlamaHelper {
 
     private func launch(model: URL, context: Int, port: Int) async throws -> LlamaEndpoint {
         let key = Self.randomKey()
-        let process = Process()
+        let process = Helper()
         process.executableURL = configuration.executable
         process.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "-c", String(context), "-np", "1", "-ngl", String(configuration.gpuLayers),
                              "--jinja", "--no-webui", "--cache-ram", "0", "--offline"]
@@ -399,26 +421,31 @@ public actor LlamaHelper {
         #else
         process.currentDirectoryURL = URL(fileURLWithPath: "/")
         #endif
+        box.clearLog()
+        let box = self.box
+        #if os(Windows)
+        process.output = { data in box.append(String(decoding: data, as: UTF8.self)) }
+        #else
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
-        box.clearLog()
-        let box = self.box
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil } else { box.append(String(decoding: data, as: UTF8.self)) }
         }
+        #endif
         let began = Date()
         let started: Bool
         do {
             started = try LlamaHelpers.start {
-                try runUnmasked(process)
                 #if os(Windows)
+                try process.run()
                 // In place of the watcher: the job, which Windows ends with this process.
                 _ = HelperJob.take(process.processIdentifier)
                 box.set(process, watcher: nil, pipe: nil)
                 #else
+                try runUnmasked(process)
                 // The watcher: reads a pipe only this app writes to (it never does). When the app is
                 // gone, however it went, the pipe ends and the watcher ends the helper.
                 let watcher = Process(), pipe = Pipe()
@@ -445,7 +472,7 @@ public actor LlamaHelper {
             if !process.isRunning {
                 // (What it printed last may still be in the pipe.)
                 try? await Task.sleep(nanoseconds: 50_000_000)
-                let failure = Self.startFailure(log: box.logTail, status: process.terminationStatus, signalled: process.terminationReason == .uncaughtSignal)
+                let failure = Self.startFailure(log: box.logTail, status: process.terminationStatus, signalled: Self.wasSignalled(process))
                 box.kill(wait: 0)
                 removePidFile()
                 throw failure
@@ -460,6 +487,15 @@ public actor LlamaHelper {
         }
         lastLoadSeconds = Date().timeIntervalSince(began)
         return endpoint
+    }
+
+    /// Ended by a signal (Windows has none).
+    private static func wasSignalled(_ process: Helper) -> Bool {
+        #if os(Windows)
+        return false
+        #else
+        return process.terminationReason == .uncaughtSignal
+        #endif
     }
 
     /// Why a helper that ended while starting did, from what it printed.

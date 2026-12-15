@@ -34,6 +34,7 @@ public final class AppSettings {
         public static let fontSize = "TerminalFontSize"
         public static let fontName = "TerminalFontName"
         public static let confirmClose = "ConfirmBeforeClosing"
+        public static let showsLoad = "ShowLoadIndicator"
     }
 
     public static let defaultFontSize: Double = 14
@@ -93,6 +94,16 @@ public final class AppSettings {
         get { store.object(forKey: Key.confirmClose) == nil ? true : store.bool(forKey: Key.confirmClose) }
         set {
             store.set(newValue, forKey: Key.confirmClose)
+            changed()
+        }
+    }
+
+    /// The load indicator: three thin bars in the status line that show how hard the app itself is working.
+    /// On unless switched off.
+    public var showsLoad: Bool {
+        get { store.object(forKey: Key.showsLoad) == nil ? true : store.bool(forKey: Key.showsLoad) }
+        set {
+            store.set(newValue, forKey: Key.showsLoad)
             changed()
         }
     }

@@ -1,4 +1,4 @@
-# Builds DUX for Windows (the app and its installer) and `duckdb-ask`, the command-line
+# Builds dux for Windows (the app and its installer) and `duckdb-ask`, the command-line
 # version of the Ask agent (Sources/DuckDBAsk), on Windows 10 or 11, for x64 or ARM64. The
 # counterpart of scripts/build-app.sh and scripts/build-linux.sh: what it needs is fetched or
 # built here, pinned and checked, and kept under build\ of this checkout.
@@ -8,7 +8,7 @@
 # Those parts are marked "NOT RUN" below. docs\WINDOWS.md describes the app, and
 # docs\DEVELOPING.md, "The shared code on Windows", what the shared code does there.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 [check|toolchain|engine|llama|docs|demo|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...
+#   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...
 #                                                                      (default: all)
 #
 #   check       says what is on the machine and what is missing; changes nothing
@@ -47,17 +47,23 @@
 #               two CSV files of the palmerpenguins package at the commit and with the SHA-256 that
 #               scripts/build-demo-data.sh pins (the one place), written as Parquet by DuckDB's own client,
 #               statement for statement as the Mac build writes them. `app` runs it and puts the folder into the app
+#   map         the world map the geometry panel draws on, build\map\world.duxmap (8 MB): the seven archives of
+#               Natural Earth's 1:10m data that scripts/build-map-data.sh names and pins (the one place), each checked
+#               against its SHA-256 before anything reads it, unpacked by tar.exe, and made into the file by this
+#               repository's own `dux-map-build` (Sources/MapBuild), which is built for this machine. The file is
+#               the one the Mac build makes, byte for byte, and must have the sum pinned there (MAP_SUM). `app`
+#               runs it and puts the file into the app (Map\world.duxmap)
 #   test        the tests of the targets the program is made of (swift test; set TEST_FILTER
 #               to run fewer)
 #   test-updates  the tests of the part of the window that looks for updates (Windows\DUX.Tests: what is taken
 #               for an update and what is refused). Needs .NET's SDK and nothing else
-#   app         DUX for Windows, the app: the core (`swift build -c release --product DuxCore`),
+#   app         dux for Windows, the app: the core (`swift build -c release --product DuxCore`),
 #               the window (Windows\DUX, WinUI 3: `dotnet publish`, which needs .NET's SDK 8.0),
 #               DuckDB's own client for Terminal mode (the official duckdb.exe, checked), and all
 #               that `build` puts beside duckdb-ask, in build\windows\DUX. The folder runs as it
 #               is: DUX.exe
 #   installer   the installer of that folder, for one person and without an administrator:
-#               build\windows\dist\DUX-<version>-windows-<x64|arm64>.msi (Windows\Installer\DUX.wxs,
+#               build\windows\dist\dux-<version>-windows-<x64|arm64>.msi (Windows\Installer\DUX.wxs,
 #               built with WiX, which is fetched as a tool of .NET). Not signed
 #   feed        the update feed of the installers in build\windows\dist (dux-update-windows.json), which
 #               `installer` and `sign-installer` write too: signed with DUX_UPDATE_SIGNING_KEY when that is
@@ -117,7 +123,7 @@
 #   - cmake, for llama.cpp: Visual Studio's own (the component "C++ CMake tools for Windows",
 #     Microsoft.VisualStudio.Component.VC.CMake.Project) or `winget install Kitware.CMake`.
 #   - curl.exe and tar.exe, which are part of Windows (System32). tar.exe is also what the
-#     program unpacks archives with.
+#     program unpacks archives with, and what unpacks the zip archives of the world map here.
 #   - git, for the one package the app depends on (the terminal emulation) and for the
 #     documentation's sources: https://git-scm.com/download/win, or `winget install Git.Git`.
 #   No Python and no shell are needed.
@@ -295,6 +301,7 @@ function Step-Check {
   Say "curl.exe, tar.exe: $(if ((Test-Path -LiteralPath $Curl) -and (Test-Path -LiteralPath $Tar)) { 'there' } else { 'missing from System32 (Windows 10 1803 and later have them)' })"
   Say "engine:           $(if (Test-Path -LiteralPath (Join-Path $EngineLink 'lib\duckdb.dll')) { 'build\engine' } else { 'not fetched' })"
   Say "helper:           $(if (Test-Path -LiteralPath (Join-Path (LlamaOut $arch) 'llama-server.exe')) { LlamaOut $arch } else { 'not built' })"
+  Say "world map:        $(if (MapIsThere (MapPins)) { 'build\map, made from the pinned archives' } else { 'not built (scripts\build-windows.ps1 map)' })"
 }
 
 # ---- the Swift toolchain
@@ -776,7 +783,7 @@ function Step-Test {
   if ($env:TEST_FILTER) { Invoke-Swift @('test', '-j', "$Jobs", '--filter', $env:TEST_FILTER) } else { Invoke-Swift @('test', '-j', "$Jobs") }
 }
 
-# ---- DUX for Windows: the app's folder, and its installer
+# ---- dux for Windows: the app's folder, and its installer
 $AppDir = Join-Path $W "DUX$Suffix"
 $Dist = Join-Path $W 'dist'
 $WixVersion = '5.0.2'
@@ -1096,6 +1103,87 @@ COPY (
   Say "  -> $out"
 }
 
+# ---- the world map of the geometry panel
+# build\map: world.duxmap, NOTICE.md and source.json (the URLs, the sums of what they served and of what was made),
+# as scripts/build-map-data.sh makes them on a Mac, to the byte. What is fetched and what it must be is read from that
+# script: BASE_URL=, the lines "<theme> <archive> <SHA-256>", INFO= (the line the file carries about itself) and
+# MAP_SUM=, the sum of the file that comes out; scripts/build-inputs.lock lists the same seven archives. The file is
+# the same for both architectures, and so is the program that makes it: dux-map-build is built for this machine
+# also when the app is built for the other one.
+function MapPins {
+  $script = Join-Path $Root 'scripts\build-map-data.sh'
+  $archives = @(Select-String -LiteralPath $script -CaseSensitive -Pattern '^(cultural|physical) (\S+) ([0-9a-f]{64})$' | ForEach-Object {
+    [ordered]@{ theme = $_.Matches[0].Groups[1].Value; name = $_.Matches[0].Groups[2].Value; sha256 = $_.Matches[0].Groups[3].Value } })
+  $info = Select-String -LiteralPath $script -Pattern '^INFO="([^"]+)"$' | Select-Object -First 1
+  $pins = @{ base = (PinnedIn 'build-map-data.sh' 'BASE_URL').Trim('"'); sum = (PinnedIn 'build-map-data.sh' 'MAP_SUM').Trim('"'); archives = $archives; info = if ($info) { $info.Matches[0].Groups[1].Value } else { '' } }
+  if ($archives.Count -eq 0 -or $pins.base -notmatch '^https://' -or $pins.sum -notmatch '^[0-9a-f]{64}$' -or -not $pins.info) { Fail "scripts/build-map-data.sh does not pin the world map's archives, its sum and its line" }
+  $pins
+}
+# Whether the map in build\map is the one of the pinned archives: its record names their sums, and the file has the pinned sum.
+function MapIsThere($Pins) {
+  $file = Join-Path $Root 'build\map\world.duxmap'
+  $record = Join-Path $Root 'build\map\source.json'
+  if (-not ((Test-Path -LiteralPath $file) -and (Test-Path -LiteralPath $record))) { return $false }
+  try { $recorded = (@((Get-Content -Raw -LiteralPath $record | ConvertFrom-Json).sources | ForEach-Object { $_.sha256 } | Sort-Object)) -join ' ' } catch { return $false }
+  $pinned = (@($Pins.archives | ForEach-Object { $_.sha256 } | Sort-Object)) -join ' '
+  ($recorded -eq $pinned) -and ((Sha256 $file) -eq $Pins.sum)
+}
+function Step-Map {
+  $pins = MapPins
+  $out = Join-Path $Root 'build\map'
+  if (MapIsThere $pins) { Say "build-windows: the world map of the pinned archives is there ($($pins.sum.Substring(0, 12)))"; return }
+  if (-not (Have 'swift')) { Fail "no Swift toolchain on the PATH (scripts\build-windows.ps1 toolchain)" }
+  $work = Join-Path $W 'map'
+  if (Test-Path -LiteralPath $work) { Remove-Item -Recurse -Force -LiteralPath $work }
+  New-Item -ItemType Directory -Force -Path (Join-Path $work 'unpacked'), (Join-Path $work 'out') | Out-Null
+  $sources = @()
+  foreach ($archive in $pins.archives) {
+    $name = $archive.name
+    $url = "$($pins.base)/$($archive.theme)/$name.zip"
+    $file = Join-Path $Downloads "natural-earth-$($archive.sha256.Substring(0, 12))-$name.zip"
+    Fetch $url $file
+    Check $file $archive.sha256 "$name.zip"
+    # Each archive into a folder of its own, and of it only what is read: the shapes, their table and the version.
+    $folder = Join-Path $work "unpacked\$name"
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $listed = @(& $Tar -tf $file)
+    foreach ($member in @("$name.shp", "$name.dbf")) { if ($listed -notcontains $member) { Fail "$name.zip does not contain $member" } }
+    $members = @(@("$name.shp", "$name.dbf", "$name.VERSION.txt") | Where-Object { $listed -contains $_ })
+    Run "unpacking $name.zip" $Tar (@('-xf', $file, '-C', $folder) + $members)
+    $versionFile = Join-Path $folder "$name.VERSION.txt"
+    $version = if (Test-Path -LiteralPath $versionFile) { (Get-Content -Raw -LiteralPath $versionFile) -replace '\s', '' } else { '' }
+    $sources += "{`"url`": `"$url`", `"sha256`": `"$($archive.sha256)`", `"version`": `"$version`"}"
+  }
+  # The builder, for this machine whatever the app is built for (it needs no engine).
+  Say "build-windows: swift build -c release --product dux-map-build"
+  $engineDir = $env:DUCKDB_ENGINE_DIR
+  $env:DUCKDB_ENGINE_DIR = $null
+  Push-Location $Root
+  try {
+    & swift.exe build -c release --product dux-map-build -j "$Jobs"
+    if ($LASTEXITCODE -ne 0) { Fail "swift build --product dux-map-build failed (status $LASTEXITCODE)" }
+    $bin = (& swift.exe build -c release --show-bin-path | Select-Object -Last 1).Trim()
+  } finally {
+    Pop-Location
+    $env:DUCKDB_ENGINE_DIR = $engineDir
+  }
+  $tool = Join-Path $bin 'dux-map-build.exe'
+  if (-not (Test-Path -LiteralPath $tool)) { Fail "swift build produced no dux-map-build.exe" }
+  $made = Join-Path $work 'out\world.duxmap'
+  Run "building the world map" $tool @((Join-Path $work 'unpacked'), $made, '--info', $pins.info)
+  $sum = Sha256 $made
+  if ($sum -ne $pins.sum) { Fail "world.duxmap is not the file that was pinned (SHA-256 $sum, expected $($pins.sum)): the builder or its input changed" }
+  Copy-Item -LiteralPath (Join-Path $Root 'ThirdParty\natural-earth\NOTICE.md') -Destination (Join-Path $work 'out')
+  # (The record as the Mac build writes it, letter for letter.)
+  $record = "{`n  `"name`": `"natural-earth`",`n  `"scale`": `"1:10m`",`n  `"licence`": `"public domain`",`n  `"sources`": [`n    " + ($sources -join ",`n    ") + "`n  ],`n  `"files`": [`n" +
+            "    {`"name`": `"world.duxmap`", `"bytes`": $((Get-Item -LiteralPath $made).Length), `"sha256`": `"$sum`"}`n  ]`n}`n"
+  WriteText (Join-Path $work 'out\source.json') $record
+  if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
+  Move-Item -LiteralPath (Join-Path $work 'out') -Destination $out
+  Remove-Item -Recurse -Force -LiteralPath $work
+  Say "  -> $out"
+}
+
 function Step-App {
   $arch = Get-Arch
   $dotnet = Find-Dotnet
@@ -1140,13 +1228,18 @@ function Step-App {
   Step-Demo
   New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'Demo') | Out-Null
   Copy-Item -Recurse -LiteralPath (Join-Path $Root 'build\demo\penguins') -Destination (Join-Path $AppDir 'Demo\penguins')
+  # The world map of the geometry panel: where the window looks for it (Map\world.duxmap beside the program).
+  Step-Map
+  New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'Map') | Out-Null
+  foreach ($name in @('world.duxmap', 'source.json')) { Copy-Item -LiteralPath (Join-Path $Root "build\map\$name") -Destination (Join-Path $AppDir 'Map') }
   # The built-in help's pages for Windows (Help), and the licences of what others made (Licenses), which About
   # shows: the names are the ones Workbench's AboutOutline gives.
   New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'Help'), (Join-Path $AppDir 'Licenses') | Out-Null
   Copy-Item -Path (Join-Path $Root 'Resources\Help\windows\*.md') -Destination (Join-Path $AppDir 'Help')
   $licences = @{ 'duckdb\LICENSE.txt' = 'duckdb-LICENSE.txt'; 'llama.cpp\LICENSE' = 'llama.cpp-LICENSE.txt'; 'swiftterm\LICENSE' = 'swiftterm-LICENSE.txt'
                  'vega\vega-LICENSE.txt' = 'vega-LICENSE.txt'; 'vega\vega-lite-LICENSE.txt' = 'vega-lite-LICENSE.txt'; 'vega\d3-LICENSES.txt' = 'd3-LICENSES.txt'
-                 'duckdb-docs\NOTICE.md' = 'duckdb-docs-NOTICE.md'; 'palmerpenguins\NOTICE.md' = 'palmerpenguins-NOTICE.md' }
+                 'duckdb-docs\NOTICE.md' = 'duckdb-docs-NOTICE.md'; 'palmerpenguins\NOTICE.md' = 'palmerpenguins-NOTICE.md'
+                 'natural-earth\NOTICE.md' = 'natural-earth-NOTICE.md' }
   foreach ($from in $licences.Keys) { Copy-Item -LiteralPath (Join-Path $Root "ThirdParty\$from") -Destination (Join-Path $AppDir "Licenses\$($licences[$from])") }
   $helper = LlamaOut $arch
   if (Test-Path -LiteralPath (Join-Path $helper 'llama-server.exe')) {
@@ -1160,8 +1253,8 @@ function Step-App {
   Say "  -> $(Join-Path $AppDir 'DUX.exe') (the folder: $size MB)"
 }
 
-# The installer of the app's folder: build\windows\dist\DUX-<version>-windows-<x64|arm64>.msi, the same file
-# under the name that does not change with the version (DUX-windows-<arch>.msi, for a link that always gives the
+# The installer of the app's folder: build\windows\dist\dux-<version>-windows-<x64|arm64>.msi, the same file
+# under the name that does not change with the version (dux-windows-<arch>.msi, for a link that always gives the
 # latest), and dux-update-windows.json, which says what the latest is. Not signed: signing is a step of its own,
 # with a certificate this script never sees. WiX ($WixVersion) is fetched as a tool of .NET into build\windows\tools.
 function Step-Installer {
@@ -1179,7 +1272,7 @@ function Step-Installer {
   $program = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $AppDir 'DUX.dll')).Version.ToString()
   if ($program -ne "$version.$build") { Fail "the app in $AppDir is $program, the installer would be $version.$build (give `app` and `installer` the same DUX_BUILD)" }
   New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-  $name = "DUX-$version-windows-$arch.msi"
+  $name = "dux-$version-windows-$arch.msi"
   $msi = Join-Path $Dist $name
   if (Test-Path -LiteralPath $msi) { Remove-Item -Force -LiteralPath $msi }
   $before = AppHashes
@@ -1214,10 +1307,10 @@ function Step-Feed {
   $files = @()
   $signers = @()
   foreach ($arch in @('x64', 'arm64')) {
-    $name = "DUX-$version-windows-$arch.msi"
+    $name = "dux-$version-windows-$arch.msi"
     $msi = Join-Path $Dist $name
     if (-not (Test-Path -LiteralPath $msi)) { continue }
-    Copy-Item -Force -LiteralPath $msi -Destination (Join-Path $Dist "DUX-windows-$arch.msi")
+    Copy-Item -Force -LiteralPath $msi -Destination (Join-Path $Dist "dux-windows-$arch.msi")
     $signature = Get-AuthenticodeSignature -LiteralPath $msi
     $signer = if ($signature.Status -eq 'Valid') { $signature.SignerCertificate.Subject } else { '' }
     $installers[$arch] = [ordered]@{ file = $name; sha256 = (Sha256 $msi); size = (Get-Item -LiteralPath $msi).Length; signer = $signer }
@@ -1239,7 +1332,7 @@ function Step-Feed {
   $notes = if ($env:DUX_NOTES) { $env:DUX_NOTES } else { Join-Path $Root "release\notes\$version.md" }
   if (-not (Test-Path -LiteralPath $notes)) {
     $notes = Join-Path $W 'feed-notes.txt'
-    WriteText $notes "DUX $version for Windows.`n"
+    WriteText $notes "dux $version for Windows.`n"
   }
   $signerList = Join-Path $W 'feed-signers.txt'
   WriteText $signerList (($signers -join "`n") + "`n")
@@ -1293,7 +1386,7 @@ function Step-SignApp {
     Say "build-windows: every program and library in $AppDir is signed"
   }
 }
-function Installers { @(Get-ChildItem -LiteralPath $Dist -Filter "DUX-$(AppVersion)-windows-*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
+function Installers { @(Get-ChildItem -LiteralPath $Dist -Filter "dux-$(AppVersion)-windows-*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
 function Step-SignInstaller {
   $unsigned = UnsignedOf (Installers)
   $list = Join-Path $W 'sign-installers.txt'
@@ -1340,6 +1433,7 @@ foreach ($step in $steps) {
     'llama' { Step-Llama }
     'docs' { Step-Docs }
     'demo' { Step-Demo }
+    'map' { Step-Map }
     'build' { Step-Build }
     'test' { Step-Test }
     'test-updates' { Step-TestUpdates }
@@ -1351,6 +1445,6 @@ foreach ($step in $steps) {
     'sign-installer' { Step-SignInstaller }
     'verify-signed' { Step-VerifySigned }
     'all' { Step-Toolchain; Step-Engine; Step-Llama; Step-Build }
-    default { [Console]::Error.WriteLine('usage: build-windows.ps1 [check|toolchain|engine|llama|docs|demo|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...'); exit 2 }
+    default { [Console]::Error.WriteLine('usage: build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...'); exit 2 }
   }
 }

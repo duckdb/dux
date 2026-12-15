@@ -1,7 +1,7 @@
 // Makes a map file (`MapFile.swift` has the format) from outlines: simplifies them for each
 // level of the pyramid, cuts them into tiles, and writes the numbers small.
 //
-// Used when the map is built from its sources (`geometry-check build-map`), and by the tests,
+// Used when the map is built from its sources (`dux-map-build`, Sources/MapBuild), and by the tests,
 // which write a small map and read it back. Nothing of the app calls it.
 import Foundation
 

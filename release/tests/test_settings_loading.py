@@ -75,9 +75,9 @@ class SettingsLoading(unittest.TestCase):
     def test_the_update_test_stops_at_a_broken_settings_file(self):
         self.settings("APP_BILD=7\n" + GOOD)
         os.makedirs(os.path.join(self.tmp, "dist"))
-        os.makedirs(os.path.join(self.tmp, "build", "DUX.app"))
+        os.makedirs(os.path.join(self.tmp, "build", "dux.app"))
         with open(os.path.join(self.tmp, "dist", "manifest-macos.json"), "w", encoding="utf-8") as handle:
-            handle.write('{"file": "DUX-0.0.0-macos.zip", "version": "0.0.0"}\n')
+            handle.write('{"file": "dux-0.0.0-macos.zip", "version": "0.0.0"}\n')
         result = self.run_script("release/test-update-local.sh", "prepare")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown key", result.stderr)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the app's disk image: the app on the left, a link to /Applications on the right,
-# a background picture that says "Drag DUX to Applications".
+# a background picture that says "Drag dux to Applications".
 #
-#   make-dmg.sh <DUX.app> <DUX-X.Y.Z.dmg>
+#   make-dmg.sh <dux.app> <dux-X.Y.Z.dmg>
 #
 # The result is NOT signed or notarized; release/sign-and-notarize-dmg.sh does that. The app is
 # copied as it is (already signed, notarized and stapled in a release).
@@ -33,12 +33,12 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 [ -d "$APP" ] || fail "$APP is not an app bundle"
 APP="$(cd "$APP" && pwd)"
-# The name the app has in the image is the layout's (release/dmg/layout.json: "DUX.app"), and it is the bundle's own.
+# The name the app has in the image is the layout's (release/dmg/layout.json: "dux.app"), and it is the bundle's own.
 APP_NAME="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["app"]["name"])' "$LAYOUT")"
 [ "$(basename "$APP")" = "$APP_NAME" ] || fail "the bundle must be named $APP_NAME"
 [ -x "$PYTHON" ] || fail "$PYTHON not found: create the environment of release/dmg/requirements.txt or set DMG_PYTHON"
 "$PYTHON" -c 'import ds_store, mac_alias' 2>/dev/null || fail "$PYTHON lacks ds_store / mac_alias (release/dmg/requirements.txt)"
-# The volume is named after the version it holds ("DUX 0.2.3"), so that two versions can be
+# The volume is named after the version it holds ("dux 0.2.3"), so that two versions can be
 # mounted at once and told apart. The version is the bundle's own.
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || true)"
 VOLNAME="$("$PYTHON" "$HERE/dmg/dmg_layout.py" volume-name "$LAYOUT" "$VERSION")" || fail "cannot name the volume for version '$VERSION'"

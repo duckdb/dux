@@ -1,4 +1,4 @@
-// The update feed of DUX for Windows: one small file, dux-update-windows.json, on the newest release. It says
+// The update feed of dux for Windows: one small file, dux-update-windows.json, on the newest release. It says
 // which version is the newest and where its installer for each kind of processor is, with the installer's size
 // and SHA-256. The app trusts none of it for where it came from: the feed carries a signature, made at release
 // time with a private key that is nowhere in this repository, and the app checks it against the public key it
@@ -24,7 +24,7 @@
 //   { "schema": 2, "app": "DUX", "platform": "windows",
 //     "version": "0.2.1.7", "app_version": "0.2.1", "build": 7, "tag": "v0.2.1",
 //     "notes": "what is new, as plain text",
-//     "installers": { "x64":   { "file": "DUX-0.2.1-windows-x64.msi", "url": "https://…/DUX-0.2.1-windows-x64.msi",
+//     "installers": { "x64":   { "file": "dux-0.2.1-windows-x64.msi", "url": "https://…/dux-0.2.1-windows-x64.msi",
 //                                "size": 135131774, "sha256": "…", "signer": "…" },
 //                     "arm64": { … } } }
 //
@@ -52,7 +52,7 @@ public enum UpdateRefusal
     NotSigned,
     /// <summary>No signature of the feed is one of the app's keys over this payload: the feed was changed, or signed by another key.</summary>
     WrongSignature,
-    /// <summary>Signed, but not a release of DUX for Windows in the form this app reads.</summary>
+    /// <summary>Signed, but not a release of dux for Windows in the form this app reads.</summary>
     NotThisApp,
     /// <summary>The installer named for this kind of processor is not one for it, or is not at an address the app fetches from.</summary>
     WrongInstaller,
@@ -146,7 +146,7 @@ public static class UpdateFeed
     /// UpdateException for a feed that is not signed by one of them, or is not a feed.</summary>
     public static UpdateRelease Read(byte[] feed, IReadOnlyList<byte[]> keys)
     {
-        if (keys.Count == 0) throw new UpdateException(UpdateRefusal.NoKey, "This build of DUX has no key to check updates against.");
+        if (keys.Count == 0) throw new UpdateException(UpdateRefusal.NoKey, "This build of dux has no key to check updates against.");
         if (feed.Length == 0 || feed.Length > MaxBytes) throw new UpdateException(UpdateRefusal.Unreadable, "The update feed is not the file it should be.");
         string payload;
         var signatures = new List<string>();
@@ -164,15 +164,15 @@ public static class UpdateFeed
         catch (JsonException) { throw new UpdateException(UpdateRefusal.Unreadable, "The update feed is not the file it should be."); }
         if (signatures.Count == 0) throw new UpdateException(UpdateRefusal.NotSigned, "The update feed is not signed.");
         if (!signatures.Any(signature => keys.Any(key => IsSignedBy(payload, signature, key))))
-            throw new UpdateException(UpdateRefusal.WrongSignature, "The update feed's signature is not from DUX's key.");
+            throw new UpdateException(UpdateRefusal.WrongSignature, "The update feed's signature is not from dux's key.");
         // From here on the payload is what the release step signed.
         try { return Release(payload); }
-        catch (JsonException) { throw new UpdateException(UpdateRefusal.NotThisApp, "The update feed is signed, but it is not one this version of DUX reads."); }
+        catch (JsonException) { throw new UpdateException(UpdateRefusal.NotThisApp, "The update feed is signed, but it is not one this version of dux reads."); }
     }
 
     private static UpdateRelease Release(string payload)
     {
-        UpdateException Not(string what) => new(UpdateRefusal.NotThisApp, "The update feed is signed, but it is not one this version of DUX reads (" + what + ").");
+        UpdateException Not(string what) => new(UpdateRefusal.NotThisApp, "The update feed is signed, but it is not one this version of dux reads (" + what + ").");
         using var document = JsonDocument.Parse(payload);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw Not("no release");
@@ -193,7 +193,7 @@ public static class UpdateFeed
                 // An installer is named after its version and its kind of processor, and its address ends in that name:
                 // what is filed under x64 and is not the x64 installer of this release is refused.
                 var file = Text(one, "file");
-                if (file != $"DUX-{appVersion}-windows-{architecture}.msi")
+                if (file != $"dux-{appVersion}-windows-{architecture}.msi")
                     throw new UpdateException(UpdateRefusal.WrongInstaller, $"The update feed names \"{file}\" as the installer for {architecture}, which it is not.");
                 if (!Uri.TryCreate(Text(one, "url"), UriKind.Absolute, out var url) || !url.AbsolutePath.EndsWith("/" + file, StringComparison.Ordinal) || url.Query.Length > 0 || url.Fragment.Length > 0 || url.UserInfo.Length > 0)
                     throw new UpdateException(UpdateRefusal.WrongInstaller, $"The update feed gives no address for {file}.");
@@ -213,7 +213,7 @@ public static class UpdateFeed
         if (release.Version <= Four(installed)) return new UpdateAnswer(UpdateAnswerKind.Current, release, null);
         if (!release.Installers.TryGetValue(architecture, out var installer)) return new UpdateAnswer(UpdateAnswerKind.NotForThisComputer, release, null);
         if (!MayFetch(installer.Url, feed))
-            throw new UpdateException(UpdateRefusal.WrongInstaller, $"The update feed gives an address for {installer.File} that DUX does not fetch from.");
+            throw new UpdateException(UpdateRefusal.WrongInstaller, $"The update feed gives an address for {installer.File} that dux does not fetch from.");
         return new UpdateAnswer(UpdateAnswerKind.Newer, release, installer);
     }
 

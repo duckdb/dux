@@ -11,7 +11,7 @@ wait Settings.Section.general 5 ^General$
 wait Settings.Section.ask 5 ^Ask$
 wait Settings.Section.editor 5 ^SQL Editor$
 wait Settings.Section.data 5 ^Data$
-wait Settings.Version 5 ^DUX .*DuckDB
+wait Settings.Version 5 ^dux .*DuckDB
 ids Setting.
 focused Setting.Appearance
 chosen Setting.Appearance ^System$
@@ -106,6 +106,11 @@ key Tab
 focused Setting.AutoCloseBracketsAndQuotes
 key Tab
 focused Settings.Help.data
+key Tab
+focused Setting.ShowColumnExplorer
+is Setting.ShowColumnExplorer on
+key Tab
+focused Setting.KeptResultsMegabytes
 key Tab
 focused Setting.AutoinstallExtensions
 is Setting.AutoinstallExtensions on

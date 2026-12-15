@@ -101,7 +101,7 @@ public sealed class Updater
     /// <summary>Fetches the feed, checks its signature, and says what its release is to this copy.</summary>
     public async Task<UpdateAnswer> CheckAsync(CancellationToken cancel)
     {
-        if (!Build.IsOn) throw new UpdateException(UpdateRefusal.NoKey, "This build of DUX does not update itself.");
+        if (!Build.IsOn) throw new UpdateException(UpdateRefusal.NoKey, "This build of dux does not update itself.");
         byte[] feed;
         try
         {
@@ -109,7 +109,7 @@ public sealed class Updater
             limit.CancelAfter(TimeSpan.FromSeconds(30));
             using var response = await client.GetAsync(Build.Feed, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             if (!response.IsSuccessStatusCode) throw new UpdateException(UpdateRefusal.Failed, $"The update feed could not be fetched: the server answered {(int)response.StatusCode}.");
-            if (!UpdateFeed.MayFetch(response.RequestMessage?.RequestUri ?? Build.Feed!, Build.Feed!)) throw new UpdateException(UpdateRefusal.Failed, "The update feed could not be fetched: the server sent DUX to an address that is not https.");
+            if (!UpdateFeed.MayFetch(response.RequestMessage?.RequestUri ?? Build.Feed!, Build.Feed!)) throw new UpdateException(UpdateRefusal.Failed, "The update feed could not be fetched: the server sent dux to an address that is not https.");
             using var stream = await response.Content.ReadAsStreamAsync(limit.Token);
             feed = await ReadUpTo(stream, UpdateFeed.MaxBytes, limit.Token);
         }
@@ -136,7 +136,7 @@ public sealed class Updater
     /// the file; a file that is not the one the feed describes is removed and an UpdateException thrown.</summary>
     public async Task<string> DownloadAsync(UpdateInstaller installer, IProgress<long>? progress, CancellationToken cancel)
     {
-        if (!UpdateFeed.MayFetch(installer.Url, Build.Feed!)) throw new UpdateException(UpdateRefusal.WrongInstaller, "DUX does not fetch from that address.");
+        if (!UpdateFeed.MayFetch(installer.Url, Build.Feed!)) throw new UpdateException(UpdateRefusal.WrongInstaller, "dux does not fetch from that address.");
         var file = Path.Combine(Downloads, installer.File);
         var part = file + ".part";
         try
@@ -148,7 +148,7 @@ public sealed class Updater
             using (var response = await client.GetAsync(installer.Url, HttpCompletionOption.ResponseHeadersRead, cancel))
             {
                 if (!response.IsSuccessStatusCode) throw new UpdateException(UpdateRefusal.Failed, $"The update could not be fetched: the server answered {(int)response.StatusCode}.");
-                if (!UpdateFeed.MayFetch(response.RequestMessage?.RequestUri ?? installer.Url, Build.Feed!)) throw new UpdateException(UpdateRefusal.Failed, "The update could not be fetched: the server sent DUX to an address that is not https.");
+                if (!UpdateFeed.MayFetch(response.RequestMessage?.RequestUri ?? installer.Url, Build.Feed!)) throw new UpdateException(UpdateRefusal.Failed, "The update could not be fetched: the server sent dux to an address that is not https.");
                 if (response.Content.Headers.ContentLength is long length && length != installer.Size) throw Wrong(installer);
                 using var stream = await response.Content.ReadAsStreamAsync(cancel);
                 using var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true);
@@ -208,7 +208,7 @@ public sealed class Updater
     /// in its environment, not in the line. It waits until no program runs from the app's folder (the windows
     /// were told to close; what is still there after a minute is ended), checks once more that the file is the one
     /// that was verified, runs msiexec for the account with a progress bar and no questions, and removes the
-    /// file. The installer opens the new DUX itself when it is done (Windows\Installer\DUX.wxs, LaunchApp). When
+    /// file. The installer opens the new dux itself when it is done (Windows\Installer\DUX.wxs, LaunchApp). When
     /// the installer fails, the copy that is there is opened again and told so.</summary>
     public const string Waiter =
         "$d = $env:DUX_UPDATE_DIR; $f = $env:DUX_UPDATE_FILE; $until = (Get-Date).AddSeconds(60); " +
@@ -231,7 +231,7 @@ public sealed class Updater
         if (!IsTheFile(file, installer)) { Remove(file); throw Wrong(installer); }
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var shell = Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-        if (!File.Exists(shell)) throw new UpdateException(UpdateRefusal.Failed, "The update could not be installed: Windows PowerShell, which starts the installer once DUX is closed, is not on this computer.");
+        if (!File.Exists(shell)) throw new UpdateException(UpdateRefusal.Failed, "The update could not be installed: Windows PowerShell, which starts the installer once dux is closed, is not on this computer.");
         var start = new ProcessStartInfo(shell) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = system };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", Waiter }) start.ArgumentList.Add(argument);
         start.Environment["DUX_UPDATE_DIR"] = appFolder.TrimEnd('\\') + "\\";

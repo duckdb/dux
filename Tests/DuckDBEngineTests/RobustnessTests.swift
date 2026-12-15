@@ -210,3 +210,68 @@ import DuckDBEngineMock
         await instance.close()
     }
 }
+
+@Suite struct AnInstanceLetGoOfWhileTheEngineLooksAtIt {
+    /// The engine looks through its open instances with its lock held (which of them has a file). An instance that
+    /// its owner lets go of in that moment is taken down by whoever looked, and an instance that goes takes the
+    /// same lock: it has to go after the lock is free again, or the thread waits for itself for ever.
+    @Test(.timeLimit(.minutes(1))) func itGoesWhenTheLookIsOverAndNothingWaitsForItself() async throws {
+        let scratch = try Scratch()
+        final class Owner: @unchecked Sendable { var instance: Instance?; var looks = 0 }
+        let owner = Owner()
+        let file = scratch.directory.appendingPathComponent("open.duckdb")
+        owner.instance = try await scratch.engine.open(.file(file), options: scratch.options())
+        weak var gone: AnyObject? = owner.instance as AnyObject?
+        // (Another file that is there: the engine then asks every open instance whether it has that file under another name.)
+        let other = scratch.directory.appendingPathComponent("other.duckdb")
+        try Data("not a database".utf8).write(to: other)
+        scratch.engine.whileLooking = {
+            owner.looks += 1
+            owner.instance = nil
+        }
+        #expect(scratch.engine.openInstance(at: other) == nil)
+        scratch.engine.whileLooking = nil
+        #expect(owner.looks == 1)
+        #expect(gone == nil)
+        // The engine is as it was: the file can be opened again.
+        let again = try await scratch.engine.open(.file(file), options: scratch.options())
+        #expect(scratch.engine.openInstance(at: file) != nil)
+        await again.close()
+    }
+}
+
+@Suite struct AFileAttachedAgainRightAfterItWasDetached {
+    /// A script detaches a file and attaches it again (read-only, say) while the catalog is being read for the
+    /// sidebar. The read began before the file was detached and has it until it ends: DuckDB then refuses the file
+    /// as one that is attached already. Seen as a run that stopped at its ATTACH on a machine with much else to do.
+    @Test(.timeLimit(.minutes(1))) func theCatalogBeingReadDoesNotMakeTheAttachFail() async throws {
+        let scratch = try Scratch()
+        let instance = try await scratch.engine.open(.file(scratch.directory.appendingPathComponent("w.duckdb")), options: scratch.options())
+        let session = try instance.newSession()
+        let archive = scratch.directory.appendingPathComponent("archive.duckdb").path
+        func done(_ sql: String) async -> Bool {
+            let outcome = await session.run(sql, onProgress: nil)
+            if case .failed(let error) = outcome.status { Issue.record("\(sql.prefix(12)): \(error.message)"); return false }
+            return true
+        }
+        #expect(await done("ATTACH '\(archive)' AS old"))
+        #expect(await done("CREATE TABLE old.t (i INTEGER)"))
+        // The read, as one statement that takes its time: it has looked at every database and is not over yet.
+        let local = try #require(instance as? LocalInstance)
+        let (looked, looking) = AsyncStream<Void>.makeStream()
+        async let read: Void = local.meta.perform { connection in
+            _ = try connection.execute("BEGIN")
+            _ = try connection.execute("SELECT count(*) FROM duckdb_tables()")
+            looking.yield()
+            Thread.sleep(forTimeInterval: 0.3)
+            _ = try connection.execute("COMMIT")
+        }
+        for await _ in looked { break }
+        #expect(await done("DETACH old"))
+        #expect(await done("ATTACH '\(archive)' AS old (READ_ONLY)"))
+        try await read
+        let catalog = try await instance.catalog.snapshot()
+        #expect(catalog.databases.first { $0.name == "old" }?.isReadOnly == true)
+        await instance.close()
+    }
+}

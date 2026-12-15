@@ -1,4 +1,4 @@
-// The core of DUX for Windows without its window: the commands the window sends, and the events and the state it
+// The core of dux for Windows without its window: the commands the window sends, and the events and the state it
 // gets back, against the real engine. One core for all of them, as a process has one; so they run one after another.
 #if os(Windows)
 import Foundation
@@ -37,6 +37,8 @@ enum Fixture {
             core?.flush()
         }
     }
+
+    static func sawEvent(_ matches: ([String: Any]) -> Bool) -> Bool { events.contains(where: matches) }
 
     static func sql(_ core: Core) -> [String: Any] { core.state()["sql"] as? [String: Any] ?? [:] }
 
@@ -266,6 +268,30 @@ struct CoreTests {
         #expect((core.call(["cmd": "editorPalette", "dark": true])["roles"] as? [String])?[1] == "#5FAFFF")
         #expect((core.call(["cmd": "editorPalette", "dark": false])["roles"] as? [String])?[1] == "#005FFF")
         #expect((core.state()["editor"] as? [String: Any])?["autoFormat"] as? String == "never")
+    }
+
+    /// A bracket typed over a selection goes around it. The window's text box has replaced the selection with the
+    /// bracket when it says so: the core answers with what was selected, between the bracket and its partner.
+    @Test func aBracketTypedOverASelectionGoesAroundIt() async throws {
+        let core = try Fixture.started()
+        try await Fixture.wait("the database to open") { (core.state()["phase"] as? String) == "open" }
+        _ = core.call(["cmd": "newTab"])
+        _ = core.call(["cmd": "editorSet", "autoFormat": "never", "livePreview": false])
+        defer {
+            _ = core.call(["cmd": "editorSet", "autoFormat": "asYouType", "livePreview": true])
+            _ = core.call(["cmd": "closeTab"])
+        }
+        let before = "select name from ships"
+        _ = core.call(["cmd": "edit", "text": before, "start": 7, "length": 4])
+        // "name" is selected and "(" is typed: the box has "select ( from ships", its cursor after the bracket.
+        let answer = core.call(["cmd": "edit", "at": 7, "removed": 4, "inserted": "(", "size": before.utf16.count - 3, "start": 8, "length": 0])
+        let edit = try #require(answer["edit"] as? [String: Any])
+        #expect(answer["as"] as? String == "typed")
+        #expect(edit["start"] as? Int == 7 && edit["length"] as? Int == 1 && edit["text"] as? String == "(name)")
+        #expect(edit["selStart"] as? Int == 8 && edit["selLength"] as? Int == 4)
+        // A letter over a selection is a letter.
+        _ = core.call(["cmd": "edit", "text": before, "start": 7, "length": 4])
+        #expect(core.call(["cmd": "edit", "at": 7, "removed": 4, "inserted": "x", "size": before.utf16.count - 3, "start": 8, "length": 0])["edit"] == nil)
     }
 
     /// What stands beside the text, as the window asks for it: the list of suggestions while a word is typed and

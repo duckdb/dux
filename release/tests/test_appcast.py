@@ -17,7 +17,7 @@ SIG = "A" * 86 + "=="
 
 def manifest(version="0.1.0", build=18, **over):
     """A release: its own version and a build number. old() is one of the scheme before."""
-    m = {"version": version, "build": str(build), "file": "DUX-%s-macos.zip" % version,
+    m = {"version": version, "build": str(build), "file": "dux-%s-macos.zip" % version,
          "length": 1234, "edSignature": SIG, "minimumSystemVersion": "13.0",
          "releaseNotes": "Fixes & <b>things</b>", "publishedAt": 1794000000000}
     m.update(over)
@@ -65,7 +65,7 @@ class Manifests(unittest.TestCase):
 
     def test_valid(self):
         item = appcast.validate_manifest(manifest())
-        self.assertEqual(item["file"], "DUX-0.1.0-macos.zip")
+        self.assertEqual(item["file"], "dux-0.1.0-macos.zip")
         self.assertEqual((item["version"], item["build"], item["buildNumber"]), ("0.1.0", "18", "18"))
         self.assertEqual(item["length"], 1234)
         # The version is the app's own: it says nothing about the build, and may be anything X.Y.Z.
@@ -75,7 +75,7 @@ class Manifests(unittest.TestCase):
 
     def test_rejects(self):
         bad = [manifest(version="latest"), manifest(file="../../secret.zip"), manifest(file="..zip"),
-               manifest(file="a/b.zip"), manifest(file="DUX.dmg"), manifest(length=0),
+               manifest(file="a/b.zip"), manifest(file="dux.dmg"), manifest(length=0),
                manifest(length="12"), manifest(length=True), manifest(edSignature="short"),
                manifest(edSignature=SIG + '" x="'), manifest(minimumSystemVersion="14; rm"),
                manifest(build="12a"), manifest(build="0.1.0"), manifest(build="0.1.0.18"), dict(manifest(), build=18),
@@ -98,11 +98,11 @@ class Appcast(unittest.TestCase):
         self.assertTrue(xml.startswith(b'<?xml version="1.0" encoding="utf-8"?>'))
         root = ET.fromstring(xml)
         self.assertEqual(root.tag, "rss")
-        self.assertEqual(root.find("channel/title").text, "DUX")
+        self.assertEqual(root.find("channel/title").text, "dux")
         nodes = root.findall("channel/item")
         self.assertEqual(len(nodes), 2)
         first = nodes[0]
-        self.assertEqual(first.find("title").text, "DUX 0.1.0")
+        self.assertEqual(first.find("title").text, "dux 0.1.0")
         # Sparkle compares sparkle:version with CFBundleVersion; people see the short version.
         self.assertEqual(first.find("sparkle:version", NS).text, "18")
         self.assertEqual(first.find("sparkle:shortVersionString", NS).text, "0.1.0")
@@ -113,7 +113,7 @@ class Appcast(unittest.TestCase):
         self.assertEqual(desc.get("{%s}format" % appcast.SPARKLE_NS), "plain-text")
         self.assertIn(b"Fixes &amp; &lt;b&gt;things&lt;/b&gt;", xml)
         enc = first.find("enclosure")
-        self.assertEqual(enc.get("url"), "https://h/DUX-0.1.0-macos.zip?a=1&b=2")
+        self.assertEqual(enc.get("url"), "https://h/dux-0.1.0-macos.zip?a=1&b=2")
         self.assertEqual(enc.get("length"), "1234")
         self.assertEqual(enc.get("{%s}edSignature" % appcast.SPARKLE_NS), SIG)
         self.assertIn(b"sparkle:edSignature=", xml)

@@ -1,12 +1,12 @@
 # The menu and its keys, with the keyboard alone. F10 opens the menu behind the three dots; it has the Mac's menus
-# (DUX, File, Edit, Query, View, DuckDB, Help), worked with the arrows, Return and Esc. Then every key the menu
+# (dux, File, Edit, Query, View, DuckDB, Help), worked with the arrows, Return and Esc. Then every key the menu
 # names, each with what it does.
 size 800 540
 mode SQL
 wait Sql.Editor 30 .*
 clickat Sql.Editor
 key F10
-wait Menu.DUX 5 ^DUX$
+wait Menu.dux 5 ^dux$
 wait Menu.File 5 ^File$
 wait Menu.Edit 5 ^Edit$
 wait Menu.Query 5 ^Query$
@@ -121,13 +121,13 @@ is Mode.SQL on
 key Ctrl+Comma
 wait Page.Title 10 ^Settings$
 key F1
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 key Escape
 gone Page.Title
 focused Sql.Editor
 # F1 with the keyboard in the editor is the help too; what a name is, is Shift+F1 there.
 key F1
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 key Escape
 gone Page.Title
 focused Sql.Editor

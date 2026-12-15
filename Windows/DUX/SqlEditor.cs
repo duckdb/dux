@@ -76,6 +76,36 @@ internal sealed class SqlEditor : UserControl
     private long changedAt;
     private readonly string? timingFile = Environment.GetEnvironmentVariable("DUX_EDITOR_TIMING");
     private static readonly FontFamily Mono = new("Cascadia Mono, Cascadia Code, Consolas");
+    // With DUX_LOG=<file>, <file>.edits gets a line for every character and key the box was given, every change of
+    // its text with what the core was told and what it answered, and every change the editor made itself: when a
+    // character is missing from the text, the lines say whether it arrived.
+    private static readonly string? editLog = Environment.GetEnvironmentVariable("DUX_LOG") is { Length: > 0 } log ? log + ".edits" : null;
+    private static readonly object editLogLock = new();
+    // (Kept open, and written twice a second: a write for every line made each key slower the longer the log was,
+    // 90 ms a key after two thousand keys.)
+    private static StreamWriter? editLogFile;
+    private static System.Threading.Timer? editLogTimer;
+
+    internal static void Note(string line)
+    {
+        if (editLog == null) return;
+        try
+        {
+            lock (editLogLock)
+            {
+                if (editLogFile == null)
+                {
+                    editLogFile = new StreamWriter(new FileStream(editLog, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+                    editLogTimer = new System.Threading.Timer(_ => { try { lock (editLogLock) editLogFile?.Flush(); } catch (IOException) { } }, null, 500, 500);
+                }
+                editLogFile.Write(FormattableString.Invariant($"{Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency:F1}\t{line}\n"));
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static string Shown(string value) => JsonSerializer.Serialize(value.Length > 60 ? value.Substring(0, 60) + "…" : value);
     private const double GutterMarks = 18, Pad = 10;
 
     public event Action? Changed;
@@ -157,16 +187,17 @@ internal sealed class SqlEditor : UserControl
             }
             Theme();
         };
-        Box.BeforeTextChanging += OnBeforeTextChanging;
         Box.TextChanging += OnTextChanging;
         Box.SelectionChanged += (_, _) => OnSelectionChanged();
         Box.PreviewKeyDown += OnKey;
         Box.TextCompositionStarted += (_, _) => composing = true;
         Box.TextCompositionEnded += (_, _) => composing = false;
         Box.Paste += OnPaste;
-        Box.GotFocus += (_, _) => Queue();
+        Box.GotFocus += (_, _) => { Note("focus got"); Queue(); };
+        if (editLog != null) Box.AddHandler(UIElement.CharacterReceivedEvent, new TypedEventHandler<UIElement, CharacterReceivedRoutedEventArgs>((_, e) => Note($"char U+{(int)e.Character:X4}")), true);
         Box.LostFocus += (_, _) =>
         {
+            Note("focus lost");
             // The list and the card are for whoever is typing here.
             if (popups.ListOpen || popups.CardOpen) { Core.Call("blur"); popups.CloseList(); popups.CloseCard(); }
             Queue();
@@ -329,39 +360,15 @@ internal sealed class SqlEditor : UserControl
 
     private (string Key, object? Value)[] Selection() => new (string, object?)[] { ("start", Box.SelectionStart), ("length", Box.SelectionLength) };
 
-    private void OnBeforeTextChanging(TextBox sender, TextBoxBeforeTextChangingEventArgs args)
-    {
-        if (setting || composing || origin.Length > 0) return;
-        // One character typed where the cursor or the selection is: a bracket or a quote may bring its partner.
-        int start = Box.SelectionStart, length = Box.SelectionLength;
-        var now = args.NewText;
-        if (now.Length != text.Length - length + 1 || start >= now.Length) return;
-        var typed = now[start];
-        var ends = popups.ListOpen && length == 0 && ".,( ".IndexOf(typed) >= 0;
-        if ("()[]{}'\"".IndexOf(typed) < 0 && !ends) return;
-        if (string.CompareOrdinal(now, 0, text, 0, start) != 0 || string.CompareOrdinal(now, start + 1, text, start + length, text.Length - start - length) != 0) return;
-        if (ends && Core.Call("commit", ("typed", typed.ToString()), ("start", start), ("length", length)) is var commit && commit.Part("edit") is JsonElement taken)
-        {
-            // A row of the list was chosen with the arrows: the character that ends the word takes it first.
-            args.Cancel = true;
-            var skip = commit.Flag("skip");
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                Apply(taken, "command", "");
-                if (!skip) Insert(typed.ToString());
-            });
-            return;
-        }
-        if ("()[]{}'\"".IndexOf(typed) < 0) return;
-        var answer = Core.Call("pair", ("typed", typed.ToString()), ("start", start), ("length", length));
-        if (answer.Part("edit") is not JsonElement edit) return;
-        args.Cancel = true;
-        DispatcherQueue.TryEnqueue(() => Apply(edit, "typed", typed.ToString()));
-    }
-
     private void OnTextChanging(TextBox sender, TextBoxTextChangingEventArgs args)
     {
-        if (setting) return;
+        if (!setting) TextChanged();
+    }
+
+    /// <summary>The box's text is another than the one the core knows: the core is told what changed, and what the
+    /// editor does by itself after it is made in the box.</summary>
+    private void TextChanged()
+    {
         var now = Box.Text;
         if (now == text) return;
         if (now.IndexOf('\n') >= 0)
@@ -385,19 +392,24 @@ internal sealed class SqlEditor : UserControl
         Took(now);
         var how = origin.Length > 0 ? origin : composing ? "formatter" : undoKey || Box.CanRedo ? "undone" : "";
         undoKey = false;
+        Note($"text at {same} removed {removed} inserted {Shown(inserted)} as {(how.Length > 0 ? how : "person")} length {now.Length}");
         var called = Stopwatch.GetTimestamp();
         // (Where the cursor is after it: a change of the editor's own says so itself, the box's moves only afterwards.)
         int selStart = applying?.Start ?? Box.SelectionStart, selLength = applying?.Length ?? Box.SelectionLength;
         var answer = Core.Call("edit", ("at", same), ("removed", removed), ("inserted", inserted), ("size", now.Length), ("start", selStart), ("length", selLength), ("origin", how), ("typed", typedNow));
+        if (answer.Part("resend") != null) Note("core asked for the whole text");
         if (answer.Part("resend") != null)
             answer = Core.Call("edit", ("text", now), ("start", selStart), ("length", selLength), ("origin", how), ("typed", typedNow));
         coreTook = (Stopwatch.GetTimestamp() - called) * 1000.0 / Stopwatch.Frequency;
         handlerTook = (Stopwatch.GetTimestamp() - changedAt) * 1000.0 / Stopwatch.Frequency;
-        // (What the editor changes by itself after it: the formatter's layout, or the row of the list that a typed character took.)
+        // (What the editor changes by itself after it: the formatter's layout, the partner of a bracket or a quote, the
+        // closing one that was typed over, or the row of the list that a typed character took. The core works these
+        // out from the change itself: the box cannot be asked before the character is in its text, because by then
+        // it has moved its cursor already. The change is for this very text: when a key was quicker, it is left.)
         if (answer.Part("edit") is JsonElement edit)
         {
             string asWhat = answer.Text("as").Length > 0 ? answer.Text("as") : "formatter", character = answer.Text("typed");
-            DispatcherQueue.TryEnqueue(() => { if (Box.Text == now) Apply(edit, asWhat, character); });
+            DispatcherQueue.TryEnqueue(() => { if (Box.Text == now) Apply(edit, asWhat, character); else Note("left: a change for a text that is no longer there"); });
         }
         Changed?.Invoke();
         Queue();
@@ -408,7 +420,8 @@ internal sealed class SqlEditor : UserControl
     {
         int start = edit.Number("start"), length = edit.Number("length");
         var replacement = edit.Text("text").Replace('\n', '\r');
-        if (start < 0 || start + length > text.Length) return;
+        if (start < 0 || start + length > text.Length) { Note($"apply refused: {start}+{length} of {text.Length}"); return; }
+        Note($"apply {how} at {start} length {length} text {Shown(replacement)} cursor {edit.Number("selStart")}");
         origin = how;
         typedNow = typed;
         applying = (Math.Min(edit.Number("selStart"), text.Length - length + replacement.Length), edit.Number("selLength"));
@@ -447,7 +460,7 @@ internal sealed class SqlEditor : UserControl
         if (!setting && origin.Length == 0 && !composing && Box.Text == text)
         {
             var answer = Core.Call("caret", Selection());
-            if (answer.Part("edit") is JsonElement edit) { var now = text; DispatcherQueue.TryEnqueue(() => { if (Box.Text == now) Apply(edit, "formatter", ""); }); }
+            if (answer.Part("edit") is JsonElement edit) { var now = text; DispatcherQueue.TryEnqueue(() => { if (Box.Text == now) Apply(edit, "formatter", ""); else Note("left: a change for a text that is no longer there"); }); }
         }
         Queue();
     }
@@ -470,6 +483,7 @@ internal sealed class SqlEditor : UserControl
     {
         if (composing) return;
         bool control = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift), alt = Down(VirtualKey.Menu);
+        if (editLog != null) Note($"key {(int)e.Key}{(control ? " ctrl" : "")}{(shift ? " shift" : "")}{(alt ? " alt" : "")}");
         if (control && alt) return;         // AltGr: a character
         // While the list of suggestions is open, the arrows, Tab, Return and Esc are its keys.
         if (popups.ListOpen && !control && !alt && !shift)
@@ -611,16 +625,25 @@ internal sealed class SqlEditor : UserControl
         Assist();
     }
 
+    private string painted = "";
+    private string Summary => painted + (popups.CardOpen && popups.CardIsSignature ? popups.SignaturePlace : "");
+
     private void PlacePopups()
     {
-        if (!popups.ListOpen && !popups.CardOpen) return;
+        if (!popups.ListOpen && !popups.CardOpen)
+        {
+            if (painted.Length > 0 && paintSummary.Text != painted) paintSummary.Text = painted;
+            return;
+        }
         popups.Place(index =>
         {
             if (index < 0 || index > text.Length || !lineTops.ContainsKey(LineOf(index))) return null;
             var rect = Place(index);
             if (rect.Y + rect.Height < 0 || rect.Y > area.ActualHeight || rect.X < -4 || rect.X > area.ActualWidth) return null;
             return new Rect(rect.X, rect.Y, 0, lineStep > 4 ? lineStep : rect.Height);
-        }, area);
+        }, area, Box.SelectionStart + Box.SelectionLength);
+        // (The summary of what was drawn says where the signature is: it can come after the text was painted.)
+        if (painted.Length > 0 && paintSummary.Text != Summary) paintSummary.Text = Summary;
     }
 
     /// <summary>The character under a point of the editor's area; -1: none (beside the text, below it).</summary>
@@ -756,7 +779,8 @@ internal sealed class SqlEditor : UserControl
     private void PaintNow()
     {
         var clock = Stopwatch.GetTimestamp();
-        if (Box.Text != text) Took(Box.Text);
+        // (A change the box made without saying so is told to the core here, not only taken.)
+        if (Box.Text != text) { if (setting) Took(Box.Text); else { Note("text changed without the box saying so"); TextChanged(); } }
         // Where the box's coordinates are from: its own corner, or the corner of all of its text.
         // (A letter that is far out of sight has no place: the height of a line is taken while the first one is in sight.)
         if (text.Length > 0 && scroller!.VerticalOffset < 0.5)
@@ -928,7 +952,8 @@ internal sealed class SqlEditor : UserControl
         PlacePopups();
 
         var took = (Stopwatch.GetTimestamp() - clock) * 1000.0 / Stopwatch.Frequency;
-        paintSummary.Text = $"lines {topLine + 1}-{lastLine + 1} keyword {counts[1]} string {counts[2]} number {counts[3]} comment {counts[4]} function {counts[5]} theme {(highContrast ? "contrast" : dark ? "dark" : "light")} size {fontSize} from {(contentRelative ? "text" : "view")} line {height:0.##} at {scroller.VerticalOffset:0} of {scroller.ExtentHeight:0}";
+        painted = $"lines {topLine + 1}-{lastLine + 1} keyword {counts[1]} string {counts[2]} number {counts[3]} comment {counts[4]} function {counts[5]} theme {(highContrast ? "contrast" : dark ? "dark" : "light")} size {fontSize} from {(contentRelative ? "text" : "view")} line {height:0.##} at {scroller.VerticalOffset:0} of {scroller.ExtentHeight:0}";
+        paintSummary.Text = Summary;
         if (timingFile != null && changedAt != 0)
         {
             var whole = (Stopwatch.GetTimestamp() - changedAt) * 1000.0 / Stopwatch.Frequency;

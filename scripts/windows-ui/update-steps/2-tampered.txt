@@ -3,11 +3,11 @@
 size 780 560
 mode SQL
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 clickat Update.Check
 wait Update.Text 30 build {new}\) is available
 clickat PrimaryButton
-wait Update.Problem 120 is not DUX-.*\.msi as it was released
+wait Update.Problem 120 is not dux-.*\.msi as it was released
 size 1200 800
 shot update-refused
 theme dark
@@ -17,7 +17,7 @@ size 780 560
 clickat CloseButton
 sleep 500
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 wait Update.Version 10 \(build {old}\)$
 key Escape
 key Escape

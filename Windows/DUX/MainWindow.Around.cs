@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     private void AddAround()
     {
         // (The button and its menu are made in MainWindow.xaml, with the updater's commands in it; the menu is
-        // filled anew whenever it opens, and those commands then stand in the DUX menu, where the Mac has them.)
+        // filled anew whenever it opens, and those commands then stand in the dux menu, where the Mac has them.)
         var menu = (MenuFlyout)MoreButton.Flyout;
         updateItems = menu.Items.Where(item => item is not MenuFlyoutSeparator).ToList();
         menu.Opening += (_, _) => FillMenu(menu);
@@ -81,7 +81,18 @@ public sealed partial class MainWindow
                 if (Accelerator(key.GetString() ?? "") is not KeyboardAccelerator accelerator) continue;
                 // (A mark is no key for an accelerator, and Tab is the text box's before it is an accelerator's.)
                 if ((int)accelerator.Key >= 186 || accelerator.Key == VirtualKey.Tab) { marks[(accelerator.Key, accelerator.Modifiers)] = id; continue; }
-                accelerator.Invoked += (_, args) => { Do(id); args.Handled = true; };
+                accelerator.Invoked += (_, args) =>
+                {
+                    // (Over a page, Alt+Left is the page's way back, not the result before this one; of two that
+                    // listen for one key only the first is asked, so the way back is gone here.)
+                    if (page != null && id is "query.older" or "query.newer" or "query.latest")
+                    {
+                        if (id == "query.older") { ClosePage(); args.Handled = true; }
+                        return;
+                    }
+                    Do(id);
+                    args.Handled = true;
+                };
                 Root.KeyboardAccelerators.Add(accelerator);
             }
         }
@@ -102,6 +113,7 @@ public sealed partial class MainWindow
         if (name.Length == 1 && char.IsLetterOrDigit(name[0])) key = (VirtualKey)char.ToUpperInvariant(name[0]);
         else if (name == ",") key = (VirtualKey)188;
         else if (name == "Tab") key = VirtualKey.Tab;
+        else if (name is "Left" or "Right" or "Home") key = name == "Left" ? VirtualKey.Left : name == "Right" ? VirtualKey.Right : VirtualKey.Home;
         else if (name.Length >= 2 && name[0] == 'F' && int.TryParse(name[1..], out var number) && number >= 1 && number <= 12) key = VirtualKey.F1 + (number - 1);
         else return null;
         return new KeyboardAccelerator { Key = key, Modifiers = modifiers };
@@ -110,7 +122,7 @@ public sealed partial class MainWindow
     // MARK: the menu
 
     /// <summary>The updater's commands (MainWindow.Updates.cs keeps them as they are to be). They are made in
-    /// MainWindow.xaml and stand in the DUX menu, where the Mac has them.</summary>
+    /// MainWindow.xaml and stand in the dux menu, where the Mac has them.</summary>
     private List<MenuFlyoutItemBase> updateItems = new();
     /// <summary>The menus inside the menu, by their titles. They are made once: an element that was shown cannot
     /// be put into another menu, so the menus stay, the updater's commands stay in theirs, and only the other
@@ -197,6 +209,7 @@ public sealed partial class MainWindow
                 if (mode == "ask") askPane.FocusInput(); else editor.FocusBox();
                 break;
             case "file.newTerminalWindow": case "file.reopenTab": case "view.hideQueryLog": case "query.nextTab": case "query.previousTab": case "query.livePreview":
+            case "query.older": case "query.newer": case "query.latest": case "query.clearResults": case "query.clearAll":
                 Core.Call("command", ("id", id));
                 break;
             case "file.open": ChooseFile(); break;
@@ -226,6 +239,7 @@ public sealed partial class MainWindow
             case "view.editor": SwitchTo("sql"); break;
             case "view.terminal": SwitchTo("terminal"); break;
             case "view.sidebar": Core.Call("sidebarToggle"); break;
+            case "view.columnExplorer": ToggleExplorer(); break;
             case "view.bigger": case "view.smaller": case "view.defaultSize":
                 var size = Core.Call("state").Part("editor")!.Value.Number("fontSize");
                 editor.SetFontSize(id == "view.bigger" ? size + 1 : id == "view.smaller" ? size - 1 : 0);

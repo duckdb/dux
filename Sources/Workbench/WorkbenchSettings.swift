@@ -111,7 +111,7 @@ public final class WorkbenchSettings {
         set { store.set(newValue, forKey: Key.reattachDatabases); changed() }
     }
 
-    /// "When DUX opens": the windows and tabs of last time (unless switched off), or a new window.
+    /// "When dux opens": the windows and tabs of last time (unless switched off), or a new window.
     public var restoreWindows: Bool {
         get { store.object(forKey: Key.restoreWindows) == nil ? true : store.bool(forKey: Key.restoreWindows) }
         set { store.set(newValue, forKey: Key.restoreWindows); changed() }

@@ -53,4 +53,4 @@ The model's helper keeps no log.
 
 ## Reporting a problem {#report}
 
-Report problems at [{{issues}}]({{issues}}). Say what you did, what you expected and what happened, and give the app's version, which is in {{menu:DUX > About DUX}} and in the General pane of Settings. Look at what you attach before you send it: a query or a screenshot can show your data.
+Report problems at [{{issues}}]({{issues}}). Say what you did, what you expected and what happened, and give the app's version, which is in {{menu:dux > About dux}} and in the General pane of Settings. Look at what you attach before you send it: a query or a screenshot can show your data.

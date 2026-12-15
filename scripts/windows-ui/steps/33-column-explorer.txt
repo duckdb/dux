@@ -1,0 +1,117 @@
+# The Column Explorer: beside a result, one card for each of its columns, with the numbers the engine computes
+# for them. Its button over the editor and Ctrl+I take it away and bring it back; a click on a card selects the
+# column in the grid; sorting the grid leaves the numbers what they are; in a narrow window it goes, and comes
+# back in a wide one; the line of Settings is the same switch.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT i AS id, 'duck ' || (i % 7) AS kind, DATE '2024-01-01' + (i % 365)::INTEGER AS day, CASE WHEN i % 4 = 0 THEN NULL ELSE i * 0.5 END AS weight FROM range(5000) t(i);
+click Sql.Run
+wait Sql.Status 30 ^Run · 5,000 rows · 4 columns
+# It is there with the result, as the setting says, and says what its numbers are computed over.
+toggled Sql.ExplorerToggle on
+wait Sql.Explorer.Title 10 ^Columns$
+wait Sql.Explorer.Basis 20 ^exact, 5,000 rows$
+wait Sql.Explorer.Card.3 10 ^weight, 
+absent Sql.Explorer.Card.4
+# A number: no NULLs, every value another one, the mean, and under the histogram its two ends.
+wait Sql.Explorer.Card.0 10 ^id, BIGINT; 0% NULL, 5,000 distinct values; from 0 – 4,999$
+wait Sql.Explorer.Card.0.Nulls 5 ^no NULLs$
+wait Sql.Explorer.Card.0.Distinct 5 ^5K distinct$
+wait Sql.Explorer.Card.0.Mean 5 ^mean 2,500$
+wait Sql.Explorer.Card.0.Low 10 ^0$
+wait Sql.Explorer.Card.0.High 5 ^4,999$
+# A text: its most frequent values, each with how often it occurs, and the rest.
+wait Sql.Explorer.Card.1.Distinct 5 ^7 distinct$
+wait Sql.Explorer.Card.1.Value.0 10 ^duck [01]$
+wait Sql.Explorer.Card.1.Count.0 5 ^715$
+wait Sql.Explorer.Card.1.Value.5 5 ^other values$
+wait Sql.Explorer.Card.1.Count.5 5 ^1\.4K$
+# A date: its range, and a histogram.
+wait Sql.Explorer.Card.2.Range 5 ^2024-01-01 – 2024-12-30$
+wait Sql.Explorer.Card.2.Low 10 ^2024-01-01$
+# A column with NULLs says their share.
+wait Sql.Explorer.Card.3.Nulls 5 ^25% NULL$
+wait Sql.Explorer.Card.3 5 25% NULL, 3,750 distinct values
+shot explorer-light
+theme dark
+shot explorer-dark
+theme light
+# The cards further down are scrolled to. A click on a card selects its column in the grid, and the card is marked.
+wheel Sql.Explorer.Card.1 -6
+inside Sql.Explorer.Card.3
+clickat Sql.Explorer.Card.3
+wait Sql.Grid.State 10 selection=r1c4:r5000c4
+shot explorer-selected-light
+# With the keys: Up goes to the card above, Enter chooses it.
+key Up
+key Enter
+wait Sql.Grid.State 10 selection=r1c3:r5000c3
+key Up
+key Space
+wait Sql.Grid.State 10 selection=r1c2:r5000c2
+# A cell that is clicked in the grid is one column: its card is the marked one.
+clickat Sql.Grid.Cell.2.0
+wait Sql.Grid.State 10 selection=r3c1:r3c1
+# Sorted by another column, the result is the same rows: the numbers stay, and so does what they are computed over.
+clickat Sql.Grid.Header.3
+wait Sql.Grid.Header.3 10 sorted ascending
+wait Sql.Explorer.Basis 10 ^exact, 5,000 rows$
+wait Sql.Explorer.Card.3.Nulls 5 ^25% NULL$
+wait Sql.Explorer.Card.1.Count.0 5 ^715$
+# The button takes it away, and the grid has its place; Ctrl+I brings it back, with the keyboard in the editor,
+# whose text stays what it was.
+clickat Sql.ExplorerToggle
+gone Sql.Explorer.Card.0
+toggled Sql.ExplorerToggle off
+clickat Sql.Editor
+key Ctrl+I
+wait Sql.Explorer.Card.0.Distinct 10 ^5K distinct$
+toggled Sql.ExplorerToggle on
+focused Sql.Editor
+wait Sql.Editor 5 ^[^\t]*t\(i\);$
+# The menu has the command, under the name of what it does now.
+key F10
+wait Menu.View 5 ^View$
+key Down
+key Down
+key Down
+key Down
+key Right
+wait Menu.view.columnExplorer 5 ^Hide Column Explorer$
+key Escape
+key Escape
+gone Menu.View
+# In a narrow window there is no room for it beside the result: it goes, and is back when the window is wide.
+size 600 800
+gone Sql.Explorer.Card.0
+toggled Sql.ExplorerToggle on
+shot explorer-narrow
+size 1200 800
+wait Sql.Explorer.Card.0.Distinct 10 ^5K distinct$
+wait Sql.Explorer.Basis 10 ^exact, 5,000 rows$
+# Another result: other cards. A statement that says something has none.
+set Sql.Editor SELECT 'a' AS letter FROM range(3);
+click Sql.Run
+wait Sql.Status 30 ^Run · 3 rows · 1 column
+wait Sql.Explorer.Card.0 10 ^letter, VARCHAR; 0% NULL, 1 distinct values; from a$
+absent Sql.Explorer.Card.1
+set Sql.Editor CREATE TABLE ducks (id INTEGER);
+click Sql.Run
+wait Sql.Status 30 Table created
+gone Sql.Explorer.Title
+# The line of Settings is the same switch.
+set Sql.Editor SELECT 'a' AS letter FROM range(3);
+click Sql.Run
+wait Sql.Explorer.Card.0 10 ^letter, VARCHAR
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+is Setting.ShowColumnExplorer on
+click Setting.ShowColumnExplorer
+is Setting.ShowColumnExplorer off
+key Escape
+gone Page.Title
+gone Sql.Explorer.Title
+toggled Sql.ExplorerToggle off
+key Ctrl+I
+wait Sql.Explorer.Card.0 10 ^letter, VARCHAR

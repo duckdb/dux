@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes and reads back the Finder window layout of the DUX disk image.
+"""Writes and reads back the Finder window layout of the dux disk image.
 
     dmg_layout.py write  <layout.json> <volume root> <version>    writes <volume root>/.DS_Store
     dmg_layout.py verify <layout.json> <volume root> <version>    reads it back and checks the volume
-    dmg_layout.py volume-name <layout.json> <version>             prints the volume name, "DUX X.Y.Z"
+    dmg_layout.py volume-name <layout.json> <version>             prints the volume name, "dux X.Y.Z"
 
 The layout (window size, icon size, where the app and the Applications link sit, which picture
 is the background) is data in layout.json. Finder keeps exactly this in the hidden .DS_Store
@@ -37,7 +37,7 @@ class LayoutError(Exception):
 
 
 def volume_name(template, version):
-    """"DUX X.Y.Z": the version is in the volume name, so that two versions can be mounted
+    """"dux X.Y.Z": the version is in the volume name, so that two versions can be mounted
     at once and told apart in Finder."""
     if not isinstance(version, str) or not re.match(r"^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$", version):
         raise LayoutError("version must be X.Y.Z, got %r" % (version,))

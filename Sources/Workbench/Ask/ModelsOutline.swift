@@ -117,7 +117,7 @@ public enum ModelsOutline {
     }
 }
 
-/// What the app says about itself (About DUX).
+/// What the app says about itself (About dux).
 public enum AboutOutline {
     /// The small words of the panel: what the name stands for, what the app is, which DuckDB is inside, and
     /// whose work is in it. On the Mac they stand under the version, which the system's panel writes itself.
@@ -141,6 +141,7 @@ public enum AboutOutline {
         ("D3", "Scales, shapes and layouts of the charts (ISC)", "d3-LICENSES.txt"),
         ("DuckDB documentation", "The pages the model looks things up in (MIT)", "duckdb-docs-NOTICE.md"),
         ("Palmer penguins", "The sample data (CC0)", "palmerpenguins-NOTICE.md"),
+        ("Natural Earth", "The outlines and names of the world map (public domain)", "natural-earth-NOTICE.md"),
     ]
 
     /// About, for the window for Windows: `{name, longName, version, credits, parts: [{name, what, file}], licenses}`.

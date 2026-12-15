@@ -162,6 +162,9 @@ public struct SettingsOutline {
                 Row(key: WorkbenchSettings.Key.defaultMode, label: "New windows:", title: "Open new windows in",
                     control: .choice(WindowMode.allCases.map { Choice(title: $0.title, value: $0.rawValue) }), value: workbench.defaultMode.rawValue),
                 Row(key: AppSettings.Key.confirmClose, label: "Closing:", title: "Confirm before closing a running session", control: .toggle, value: Self.flag(app.confirmClose)),
+                Row(key: AppSettings.Key.showsLoad, label: "Status line:", title: "Show the load of dux", control: .toggle, value: Self.flag(app.showsLoad),
+                    tip: "Three thin bars at the end of the status line: processor, memory, and disk and network transfer of dux itself.",
+                    availability: .macOnly("The load bars in the status line are not built on Windows yet.")),
                 Row(key: Self.updatesKey, label: "Updates:", title: "Check for updates automatically", control: .place, value: "", availability: .windowsWith(.updates)),
             ]
         case .ask:
@@ -201,7 +204,7 @@ public struct SettingsOutline {
                 Row(key: WorkbenchSettings.Key.autoClosePairs, label: nil, title: "Close brackets and quotes automatically", control: .toggle, value: Self.flag(workbench.autoClosePairs)),
             ]
         case .data:
-            let history = "Earlier results of a tab are not kept on Windows yet."
+            let history = "Earlier results of a tab are kept while its window is open on Windows; they are not kept between launches yet."
             return [
                 Row(key: WorkbenchSettings.Key.reattachDatabases, label: "Databases:", title: "Reattach databases from the last session", control: .toggle,
                     value: Self.flag(workbench.reattachDatabases), availability: .macOnly("Windows and what was attached to them are not kept between launches on Windows yet.")),
@@ -209,10 +212,9 @@ public struct SettingsOutline {
                     tip: "Off, a new unsaved database is in memory: fast, and its tables are gone when the app ends (File > Save Database As… keeps them). On, it is a file of the app’s: its tables come back, and loading much data is slower.",
                     availability: .macOnly("A new database is always in memory on Windows; it is not kept between launches yet.")),
                 Row(key: WorkbenchSettings.Key.showColumnExplorer, label: "Results:", title: "Show the Column Explorer beside results", control: .toggle,
-                    value: Self.flag(workbench.showColumnExplorer), availability: .macOnly("The Column Explorer is not built on Windows yet.")),
+                    value: Self.flag(workbench.showColumnExplorer)),
                 Row(key: WorkbenchSettings.Key.resultCacheMegabytes, label: nil, title: "Keep previous results up to",
-                    control: .choice(WorkbenchSettings.resultCacheChoices.map { Choice(title: Self.title(megabytes: $0), value: String($0)) }), value: String(workbench.resultCacheMegabytes),
-                    availability: .macOnly(history)),
+                    control: .choice(WorkbenchSettings.resultCacheChoices.map { Choice(title: Self.title(megabytes: $0), value: String($0)) }), value: String(workbench.resultCacheMegabytes)),
                 Row(key: WorkbenchSettings.Key.keepResultsBetweenLaunches, label: nil, title: "Keep results between launches", control: .toggle,
                     value: Self.flag(workbench.keepResultsBetweenLaunches), note: "Kept results are stored on this Mac, under the Caches folder.", availability: .macOnly(history)),
                 Row(key: WorkbenchSettings.Key.autoinstallExtensions, label: "Extensions:", title: "Install core extensions automatically when a query needs them", control: .toggle,
@@ -265,6 +267,7 @@ public struct SettingsOutline {
         case AppSettings.Key.appearance: app.appearance = AppSettings.Appearance(stored: value)
         case AppSettings.Key.fontSize: app.fontSize = Double(value) ?? AppSettings.defaultFontSize
         case AppSettings.Key.confirmClose: app.confirmClose = on
+        case AppSettings.Key.showsLoad: app.showsLoad = on
         case WorkbenchSettings.Key.restoreWindows: workbench.restoreWindows = on
         case WorkbenchSettings.Key.defaultMode: workbench.defaultMode = WindowMode(rawValue: value) ?? .editor
         case AskSettings.Key.hidesQueryLog: ask.hidesQueryLog = on

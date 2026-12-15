@@ -1,4 +1,4 @@
-// `duckdb-ask`: the Ask agent of the DUX app as a command-line program, for where the app is
+// `duckdb-ask`: the Ask agent of the dux app as a command-line program, for where the app is
 // not (a Linux host with a GPU, for the evaluation rounds; it builds on a Mac as well).
 //
 //   duckdb-ask "<question>" [--then "<follow-up>"]... [--database <file>] [--model <file.gguf>]

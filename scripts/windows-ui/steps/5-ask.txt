@@ -10,6 +10,8 @@ type What is the revenue per city? Show the cities with the highest revenue firs
 key Enter
 wait Ask.Question.1 20 revenue per city
 wait Ask.Stop 30 Stop
+# The model's helper is a program for the console: it runs beside the app without a window of its own.
+nowindow llama-server 300
 gone Ask.Stop 900
 some Ask.Caption.r
 ids Ask.
@@ -17,3 +19,5 @@ shot ask-model-answer-light
 theme dark
 shot ask-model-answer-dark
 theme light
+# The helper is still without a window after its answer (it stays for the next question).
+nowindow llama-server 5

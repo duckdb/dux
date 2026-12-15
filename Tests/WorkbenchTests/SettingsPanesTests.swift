@@ -39,9 +39,11 @@ private final class ScratchPreferences {
     }
 
     @Test func theTabsShowNothingButTheSettingsOfBeforeAndTheChosenModel() {
-        // The model that answers was chosen in a sheet of a database window; now also in the Ask tab.
-        #expect(Set(SettingsPane.allCases.flatMap(\.keys)) == Set(Self.keysOfBefore + ["AskModel"]))
+        // The model that answers was chosen in a sheet of a database window; now also in the Ask tab. And one
+        // setting that came later: the load bars of the status line.
+        #expect(Set(SettingsPane.allCases.flatMap(\.keys)) == Set(Self.keysOfBefore + ["AskModel", "ShowLoadIndicator"]))
         #expect(SettingsPane.pane(showing: "AskModel") == .ask)
+        #expect(SettingsPane.pane(showing: "ShowLoadIndicator") == .general)
     }
 
     @Test func noTabIsEmptyOrHasOneLonelySetting() {

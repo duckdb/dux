@@ -9,9 +9,7 @@ import AppKit
 import DuckDBEngine
 import Workbench
 
-enum ResultStackAction {
-    case rerun, copySQL, insertSQL, togglePin, remove
-}
+typealias ResultStackAction = ResultEntryAction
 
 /// "Clear Results" of the strip (all but the pinned ones), and with ⌥ held "Clear All Including Pinned".
 enum ResultStackClear {
@@ -21,8 +19,8 @@ enum ResultStackClear {
 final class ResultStackView: NSView {
     static let height: CGFloat = 40
     /// What the button at the end of the strip is called, and the list in the Query menu.
-    static let listTitle = "Earlier Results"
-    static let pinsWarning = "Pinned results exceed the limit for kept results"
+    static let listTitle = ResultStrip.listTitle
+    static let pinsWarning = ResultStrip.pinsWarning
     var choose: ((ResultEntry?) -> Void)?
     var perform: ((ResultStackAction, ResultEntry) -> Void)?
     var clear: ((ResultStackClear) -> Void)?
@@ -134,7 +132,7 @@ final class ResultStackView: NSView {
         return width
     }
 
-    private static func buttonTitle(hidden: Int) -> String { hidden > 0 ? "+\(hidden)" : "" }
+    private static func buttonTitle(hidden: Int) -> String { ResultStrip.buttonTitle(hidden: hidden) }
 
     /// The cards that fit are placed from the left, the button at the right end; a card that
     /// does not fit wholly is not there. Called again whenever the strip changes its width.
@@ -160,8 +158,7 @@ final class ResultStackView: NSView {
         if listButton.title != title { listButton.title = title }
         // No card for the result on screen: the button that leads to it has the accent colour.
         listButton.contentTintColor = fit.viewedIsHidden ? .controlAccentColor : nil
-        var help = fit.hidden == 0 ? "All earlier results of this tab" : fit.hidden == 1 ? "All earlier results of this tab: 1 has no card here" : "All earlier results of this tab: \(fit.hidden) have no card here"
-        if fit.viewedIsHidden { help += ", the one shown among them" }
+        let help = ResultStrip.listHelp(fit)
         listButton.toolTip = help
         let buttonSize = NSSize(width: buttonWidth(hidden: fit.hidden), height: listButton.fittingSize.height)
         let buttonX = bounds.width - trailing - buttonSize.width
@@ -215,8 +212,7 @@ final class ResultStackView: NSView {
 
     /// What can be done with an entry, in the order of a card's menu, with the title each has in a menu.
     static func actions(for entry: ResultEntry) -> [(title: String, action: ResultStackAction, isEnabled: Bool, startsGroup: Bool)] {
-        [("Run Again", .rerun, true, false), ("Copy SQL", .copySQL, true, false), ("Insert SQL into Editor", .insertSQL, true, false),
-         (entry.isPinned ? "Unpin" : "Pin", .togglePin, !entry.isExpired, true), ("Remove", .remove, true, false)]
+        ResultStrip.actions(for: entry)
     }
 
     static func entryItems(for entry: ResultEntry, perform: @escaping (ResultStackAction, ResultEntry) -> Void) -> [NSMenuItem] {
@@ -326,15 +322,15 @@ final class ResultCardView: NSView {
 
     func showLatest(isSelected: Bool, hasNewerPreview: Bool) {
         entry = nil
-        title = "Latest"
-        detail = hasNewerPreview ? "new preview" : "live"
+        title = ResultStrip.latestTitle
+        detail = ResultStrip.latestDetail(hasNewerPreview: hasNewerPreview)
         symbol = hasNewerPreview ? "circle.fill" : "bolt.fill"
         symbolColor = hasNewerPreview ? .controlAccentColor : .secondaryLabelColor
         self.isSelected = isSelected
         isDimmed = false
         isPinned = false
-        toolTip = "The live result: previews as you type, and the last run"
-        setAccessibilityLabel("Latest result" + (hasNewerPreview ? ", a new preview is available" : ""))
+        toolTip = ResultStrip.latestHelp
+        setAccessibilityLabel(ResultStrip.latestSpoken(hasNewerPreview: hasNewerPreview))
         needsDisplay = true
     }
 

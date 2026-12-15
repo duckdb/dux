@@ -34,7 +34,6 @@ internal sealed class SummaryPane : UserControl
     }
 
     public void Forget() => shown = "";
-    public void Rows(JsonElement page) => grid.Rows(page);
 
     /// <summary>"Preview Data", "Show Definition": that part comes into view.</summary>
     public void Reveal(string part)
@@ -154,7 +153,7 @@ internal sealed class SummaryPane : UserControl
         {
             card.BorderBrush = Ui.Brush("CardStrokeColorDefaultBrush");
             card.Background = Ui.Brush("CardBackgroundFillColorDefaultBrush");
-            grid.Height = 33 + Math.Max(1, Math.Min(rows.Number("rowCount"), 12)) * 28 + 14;
+            grid.Height = ResultGrid.HeightFor(Math.Min(rows.Number("rowCount"), 12));
             panel.Children.Add(card);
         }
         else if (summary.Text("rowsMessage") is { Length: > 0 } message)

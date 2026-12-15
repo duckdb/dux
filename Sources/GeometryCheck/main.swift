@@ -11,7 +11,8 @@
 //   geometry-check show (--sql ... | --wkt ... | --country ... | --test ...)   the panel in a window
 //   geometry-check measure             what a sketch and a drawing of the map cost
 //   geometry-check build-map <folder> <out.duxmap> [--info <text>] [--report]
-//       the map file from unpacked Natural Earth archives (scripts/build-map-data.sh)
+//       the map file from unpacked Natural Earth archives (scripts/build-map-data.sh); the
+//       builder is Sources/MapBuild, which `dux-map-build` runs where there is no AppKit
 //
 // Queries run on the app's engine in memory; `--home <folder>` is where it keeps its files
 // (a temporary folder without it). The map file is the one WorldMapFile finds; `--map-file`
@@ -21,6 +22,7 @@ import DuckDBEngine
 import Foundation
 import Geometry
 import GeometryViews
+import MapBuild
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -217,7 +219,7 @@ func pair(_ text: String?) -> GeoPoint? {
     _ = NSApplication.shared
     switch command {
     case "build-map":
-        do { try BuildMap.run(Array(arguments.dropFirst())) } catch { fail("build-map: \(error)") }
+        do { try BuildMap.run(Array(arguments.dropFirst()), program: "geometry-check build-map") } catch let usage as BuildMapUsage { fail(usage.description) } catch { fail("build-map: \(error)") }
     case "sheet":
         guard arguments.count >= 2 else { fail("usage: geometry-check sheet <out.png> [--dark]") }
         var loaded = Loaded()

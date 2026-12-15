@@ -87,10 +87,10 @@ public sealed class UpdateDialog
             if (cancel.IsCancellationRequested) return Choice;
             if (found.Kind == UpdateAnswerKind.Newer) Offer(found);
             else Tell("You're up to date", found.Kind == UpdateAnswerKind.NotForThisComputer
-                ? $"DUX {found.Release.Name(updater.Build.Version)} is out, but not yet for this kind of processor. DUX {UpdateFeed.Name(updater.Build.Version, found.Release.Version)} is the newest version for this PC."
-                : $"DUX {UpdateFeed.Name(updater.Build.Version, found.Release.Version)} is the newest version there is.");
+                ? $"dux {found.Release.Name(updater.Build.Version)} is out, but not yet for this kind of processor. dux {UpdateFeed.Name(updater.Build.Version, found.Release.Version)} is the newest version for this PC."
+                : $"dux {UpdateFeed.Name(updater.Build.Version, found.Release.Version)} is the newest version there is.");
         }
-        catch (UpdateException e) { if (!cancel.IsCancellationRequested) Fail("DUX could not look for updates", e.Message); }
+        catch (UpdateException e) { if (!cancel.IsCancellationRequested) Fail("dux could not look for updates", e.Message); }
         catch (OperationCanceledException) { }
         await shown;
         return Choice;
@@ -129,8 +129,8 @@ public sealed class UpdateDialog
     private void Offer(UpdateAnswer found)
     {
         answer = found;
-        dialog.Title = "A new version of DUX is available";
-        text.Text = $"DUX {found.Release.Name(updater.Build.Version)} is available. You have {UpdateFeed.Name(updater.Build.Version, found.Release.Version)}. Would you like to install it now?";
+        dialog.Title = "A new version of dux is available";
+        text.Text = $"dux {found.Release.Name(updater.Build.Version)} is available. You have {UpdateFeed.Name(updater.Build.Version, found.Release.Version)}. Would you like to install it now?";
         notes.Text = found.Release.Notes;
         Show(Stage.Offer);
     }
@@ -152,7 +152,7 @@ public sealed class UpdateDialog
         {
             case Stage.Looking:
                 dialog.Title = "Checking for updates…";
-                text.Text = "Asking for the newest version of DUX.";
+                text.Text = "Asking for the newest version of dux.";
                 Buttons("", "", "Cancel");
                 break;
             case Stage.Told: Buttons("", "", "OK"); break;
@@ -187,20 +187,20 @@ public sealed class UpdateDialog
         cancel = new CancellationTokenSource();
         bar.IsIndeterminate = false;
         bar.Value = 0;
-        status.Text = $"Downloading DUX {answer!.Release.Name(updater.Build.Version)}…";
+        status.Text = $"Downloading dux {answer!.Release.Name(updater.Build.Version)}…";
         Show(Stage.Fetching);
         // (Progress is reported on the window's thread: the object is made on it.)
         var progress = new Progress<long>(done =>
         {
             if (stage != Stage.Fetching) return;
             bar.Value = Math.Min(1, done / (double)installer.Size);
-            status.Text = $"Downloading DUX {answer!.Release.Name(updater.Build.Version)}: {Megabytes(done)} of {Megabytes(installer.Size)} MB";
+            status.Text = $"Downloading dux {answer!.Release.Name(updater.Build.Version)}: {Megabytes(done)} of {Megabytes(installer.Size)} MB";
         });
         try
         {
             File = await updater.DownloadAsync(installer, progress, cancel.Token);
             bar.Value = 1;
-            status.Text = $"DUX {answer!.Release.Name(updater.Build.Version)} is downloaded and checked. Installing closes DUX, runs the installer and opens the new version.";
+            status.Text = $"dux {answer!.Release.Name(updater.Build.Version)} is downloaded and checked. Installing closes dux, runs the installer and opens the new version.";
             Show(Stage.Ready);
         }
         catch (UpdateException e) { problem.Title = "The update was not installed"; problem.Message = e.Message; Show(Stage.Failed); }

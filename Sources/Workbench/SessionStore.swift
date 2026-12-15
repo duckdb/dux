@@ -619,7 +619,7 @@ public final class SessionStore: WorkspaceBacking, @unchecked Sendable {
                 writeCount += 1
             }
         } catch {
-            NSLog("DUX: the session could not be saved to %@: %@", url(name).path, error.localizedDescription)
+            NSLog("dux: the session could not be saved to %@: %@", url(name).path, error.localizedDescription)
             lock.withLock { dirty = true }
         }
     }

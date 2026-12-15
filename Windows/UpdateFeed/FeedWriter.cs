@@ -1,4 +1,4 @@
-// Writes the update feed of DUX for Windows (Windows\DUX\Updates\UpdateFeed.cs describes it) and signs it.
+// Writes the update feed of dux for Windows (Windows\DUX\Updates\UpdateFeed.cs describes it) and signs it.
 // Used by this tool and by the tests; the app has no part of it.
 using System;
 using System.Collections.Generic;

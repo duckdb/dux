@@ -1,7 +1,8 @@
 // The Column Explorer: one card per column of the result beside the grid, with the share of
 // NULLs, the number of distinct values, a histogram for numbers and dates, and the most
 // frequent values for text. Cards are rows of a table view (so a result with hundreds of
-// columns makes only the cards on screen) and draw themselves.
+// columns makes only the cards on screen) and draw themselves. What the panel and a card say
+// is Workbench's (`ExplorerOutline`, `ColumnCardOutline`); here is where it is drawn.
 import AppKit
 import DuckDBEngine
 import Workbench
@@ -13,25 +14,27 @@ protocol ColumnExplorerDelegate: AnyObject {
 }
 
 final class ColumnExplorerViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    static let minimumWidth: CGFloat = 220
-    static let preferredWidth: CGFloat = 264
+    static let minimumWidth = CGFloat(ExplorerOutline.minimumWidth)
+    static let preferredWidth = CGFloat(ExplorerOutline.preferredWidth)
 
     weak var delegate: ColumnExplorerDelegate?
     let model = StatisticsModel()
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
-    private let titleLabel = WorkbenchTheme.label("Columns", size: 11, weight: .semibold, color: .secondaryLabelColor)
+    private let titleLabel = WorkbenchTheme.label(ExplorerOutline.title, size: 11, weight: .semibold, color: .secondaryLabelColor)
     private let basisLabel = WorkbenchTheme.label("", size: 10.5, color: .tertiaryLabelColor)
-    private let spinner = WorkbenchTheme.progress("Reading the columns")
+    private let spinner = WorkbenchTheme.progress(ExplorerOutline.reading)
     private let notice = WorkbenchTheme.label("", size: 12, color: .secondaryLabelColor)
     /// After a failure: asks for the statistics again.
-    private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
+    private let retryButton = NSButton(title: ExplorerOutline.retry, target: nil, action: nil)
     private var cards: [ColumnCard] = []
+    /// What each card shows, in step with `cards`.
+    private var outlines: [ColumnCardOutline] = []
     private(set) var highlighted: Int?
 
     override func loadView() {
         let root = NSView()
-        root.setAccessibilityLabel("Column Explorer")
+        root.setAccessibilityLabel(ExplorerOutline.name)
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -52,7 +55,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
         tableView.selectionHighlightStyle = .none
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        tableView.setAccessibilityLabel("Column statistics")
+        tableView.setAccessibilityLabel(ExplorerOutline.listName)
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -111,7 +114,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
         guard !cards.isEmpty, tableView.numberOfRows == cards.count else { return }
         let rows = tableView.rows(in: tableView.visibleRect)
         guard rows.length > 0 else { return }
-        model.visibleColumns = max(0, rows.location - 3)..<min(cards.count, rows.location + rows.length + 3)
+        model.visibleColumns = ExplorerOutline.columnsWanted(first: rows.location, count: rows.length, of: cards.count)
     }
 
     /// The result whose columns are shown; `nil` empties the explorer.
@@ -124,29 +127,15 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
     private func refresh() {
         let old = cards
         cards = model.cards
-        var message: String?
-        switch model.phase {
-        case .unavailable(let text): message = text
-        // (A failure after the counts and ranges were there takes nothing of them away: the cards stay, and say less.)
-        case .failed(let text) where !model.hasSummaries: message = "The statistics could not be computed.\n\(text)"
-        case .idle where cards.isEmpty: message = "The columns of a result appear here."
-        default: break
-        }
-        if case .loading = model.phase { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        notice.stringValue = message ?? ""
-        notice.isHidden = message == nil
-        scrollView.isHidden = message != nil && model.phase != .idle
-        if case .unavailable = model.phase { scrollView.isHidden = true }
-        basisLabel.stringValue = model.basis
-        basisLabel.toolTip = nil
-        retryButton.isHidden = true
-        if case .failed(let text) = model.phase {
-            retryButton.isHidden = false
-            if model.hasSummaries {
-                basisLabel.stringValue = "Not everything could be computed"
-                basisLabel.toolTip = text
-            }
-        }
+        outlines = cards.enumerated().map { index, card in old.indices.contains(index) && outlines.indices.contains(index) && old[index] == card ? outlines[index] : ColumnCardOutline(card) }
+        let outline = ExplorerOutline(model)
+        if outline.isLoading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        notice.stringValue = outline.notice ?? ""
+        notice.isHidden = outline.notice == nil
+        scrollView.isHidden = !outline.showsCards
+        basisLabel.stringValue = outline.basis
+        basisLabel.toolTip = outline.basisTip
+        retryButton.isHidden = !outline.canRetry
         if old.map(\.index) == cards.map(\.index), old.map(\.column) == cards.map(\.column) {
             // The same columns with more numbers: heights change, the scroll position stays.
             let changed = IndexSet(cards.indices.filter { old[$0] != cards[$0] })
@@ -156,7 +145,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
                 tableView.noteHeightOfRows(withIndexesChanged: changed)
             }
             for row in changed {
-                (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ColumnCardView)?.card = cards[row]
+                (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ColumnCardView)?.card = outlines[row]
             }
         } else {
             tableView.reloadData()
@@ -184,7 +173,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
     func numberOfRows(in tableView: NSTableView) -> Int { cards.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        ColumnCardView.height(for: cards[row])
+        ColumnCardView.height(for: outlines[row])
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -194,7 +183,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
             view.identifier = identifier
             return view
         }()
-        view.card = cards[row]
+        view.card = outlines[row]
         view.isHighlighted = row == highlighted
         view.chosen = { [weak self] in
             guard let self else { return }
@@ -208,7 +197,7 @@ final class ColumnExplorerViewController: NSViewController, NSTableViewDataSourc
 
 /// One card, drawn by hand: crisp at any scale and cheap to scroll.
 final class ColumnCardView: NSView {
-    var card: ColumnCard? { didSet { if card != oldValue { needsDisplay = true; updateAccessibility() } } }
+    var card: ColumnCardOutline? { didSet { if card != oldValue { needsDisplay = true; updateAccessibility() } } }
     var isHighlighted = false { didSet { if isHighlighted != oldValue { needsDisplay = true } } }
     /// A click anywhere on the card.
     var chosen: (() -> Void)?
@@ -224,21 +213,16 @@ final class ColumnCardView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Most frequent values are shown when some value occurs more than once.
-    static func isTelling(_ top: ColumnTopValues) -> Bool {
-        (top.entries.map(\.count).max() ?? 0) > 1
-    }
-
     /// The height of the card with what it has so far; it grows as the stages arrive.
-    static func height(for card: ColumnCard) -> CGFloat {
+    static func height(for card: ColumnCardOutline) -> CGFloat {
         var height = outer.top + outer.bottom + padding * 2 + 18        // name and badge
         height += 6 + 4 + 5 + 14                                        // null bar and its line
-        guard let summary = card.summary else { return height }
-        if summary.mean != nil || card.rangeText != nil { height += 16 }
-        if let histogram = card.histogram, !histogram.bins.isEmpty {
-            height += 6 + histogramHeight + 14
-        } else if let top = card.topValues, ColumnCardView.isTelling(top) {
-            height += 6 + CGFloat(top.entries.count + (top.otherCount > 0 ? 1 : 0)) * valueRowHeight
+        guard !card.isWaiting else { return height }
+        if card.hasNumbersLine { height += 16 }
+        switch card.detail {
+        case .histogram: height += 6 + histogramHeight + 14
+        case .values(let rows): height += 6 + CGFloat(rows.count) * valueRowHeight
+        case .none: break
         }
         return height
     }
@@ -265,55 +249,52 @@ final class ColumnCardView: NSView {
         var y = inner.minY
 
         // The name, and the type as a badge at the right.
-        let badge = CatalogTree.shortType(card.column.typeName)
+        let badge = card.badge
         let badgeWidth = min(ceil((badge as NSString).size(withAttributes: [.font: Self.badgeFont]).width) + 10, inner.width * 0.55)
         let badgeRect = NSRect(x: inner.maxX - badgeWidth, y: y + 1, width: badgeWidth, height: 15)
         NSColor.quaternaryLabelColor.setFill()
         NSBezierPath(roundedRect: badgeRect, xRadius: 4, yRadius: 4).fill()
         text(badge, Self.badgeFont, .secondaryLabelColor, in: badgeRect.insetBy(dx: 5, dy: 1.5), alignment: .center, truncation: .byTruncatingMiddle)
-        text(card.column.name, Self.nameFont, .labelColor, in: NSRect(x: inner.minX, y: y, width: inner.width - badgeWidth - 8, height: 16))
+        text(card.name, Self.nameFont, .labelColor, in: NSRect(x: inner.minX, y: y, width: inner.width - badgeWidth - 8, height: 16))
         y += 18 + 6
 
         // The share of NULLs: a thin bar, filled for the values that are there.
         let track = NSRect(x: inner.minX, y: y, width: inner.width, height: 4)
         NSColor.quaternaryLabelColor.setFill()
         NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
-        guard let summary = card.summary else {
+        guard !card.isWaiting else {
             // Not computed yet: a placeholder line.
             NSBezierPath(roundedRect: NSRect(x: inner.minX, y: y + 11, width: inner.width * 0.6, height: 7), xRadius: 3.5, yRadius: 3.5).fill()
             return
         }
-        let present = 1 - summary.nullFraction
-        if present > 0 {
+        if card.presentFraction > 0 {
             NSColor.controlAccentColor.withAlphaComponent(0.75).setFill()
-            NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: max(4, track.width * present), height: 4), xRadius: 2, yRadius: 2).fill()
+            NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: max(4, track.width * card.presentFraction), height: 4), xRadius: 2, yRadius: 2).fill()
         }
         y += 4 + 5
-        let nulls = summary.nullCount == 0 ? "no NULLs" : "\(Words.percent(summary.nullFraction)) NULL"
-        text(nulls, Self.smallFont, summary.nullCount == 0 ? .tertiaryLabelColor : .secondaryLabelColor, in: NSRect(x: inner.minX, y: y, width: inner.width / 2, height: 14))
-        text("\(summary.isDistinctCountExact ? "" : "≈ ")\(Words.compact(summary.approximateDistinctCount)) distinct", Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.midX, y: y, width: inner.width / 2, height: 14), alignment: .right)
+        text(card.nulls, Self.smallFont, card.hasNulls ? .secondaryLabelColor : .tertiaryLabelColor, in: NSRect(x: inner.minX, y: y, width: inner.width / 2, height: 14))
+        text(card.distinct, Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.midX, y: y, width: inner.width / 2, height: 14), alignment: .right)
         y += 14
 
-        let hasHistogram = !(card.histogram?.bins.isEmpty ?? true)
-        if let mean = summary.mean {
-            text("mean \(Words.number(mean))", Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.minX, y: y + 2, width: inner.width, height: 14))
-            if !hasHistogram, let range = card.rangeText {
+        if let mean = card.mean {
+            text(mean, Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.minX, y: y + 2, width: inner.width, height: 14))
+            if let range = card.range {
                 text(range, Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.midX - 20, y: y + 2, width: inner.width / 2 + 20, height: 14), alignment: .right, truncation: .byTruncatingMiddle)
             }
             y += 16
-        } else if let range = card.rangeText {
+        } else if let range = card.range {
             text(range, Self.smallFont, .secondaryLabelColor, in: NSRect(x: inner.minX, y: y + 2, width: inner.width, height: 14), truncation: .byTruncatingMiddle)
             y += 16
         }
 
-        if let histogram = card.histogram, hasHistogram {
+        switch card.detail {
+        case .histogram(let bars, let low, let high):
             y += 6
             let area = NSRect(x: inner.minX, y: y, width: inner.width, height: Self.histogramHeight)
-            let most = max(1, histogram.bins.map(\.count).max() ?? 1)
-            let step = area.width / CGFloat(histogram.bins.count)
+            let step = area.width / CGFloat(bars.count)
             let gap: CGFloat = step > 4 ? 1.5 : 0.5
-            for (index, bin) in histogram.bins.enumerated() {
-                let height = bin.count == 0 ? 0 : max(1.5, area.height * CGFloat(bin.count) / CGFloat(most))
+            for (index, share) in bars.enumerated() {
+                let height = share == 0 ? 0 : max(1.5, area.height * share)
                 let bar = NSRect(x: area.minX + CGFloat(index) * step, y: area.maxY - height, width: max(1, step - gap), height: height)
                 NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
                 NSBezierPath(roundedRect: bar, xRadius: min(1.5, bar.width / 2), yRadius: min(1.5, bar.width / 2)).fill()
@@ -321,25 +302,22 @@ final class ColumnCardView: NSView {
             NSColor.separatorColor.setFill()
             NSRect(x: area.minX, y: area.maxY, width: area.width, height: 0.5).fill()
             y += Self.histogramHeight + 2
-            let ends = card.histogramEnds
-            text(ends[0], Self.smallFont, .tertiaryLabelColor, in: NSRect(x: inner.minX, y: y, width: inner.width / 2 - 4, height: 13))
-            text(ends[1], Self.smallFont, .tertiaryLabelColor, in: NSRect(x: inner.midX + 4, y: y, width: inner.width / 2 - 4, height: 13), alignment: .right)
-        } else if let top = card.topValues, ColumnCardView.isTelling(top) {
+            text(low, Self.smallFont, .tertiaryLabelColor, in: NSRect(x: inner.minX, y: y, width: inner.width / 2 - 4, height: 13))
+            text(high, Self.smallFont, .tertiaryLabelColor, in: NSRect(x: inner.midX + 4, y: y, width: inner.width / 2 - 4, height: 13), alignment: .right)
+        case .values(let rows):
             y += 6
-            let most = max(1, top.entries.map(\.count).max() ?? 1, top.otherCount)
-            var rows: [(String, Int, Bool)] = top.entries.map { ($0.value ?? "NULL", $0.count, $0.value == nil) }
-            if top.otherCount > 0 { rows.append(("other values", top.otherCount, true)) }
-            for (label, count, muted) in rows {
+            for value in rows {
                 let row = NSRect(x: inner.minX, y: y, width: inner.width, height: Self.valueRowHeight - 3)
-                let width = max(3, row.width * CGFloat(count) / CGFloat(most))
-                (muted ? NSColor.quaternaryLabelColor : NSColor.controlAccentColor.withAlphaComponent(0.2)).setFill()
+                let width = max(3, row.width * value.fraction)
+                (value.isMuted ? NSColor.quaternaryLabelColor : NSColor.controlAccentColor.withAlphaComponent(0.2)).setFill()
                 NSBezierPath(roundedRect: NSRect(x: row.minX, y: row.minY, width: width, height: row.height), xRadius: 3, yRadius: 3).fill()
-                let countText = Words.compact(count)
-                let countWidth = ceil((countText as NSString).size(withAttributes: [.font: Self.smallFont]).width)
-                text(countText, Self.smallFont, .secondaryLabelColor, in: NSRect(x: row.maxX - countWidth - 5, y: row.minY + 1.5, width: countWidth, height: 13), alignment: .right)
-                text(CellText.oneLine(label), Self.valueFont, muted ? .secondaryLabelColor : .labelColor, in: NSRect(x: row.minX + 6, y: row.minY + 1, width: row.width - countWidth - 18, height: 14))
+                let countWidth = ceil((value.count as NSString).size(withAttributes: [.font: Self.smallFont]).width)
+                text(value.count, Self.smallFont, .secondaryLabelColor, in: NSRect(x: row.maxX - countWidth - 5, y: row.minY + 1.5, width: countWidth, height: 13), alignment: .right)
+                text(value.label, Self.valueFont, value.isMuted ? .secondaryLabelColor : .labelColor, in: NSRect(x: row.minX + 6, y: row.minY + 1, width: row.width - countWidth - 18, height: 14))
                 y += Self.valueRowHeight
             }
+        case .none:
+            break
         }
     }
 
@@ -349,12 +327,7 @@ final class ColumnCardView: NSView {
 
     private func updateAccessibility() {
         guard let card else { return }
-        var parts = ["\(card.column.name), \(card.column.typeName)"]
-        if let summary = card.summary {
-            parts.append("\(Words.percent(summary.nullFraction)) NULL, \(Words.count(summary.approximateDistinctCount)) distinct values")
-            if let range = card.rangeText { parts.append("from \(range)") }
-        }
-        setAccessibilityLabel(parts.joined(separator: "; "))
+        setAccessibilityLabel(card.spoken)
     }
 
     override func isAccessibilityElement() -> Bool { true }

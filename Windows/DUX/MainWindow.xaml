@@ -43,7 +43,7 @@
         <SelectorBarItem x:Name="ModeTerminal" Text="Terminal" AutomationProperties.AutomationId="Mode.Terminal" ToolTipService.ToolTip="Terminal (Ctrl+3)" />
       </SelectorBar>
       <!-- The window's menu: every command, with its keys (MainWindow.Around.cs fills it from the list of commands when it opens, F10
-           opens it too). The updater's commands are made here (MainWindow.Updates.cs) and stand in the DUX menu inside it. It ends where the
+           opens it too). The updater's commands are made here (MainWindow.Updates.cs) and stand in the dux menu inside it. It ends where the
            window's own buttons begin. -->
       <Button x:Name="MoreButton" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,146,0" Width="40" Height="32" Padding="0"
               Background="Transparent" BorderBrush="Transparent" AutomationProperties.AutomationId="App.More" AutomationProperties.Name="More" ToolTipService.ToolTip="More (F10)">
@@ -75,6 +75,7 @@
           <RowDefinition x:Name="EditorRow" Height="240" MinHeight="60" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" MinHeight="60" />
+          <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <!-- The editor (SqlEditor.cs): the system's text box, with the colours of SQL, line numbers and marks around it. -->
         <ContentControl x:Name="EditorHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
@@ -196,20 +197,42 @@
             </StackPanel>
           </ToggleButton>
           <Button x:Name="RunPendingButton" Grid.Column="5" Click="OnRunPending" Visibility="Collapsed" AutomationProperties.AutomationId="Sql.RunPending" />
-          <TextBlock x:Name="SqlStatus" Grid.Column="6" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                     TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Status" />
         </Grid>
         <!-- Between the editor and its result: a bar that is dragged (Splitter.cs); where it was left is kept. -->
         <ContentControl x:Name="SplitterHost" Grid.Row="2" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
-        <Grid x:Name="SqlResultArea" Grid.Row="3" SizeChanged="OnSqlResultResized">
+        <!-- The head of the result: what it is, and the switch between its rows and how the statement ran (MainWindow.Execution.cs). -->
+        <Grid x:Name="SqlResultHead" Grid.Row="3" Height="44" VerticalAlignment="Top" Padding="16,0,6,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <!-- The earlier results of the tab, as cards (ResultStripBar.cs); while there are none, what the result is. -->
+          <ContentControl x:Name="ResultStripHost" Margin="-12,0,8,0" VerticalAlignment="Center" HorizontalContentAlignment="Stretch" IsTabStop="False" />
+          <TextBlock x:Name="SqlPaneTitle" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="Sql.PaneTitle" />
+          <SelectorBar x:Name="SqlShow" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,-2,0,-2" SelectionChanged="OnSqlShowSelected" AutomationProperties.AutomationId="Sql.Show" AutomationProperties.Name="Results or execution">
+            <SelectorBarItem x:Name="SqlShowResults" Text="Results" AutomationProperties.AutomationId="Sql.Show.Results" />
+            <SelectorBarItem x:Name="SqlShowExecution" Text="Execution" AutomationProperties.AutomationId="Sql.Show.Execution" ToolTipService.ToolTip="How the statement ran: its operators, their rows and times" />
+          </SelectorBar>
+        </Grid>
+        <Grid x:Name="SqlResultArea" Grid.Row="3" Margin="0,44,0,0" SizeChanged="OnSqlResultResized">
           <ContentControl x:Name="SqlGridHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
           <Image x:Name="SqlChart" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" AutomationProperties.AutomationId="Sql.Chart" />
           <TextBlock x:Name="SqlMessage" Margin="16,12,16,0" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                      AutomationProperties.AutomationId="Sql.Message" />
           <InfoBar x:Name="SqlError" Severity="Error" IsOpen="False" IsClosable="False" Margin="16,12,16,0" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="760" AutomationProperties.AutomationId="Sql.Error" />
         </Grid>
+        <!-- The Column Explorer (ColumnExplorer.cs, MainWindow.Explorer.cs): at the right of the result, which makes room for it. -->
+        <ContentControl x:Name="SqlExplorerHost" Grid.Row="3" Margin="0,44,0,0" HorizontalAlignment="Right" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+        <!-- The status line, at the foot of the view as in other programs for Windows: what the result is (a preview, a
+             run, how many rows, how long), or why the statement is not previewed. It has the width of the window, and
+             takes a second line in a narrow one before anything of it is cut. -->
+        <Border x:Name="SqlStatusBar" Grid.Row="4" MinHeight="26" Padding="16,4,16,5" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+          <TextBlock x:Name="SqlStatus" VerticalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                     TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Status" />
+        </Border>
         <!-- The summary of a table (SummaryPane.cs): in the place of the editor and the result while its tab is in front. -->
-        <Grid x:Name="SummaryHost" Grid.RowSpan="4" Visibility="Collapsed" Background="{ThemeResource LayerFillColorDefaultBrush}" />
+        <Grid x:Name="SummaryHost" Grid.RowSpan="5" Visibility="Collapsed" Background="{ThemeResource LayerFillColorDefaultBrush}" />
       </Grid>
     </Grid>
 

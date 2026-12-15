@@ -5,27 +5,27 @@
 import Foundation
 import Geometry
 
-struct ShapeRecord {
+public struct ShapeRecord {
     /// The parts of the shape: the rings of a polygon, the lines of a polyline, one point.
-    var parts: [[GeoPoint]]
-    var attributes: [String: String]
+    public var parts: [[GeoPoint]]
+    public var attributes: [String: String]
 
-    func text(_ name: String) -> String { attributes[name] ?? attributes[name.lowercased()] ?? attributes[name.uppercased()] ?? "" }
-    func number(_ name: String) -> Double? { Double(text(name)) }
+    public func text(_ name: String) -> String { attributes[name] ?? attributes[name.lowercased()] ?? attributes[name.uppercased()] ?? "" }
+    public func number(_ name: String) -> Double? { Double(text(name)) }
 }
 
-enum ShapefileError: Error, CustomStringConvertible {
+public enum ShapefileError: Error, CustomStringConvertible {
     case unreadable(String)
-    var description: String {
+    public var description: String {
         switch self {
         case .unreadable(let what): return what
         }
     }
 }
 
-enum Shapefile {
+public enum Shapefile {
     /// The records of `<folder>/<name>/<name>.shp` and `.dbf`, as the archives unpack.
-    static func read(_ folder: URL, _ name: String) throws -> [ShapeRecord] {
+    public static func read(_ folder: URL, _ name: String) throws -> [ShapeRecord] {
         let base = folder.appendingPathComponent(name).appendingPathComponent(name)
         let shapes = try self.shapes(Data(contentsOf: base.appendingPathExtension("shp")), name: name)
         let rows = try self.table(Data(contentsOf: base.appendingPathExtension("dbf")), name: name)
@@ -33,7 +33,7 @@ enum Shapefile {
         return zip(shapes, rows).map { ShapeRecord(parts: $0, attributes: $1) }
     }
 
-    static func shapes(_ data: Data, name: String) throws -> [[[GeoPoint]]] {
+    public static func shapes(_ data: Data, name: String) throws -> [[[GeoPoint]]] {
         try data.withUnsafeBytes { bytes -> [[[GeoPoint]]] in
             func fail(_ what: String) -> ShapefileError { .unreadable("\(name).shp: \(what)") }
             func big(_ at: Int) throws -> Int {
@@ -89,7 +89,7 @@ enum Shapefile {
         }
     }
 
-    static func table(_ data: Data, name: String) throws -> [[String: String]] {
+    public static func table(_ data: Data, name: String) throws -> [[String: String]] {
         let bytes = [UInt8](data)
         func fail(_ what: String) -> ShapefileError { .unreadable("\(name).dbf: \(what)") }
         guard bytes.count >= 33 else { throw fail("cut short") }

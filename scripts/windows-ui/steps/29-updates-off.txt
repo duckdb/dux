@@ -4,9 +4,9 @@
 size 780 560
 mode SQL
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 wait Update.Off 10 does not update itself
-wait Update.Version 5 ^DUX \d+\.\d+\.\d+ \(build \d+\)$
+wait Update.Version 5 ^dux \d+\.\d+\.\d+ \(build \d+\)$
 screenshot updates-off
 key Escape
 key Escape
@@ -14,7 +14,7 @@ sleep 400
 absent Update.Off
 theme dark
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 wait Update.Off 10 does not update itself
 screenshot updates-off-dark
 key Escape

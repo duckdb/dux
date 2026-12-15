@@ -22,7 +22,7 @@ SETTINGS="$(release/load-env.sh)"
 setting() { printf '%s\n' "$SETTINGS" | sed -n "s/^$1=//p"; }
 VERSION="${APP_VERSION:-$(setting APP_VERSION)}"
 BUILD="${APP_BUILD:-$(setting APP_BUILD)}"
-APP="$ROOT/build/DUX.app"
+APP="$ROOT/build/dux.app"
 # The DuckDB that scripts/prepare-build.sh put into build/: the pinned one, not the latest.
 DUCKDB_VERSION="${DUCKDB_VERSION:-$(sed -n 's/^duckdb \([0-9][0-9.]*\)$/\1/p' scripts/build-inputs.lock)}"
 export DUCKDB_VERSION
@@ -45,8 +45,8 @@ PREFLIGHT_PUBLISHED=no release/preflight.sh "$APP" "$VERSION" "$BUILD" "$DUCKDB_
 release/check-bundle-parts.sh "$APP"
 
 DIST="$ROOT/dist"
-ZIP="$DIST/DUX-$VERSION-macos.zip"
-DMG="$DIST/DUX-$VERSION.dmg"
+ZIP="$DIST/dux-$VERSION-macos.zip"
+DMG="$DIST/dux-$VERSION.dmg"
 mkdir -p "$DIST"
 rm -f "$ZIP" "$DMG"
 step "the update archive (ad-hoc signature, not notarized)"
@@ -55,5 +55,5 @@ step "the disk image (ad-hoc signature, not notarized)"
 DMG_PYTHON="$VENV/bin/python" release/make-dmg.sh "$APP" "$DMG"
 CODESIGN_IDENTITY=- SKIP_NOTARIZE=1 release/sign-and-notarize-dmg.sh "$DMG"
 
-step "DUX.app $VERSION (build $BUILD, DuckDB $DUCKDB_INSIDE inside), unsigned: for this Mac only. Do NOT distribute these files."
+step "dux.app $VERSION (build $BUILD, DuckDB $DUCKDB_INSIDE inside), unsigned: for this Mac only. Do NOT distribute these files."
 ls -l "$ZIP" "$DMG"

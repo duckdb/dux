@@ -1,4 +1,4 @@
-// Makes the icon of DUX for Windows from DuckDB's official icon file, drawn as it is (not redrawn, not
+// Makes the icon of dux for Windows from DuckDB's official icon file, drawn as it is (not redrawn, not
 // recoloured, no effect on it): Windows/DUX/Assets/DUX.ico (16 to 256 pixels) and DUX.png (64 pixels, for
 // the window's title bar). Run on a Mac, from the checkout:  swift scripts/make-windows-icon.swift
 // The icon is the yellow disc (ThirdParty/logo/DuckDB_icon-darkmode.svg; see the README beside it), on nothing.

@@ -95,3 +95,33 @@ import DuckDBEngineMock
         #expect(rows.map(\.text) == ["INSERT trips — 1 row inserted · 08:00", "CREATE trips — Table created · yesterday 08:00"])
     }
 }
+
+/// What the strip says and offers, apart from any view: both the Mac's cards and the Windows window's show these.
+@MainActor
+struct TheWordsOfTheResultStrip {
+    @Test func aCardsMenuAndTheButtonAtTheEnd() {
+        let history = ResultHistory()
+        _ = history.add(sql: "SELECT 1", kind: .select, origin: .run, elapsed: 0, content: .message("done"), trace: nil)
+        let entry = history.entries[0]
+        #expect(ResultStrip.actions(for: entry).map(\.title) == ["Run Again", "Copy SQL", "Insert SQL into Editor", "Pin", "Remove"])
+        #expect(ResultStrip.actions(for: entry).map(\.startsGroup) == [false, false, false, true, false])
+        _ = history.setPinned(entry, true)
+        #expect(ResultStrip.actions(for: entry)[3].title == "Unpin" && ResultStrip.mark(of: entry) == .message)
+        #expect(ResultStrip.buttonTitle(hidden: 0) == "" && ResultStrip.buttonTitle(hidden: 3) == "+3")
+        #expect(ResultStrip.listHelp(ResultStripFit(shown: [0], hidden: 1, viewedIsHidden: true)) == "All earlier results of this tab: 1 has no card here, the one shown among them")
+        #expect(ResultStrip.latestDetail(hasNewerPreview: false) == "live" && ResultStrip.latestSpoken(hasNewerPreview: true) == "Latest result, a new preview is available")
+    }
+
+    @Test func aStatementGoesIntoTheEditorOnALineOfItsOwn() {
+        let history = ResultHistory()
+        _ = history.add(sql: "SELECT 1", kind: .select, origin: .run, elapsed: 0, content: .message("done"), trace: nil)
+        let entry = history.entries[0]
+        #expect(ResultStrip.insertion(of: entry) == "SELECT 1;")
+        // At a line's start, or in place of a selection, as it is; after other text, on the next line.
+        #expect(ResultStrip.insertion(of: entry, into: "", at: 0, length: 0) == "SELECT 1;")
+        #expect(ResultStrip.insertion(of: entry, into: "FROM t;\n", at: 8, length: 0) == "SELECT 1;")
+        #expect(ResultStrip.insertion(of: entry, into: "FROM t;", at: 7, length: 0) == "\nSELECT 1;")
+        #expect(ResultStrip.insertion(of: entry, into: "FROM t;", at: 2, length: 3) == "SELECT 1;")
+        #expect(ResultStrip.insertion(of: entry, into: "FROM t;", at: 99, length: 0) == "\nSELECT 1;")
+    }
+}

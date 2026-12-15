@@ -1,4 +1,4 @@
-// DUX.app: the DuckDB command line client in a window of the app's own. Each window is a
+// dux.app: the DuckDB command line client in a window of the app's own. Each window is a
 // terminal (SwiftTerm) in which the app runs the bundled client, Contents/Helpers/duckdb, on a
 // pseudo-terminal; the app does not go through Terminal or any other terminal application.
 //
@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         workbench.onWindowClosed = { [weak self] in self?.quitIfIdle() }
         workbench.openTerminalWindow = { [weak self] in self?.newWindow(nil) }
         applyAppearance()
+        LoadIndicator.follow(settings)
         settingsObserver = NotificationCenter.default.addObserver(forName: AppSettings.didChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyAppearance() }
         }
@@ -66,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let bundle = Bundle.main.bundleURL
             let readOnly = (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
             if Translocation.isTranslocated(bundle) || readOnly {
-                NSLog("DUX: not looking for an update: the app runs from where it was downloaded to")
+                NSLog("dux: not looking for an update: the app runs from where it was downloaded to")
                 QuitLog.terminating("a run that only looks for updates, from where the app was downloaded to")
                 NSApp.terminate(nil)
                 return
@@ -80,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Timeline.note("leftovers looked for")
         sessionEnvironment.prepare()
         if FormerName.finishIfNeeded() {
-            return      // the bundle is DUX.app now and has been started under that name; this one is quitting
+            return      // the bundle is dux.app now and has been started under that name; this one is quitting
         }
         if MoveOffer.runIfNeeded() {
             return      // the copy in Applications has been started; this one is quitting
@@ -445,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let stamp = directory.appendingPathComponent("last-update-check")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if !FileManager.default.createFile(atPath: stamp.path, contents: Data()) {
-            NSLog("DUX: could not write %@", stamp.path)
+            NSLog("dux: could not write %@", stamp.path)
         }
     }
 
@@ -457,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func startUpdater() {
         guard updaterController == nil else { return }
         guard Self.updaterIsConfigured else {
-            NSLog("DUX: no update feed or key in this build; not checking for updates")
+            NSLog("dux: no update feed or key in this build; not checking for updates")
             return
         }
         let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
@@ -465,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             try controller.updater.start()
             updaterController = controller
         } catch {
-            NSLog("DUX: the updater did not start: %@", error.localizedDescription)
+            NSLog("dux: the updater did not start: %@", error.localizedDescription)
         }
     }
 
@@ -496,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// versions the user skipped stay skipped), then the app leaves.
     private func checkForUpdatesNowAndLeave() {
         guard let updater = updaterController?.updater, updater.automaticallyChecksForUpdates else {
-            if updaterController != nil { NSLog("DUX: automatic update checks are switched off; not looking") }
+            if updaterController != nil { NSLog("dux: automatic update checks are switched off; not looking") }
             updateCheckDone = true
             quitIfIdle()
             return
@@ -507,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         watchdog = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.checkOnly, !self.updateSession.keepsTheApp else { return }
-                NSLog("DUX: the update check did not finish in time; quitting")
+                NSLog("dux: the update check did not finish in time; quitting")
                 self.updateCheckDone = true
                 self.quitIfIdle()
             }
@@ -521,9 +522,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         MainActor.assumeIsolated {
             if let error = error as NSError? {
-                NSLog("DUX: update check finished: %@ (%@ %ld)", error.localizedDescription, error.domain, error.code)
+                NSLog("dux: update check finished: %@ (%@ %ld)", error.localizedDescription, error.domain, error.code)
             } else {
-                NSLog("DUX: update check finished")
+                NSLog("dux: update check finished")
             }
             Self.touchUpdateCheckStamp()
             // Still here after "Install and Relaunch": the installation did not happen, and
@@ -552,7 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        NSLog("DUX: update found: %@ (%@)", item.displayVersionString, item.versionString)
+        NSLog("dux: update found: %@ (%@)", item.displayVersionString, item.versionString)
     }
 
     // MARK: SPUStandardUserDriverDelegate
@@ -734,12 +735,12 @@ final class SessionEnvironment {
                                                   homeDirectory: account.homeDirectory, timeout: timeout)
             switch result {
             case .success(let captured):
-                NSLog("DUX: environment from %@ in %.2f s", account.shellPath, Date().timeIntervalSince(began))
+                NSLog("dux: environment from %@ in %.2f s", account.shellPath, Date().timeIntervalSince(began))
                 Timeline.note(String(format: "environment: the login shell answered after %.0f ms", Date().timeIntervalSince(began) * 1000))
                 return SessionStart.Answer(environment: LoginEnvironment.session(captured: captured, inherited: inherited, account: account, localeIdentifier: locale, appVersion: version),
                                            zdotdir: captured[LoginEnvironment.zdotdirVariable] ?? captured["ZDOTDIR"])
             case .failure(let failure):
-                NSLog("DUX: the login shell %@ did not give its environment (%@); using a plain one", account.shellPath, String(describing: failure))
+                NSLog("dux: the login shell %@ did not give its environment (%@); using a plain one", account.shellPath, String(describing: failure))
                 Timeline.note(String(format: "environment: the login shell was given up on after %.0f ms (\(failure))", Date().timeIntervalSince(began) * 1000))
                 return SessionStart.Answer(environment: nil)
             }
@@ -759,7 +760,7 @@ final class SessionEnvironment {
         Timeline.note("environment: this window starts without the shell's (\(source))")
         guard !noteWasShown else { return (environment, nil) }
         noteWasShown = true
-        if source == .shellNotYet { NSLog("DUX: the login shell had not answered when the window opened; its DuckDB starts with a plain environment") }
+        if source == .shellNotYet { NSLog("dux: the login shell had not answered when the window opened; its DuckDB starts with a plain environment") }
         return (environment, SessionStart.note(for: source))
     }
 

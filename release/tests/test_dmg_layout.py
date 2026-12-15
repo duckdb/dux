@@ -34,8 +34,8 @@ class LayoutNumbers(unittest.TestCase):
     """layout.json describes a sensible window."""
 
     def test_names_and_volume(self):
-        self.assertEqual(LAYOUT["volumeName"], "DUX 2.0.0")
-        self.assertEqual(LAYOUT["app"]["name"], "DUX.app")
+        self.assertEqual(LAYOUT["volumeName"], "dux 2.0.0")
+        self.assertEqual(LAYOUT["app"]["name"], "dux.app")
         self.assertEqual(LAYOUT["applications"]["name"], "Applications")
         self.assertEqual(LAYOUT["background"], ".background/background.tiff")
 
@@ -60,16 +60,16 @@ class LayoutNumbers(unittest.TestCase):
         self.assertEqual(LAYOUT["arrow"]["y"], LAYOUT["app"]["y"])
 
     def test_caption(self):
-        self.assertEqual(LAYOUT["caption"]["text"], "Drag DUX to Applications")
+        self.assertEqual(LAYOUT["caption"]["text"], "Drag dux to Applications")
 
 
 class VolumeName(unittest.TestCase):
     """The volume carries the version, so that two versions mount side by side."""
 
     def test_name_carries_the_version(self):
-        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "2.0.0")["volumeName"], "DUX 2.0.0")
-        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "0.0.0")["volumeName"], "DUX 0.0.0")   # dry runs
-        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "1.10.0")["volumeName"], "DUX 1.10.0")
+        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "2.0.0")["volumeName"], "dux 2.0.0")
+        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "0.0.0")["volumeName"], "dux 0.0.0")   # dry runs
+        self.assertEqual(dmg_layout.load_layout(LAYOUT_FILE, "1.10.0")["volumeName"], "dux 1.10.0")
 
     def test_two_versions_get_different_names(self):
         self.assertNotEqual(dmg_layout.load_layout(LAYOUT_FILE, "2.0.1")["volumeName"],
@@ -80,12 +80,12 @@ class VolumeName(unittest.TestCase):
             with self.assertRaises(dmg_layout.LayoutError, msg=repr(bad)):
                 dmg_layout.load_layout(LAYOUT_FILE, bad)
         with self.assertRaises(dmg_layout.LayoutError):
-            dmg_layout.volume_name("DUX", "1.0.0")      # a template without the version
+            dmg_layout.volume_name("dux", "1.0.0")      # a template without the version
 
     def test_command_line(self):
         res = subprocess.run([sys.executable, os.path.join(DMG_DIR, "dmg_layout.py"), "volume-name", LAYOUT_FILE, "2.0.0"],
                              capture_output=True, text=True)
-        self.assertEqual((res.returncode, res.stdout), (0, "DUX 2.0.0\n"))
+        self.assertEqual((res.returncode, res.stdout), (0, "dux 2.0.0\n"))
 
 
 class Records(unittest.TestCase):
@@ -98,9 +98,9 @@ class Records(unittest.TestCase):
 
     def test_positions_and_sizes(self):
         r = dmg_layout.records(LAYOUT, b"alias")
-        self.assertEqual(r["DUX.app"]["Iloc"], (165, 180))
+        self.assertEqual(r["dux.app"]["Iloc"], (165, 180))
         self.assertEqual(r["Applications"]["Iloc"], (495, 180))
-        self.assertEqual(sorted(r), [".", "Applications", "DUX.app"])
+        self.assertEqual(sorted(r), [".", "Applications", "dux.app"])
         view = r["."]["icvp"]
         self.assertEqual(view["iconSize"], 128.0)
         self.assertEqual(view["textSize"], 13.0)
@@ -130,7 +130,7 @@ class Records(unittest.TestCase):
 
 def make_volume(root, link_target="/Applications", background=True, app=True):
     if app:
-        os.makedirs(os.path.join(root, "DUX.app", "Contents"))
+        os.makedirs(os.path.join(root, "dux.app", "Contents"))
     os.symlink(link_target, os.path.join(root, "Applications"))
     if background:
         os.makedirs(os.path.join(root, ".background"))
@@ -146,7 +146,7 @@ def mount_hfs_volume(tmp):
     mount = os.path.join(tmp, "mount point")      # a space, as in the volume's name
     os.mkdir(mount)
     try:
-        subprocess.run(["hdiutil", "create", "-quiet", "-size", "4m", "-fs", "HFS+", "-volname", "DUX 2.0.0", image],
+        subprocess.run(["hdiutil", "create", "-quiet", "-size", "4m", "-fs", "HFS+", "-volname", "dux 2.0.0", image],
                        check=True, capture_output=True, timeout=120)
         subprocess.run(["hdiutil", "attach", image, "-nobrowse", "-noverify", "-noautoopen", "-mountpoint", mount],
                        check=True, capture_output=True, timeout=120)
@@ -199,14 +199,14 @@ class WriteAndReadBack(unittest.TestCase):
         root = self.volume()
         layout = self.layout_for(root)
         stored = dmg_layout.read(root)
-        self.assertEqual(stored["icons"], {"DUX.app": (165, 180), "Applications": (495, 180)})
+        self.assertEqual(stored["icons"], {"dux.app": (165, 180), "Applications": (495, 180)})
         self.assertEqual(stored["window"]["WindowBounds"], "{{200, 120}, {660, 428}}")
         self.assertIs(stored["window"]["ShowToolbar"], False)
         self.assertIs(stored["window"]["ShowSidebar"], False)
         self.assertEqual(stored["viewStyle"], "icnv")
         self.assertEqual(stored["view"]["iconSize"], 128.0)
         self.assertEqual(stored["background"]["file"], "background.tiff")
-        self.assertEqual(stored["background"]["volume"], "DUX 2.0.0")
+        self.assertEqual(stored["background"]["volume"], "dux 2.0.0")
         self.assertNotIn("hasBookmark", stored)
         # the reference names the picture by its real file ids, not by anything of this machine
         picture = os.path.join(root, ".background", "background.tiff")

@@ -5,6 +5,7 @@
 //
 // Everything shown comes from `QueryTabModel.paneState()`; this file only lays it out.
 import AppKit
+import AppViews
 import DuckDBEngine
 import Workbench
 
@@ -24,7 +25,7 @@ protocol ResultsViewDelegate: AnyObject {
 
 final class ResultsViewController: NSViewController, ResultGridDelegate, ColumnExplorerDelegate, NSSplitViewDelegate {
     /// The explorer is only shown when the results area is at least this wide.
-    static let widthForExplorer: CGFloat = 640
+    static let widthForExplorer = CGFloat(ExplorerOutline.widthForExplorer)
 
     weak var delegate: ResultsViewDelegate?
     /// The selected tab's state, asked for on every `reload()`.
@@ -64,6 +65,8 @@ final class ResultsViewController: NSViewController, ResultGridDelegate, ColumnE
     private let selectionLabel = WorkbenchTheme.label("", size: 11, color: .secondaryLabelColor)
     /// Says that the rows on screen are a preview, so that its first rows are not taken for the answer.
     private let previewBadge = WorkbenchTheme.label("", size: 9, weight: .bold, color: .controlAccentColor)
+    /// The load of the app itself, at the trailing end of the status line (LoadIndicator.swift).
+    let loadBars = LoadIndicator.bars()
 
     private let messageIcon = NSImageView()
     private let messageLabel = WorkbenchTheme.label("", size: 15, weight: .medium, color: .secondaryLabelColor)
@@ -219,7 +222,13 @@ final class ResultsViewController: NSViewController, ResultGridDelegate, ColumnE
         previewBadge.toolTip = "The first rows of a live preview, not the whole result. ⌘↩ runs the statement in full."
         status.addSubview(previewBadge)
         status.addSubview(statusLabel)
-        status.addSubview(selectionLabel)
+        // The trailing end: what is selected, then the load bars (which are not there when switched off).
+        let trailing = NSStackView(views: [selectionLabel, loadBars])
+        trailing.orientation = .horizontal
+        trailing.spacing = 16
+        trailing.alignment = .centerY
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        status.addSubview(trailing)
         statusLabel.setAccessibilityLabel("Result status")
 
         headerHeight = header.heightAnchor.constraint(equalToConstant: 32)
@@ -286,9 +295,10 @@ final class ResultsViewController: NSViewController, ResultGridDelegate, ColumnE
             previewBadge.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: previewBadge.trailingAnchor, constant: 6),
             statusLabel.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            selectionLabel.trailingAnchor.constraint(equalTo: status.trailingAnchor, constant: -12),
-            selectionLabel.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            selectionLabel.leadingAnchor.constraint(greaterThanOrEqualTo: statusLabel.trailingAnchor, constant: 12),
+            trailing.trailingAnchor.constraint(equalTo: status.trailingAnchor, constant: -12),
+            trailing.topAnchor.constraint(equalTo: status.topAnchor),
+            trailing.bottomAnchor.constraint(equalTo: status.bottomAnchor),
+            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: statusLabel.trailingAnchor, constant: 12),
             body.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
         toast.isHidden = true
@@ -362,10 +372,10 @@ final class ResultsViewController: NSViewController, ResultGridDelegate, ColumnE
 
     private func layoutExplorer() {
         guard isViewLoaded else { return }
-        let hasRoom = view.bounds.width >= Self.widthForExplorer
         // Beside an error or a message there is nothing for it to explain (the wish is kept).
         // (While a statement runs it stays as it is: it neither comes for the wait nor goes with it.)
-        let visible = isExplorerWanted && hasRoom && !showsExecution && (isWaitingForResult ? isExplorerVisible : hasResultToExplain)
+        let visible = ExplorerOutline.isShown(wanted: isExplorerWanted, areaWidth: view.bounds.width, showsExecution: showsExecution, isWaitingForResult: isWaitingForResult,
+                                              wasShown: isExplorerVisible, hasResultToExplain: hasResultToExplain)
         if visible != isExplorerVisible {
             isExplorerVisible = visible
             // The explorer is always a pane of the split view and hidden when it is not shown

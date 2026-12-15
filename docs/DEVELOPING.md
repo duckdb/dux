@@ -1,9 +1,13 @@
-# Developing DUX
+# Developing dux
 
-**The name.** The app is called DUX, short for "DuckDB User eXperience". The bundle is
-`DUX.app`; menus, alerts, settings, the About panel (which also says "DuckDB User
-eXperience"), the Quick Look extension's name ("DUX Preview"), the disk image and the download
-files say DUX. Up to version 0.1.13 it was called DuckDB and the bundle `DuckDB.app`;
+**The name.** The app is called dux, short for "DuckDB User eXperience". The bundle is
+`dux.app`; menus, alerts, settings, the About panel (which also says "DuckDB User
+eXperience"), the Quick Look extension's name ("dux Preview"), the disk image and the download
+files say dux. From 0.1.14 to 0.3.0 the name was written in capitals: the bundle
+had the former name `DUX.app`, and the downloads were called accordingly (the disk image of a
+release is still published under the former name `DUX.dmg` as well, see "Releasing"). Nothing but
+the way the name is written changed after 0.3.0; what follows about the file name of an installed copy holds for both steps.
+Up to version 0.1.13 it was called DuckDB and the bundle `DuckDB.app`;
 everything that state hangs on kept that word and must keep it: the bundle identifier
 `org.duckdb.DuckDB` (preferences, the saved session, kept results, permissions, the Keychain
 item of the update key) and the extension's `org.duckdb.DuckDB.QuickLook`, the executable
@@ -11,11 +15,11 @@ item of the update key) and the extension's `org.duckdb.DuckDB.QuickLook`, the e
 `~/Library/Caches/org.duckdb.DuckDB`, the update feed and its key, the marks
 `# >>> DuckDB.app >>>` of the lines in a shell's startup file, `TERM_PROGRAM` (`DuckDB`), and
 the environment variables for tests that begin with `DUCKDB_APP_`. "DuckDB" without ".app" now
-always means the database inside. Where both are named in one breath: "DUX.app 0.1.14 (32),
+always means the database inside. Where both are named in one breath: "dux.app 0.1.14 (32),
 with DuckDB 2.0.1 inside". (`AppIdentity` in `Sources/AppBasics`, `AppName` in
 `Sources/Assistant`.)
 
-A macOS application that is the DuckDB command line client in a window: drag `DUX.app`
+A macOS application that is the DuckDB command line client in a window: drag `dux.app`
 from its disk image to Applications, open it, and a window appears with `duckdb` running in
 it. The window is the app's own terminal; the app does not open Terminal or any other
 terminal application. It carries the official DuckDB CLI inside it and keeps itself up to
@@ -25,12 +29,12 @@ date with [Sparkle](https://sparkle-project.org).
 - Signed with the Developer ID of the Stichting DuckDB Foundation (team `7NCTQWA3HA`),
   notarized and stapled: the app, and the disk image around it.
 - The app has a version of its own (0.1.0 and up), independent of the DuckDB inside it; both
-  are shown ("DUX.app 0.1.14 (32), with DuckDB 2.0.1 inside").
+  are shown ("dux.app 0.1.14 (32), with DuckDB 2.0.1 inside").
 
 ## What is in the bundle
 
 ```
-DUX.app/Contents/
+dux.app/Contents/
   Info.plist                      version, SUFeedURL, SUPublicEDKey, the update settings
   MacOS/DuckDB                    the app (Swift/AppKit, universal); SwiftTerm 1.11.2, the
                                   terminal emulation of its windows, is compiled into it
@@ -164,7 +168,7 @@ of the login session: a `PATH` without Homebrew, no `LANG`. DuckDB starts other 
 Once per run of the app, off the main thread, the user's login shell is asked for it:
 
 ```
-<login shell> -l -c 'exec "$@"' <shell> DUX.app/Contents/MacOS/DuckDB --print-environment
+<login shell> -l -c 'exec "$@"' <shell> dux.app/Contents/MacOS/DuckDB --print-environment
 ```
 
 (For zsh the command also says what the shell's `ZDOTDIR` is, for the PATH lines below.)
@@ -201,7 +205,7 @@ started without the shell's environment says so beside its title for half a minu
 will have it."); a session keeps the environment it was started with, and windows and
 tabs opened once the shell has answered get the shell's. The log says which
 (`log show --predicate 'process == "DuckDB"'`: the process is the executable, which kept its
-name; the app's own lines begin with "DUX:"). `SessionStart` and `LoginEnvironment` in
+name; the app's own lines begin with "dux:"). `SessionStart` and `LoginEnvironment` in
 `Sources/LauncherCore` have the rules; the tests run shells that never return, read from
 standard input, open the terminal, print megabytes before their answer and leave children
 behind.
@@ -235,7 +239,7 @@ SIGKILL if it is still there two seconds later.
 **The question before closing.** While DuckDB is running in a window, closing it (Cmd-W, the
 red button) first asks, in a sheet on the window: "Close this DuckDB session? The running
 DuckDB will be ended." (Close / Cancel). Quitting the app (Cmd-Q, the Dock) asks once for all
-of them: "Quit DUX? N sessions are still running." Both have a "Do not ask again" box.
+of them: "Quit dux? N sessions are still running." Both have a "Do not ask again" box.
 Ticked and confirmed (Close, Quit), it switches off the setting "Confirm before closing a
 running session" (on by default), which Settings can switch on again; ticked and cancelled,
 it changes nothing.
@@ -249,7 +253,7 @@ it changes nothing.
   quit): the app lets it through. A sheet that may be behind other windows must not hold up
   a logout, and a session in a terminal is not an unsaved document.
 
-**Settings** (DUX > Settings…, Cmd-,). A standard settings window with tabs in its toolbar:
+**Settings** (dux > Settings…, Cmd-,). A standard settings window with tabs in its toolbar:
 General (appearance, font and text size, what the app opens with, what a new window is, the
 question before closing, updates, the command line), Ask (the models: which one answers,
 downloading, importing and deleting them, as in DuckDB > Models…; the query log; unpacked
@@ -276,7 +280,7 @@ controls `Sources/DuckDB/Window/WorkbenchSettingsRows.swift`). The terminal's se
 | Check for updates automatically (Sparkle's own setting), and Check Now | `SUEnableAutomaticChecks` | on |
 
 General also shows the app's own version and build and, beside them, the DuckDB inside it
-("DUX.app 0.1.14 (32), with DuckDB 2.0.1 inside"; the About panel says the same), and, under "Command
+("dux.app 0.1.14 (32), with DuckDB 2.0.1 inside"; the About panel says the same), and, under "Command
 line", whether `duckdb` in the user's shell is this app's (the login shell is asked when the
 window opens), with a button "Add to PATH". The button does what the app does by itself at
 launch (the marked block, see below); since the person asks for it here, nothing more is
@@ -284,37 +288,56 @@ asked, except when another `duckdb` comes first on the PATH: then the usual expl
 shown, with Add / Cancel. A line under it says which file is changed and how to undo it. From
 a copy that is not in an Applications folder the button is off and the line says why.
 
-**Lifetime.** A regular Mac app: a Dock icon, a menu bar (DUX, File, Edit, View, Window,
+**Lifetime.** A regular Mac app: a Dock icon, a menu bar (dux, File, Edit, View, Window,
 Help), one window at launch. It quits when the last window is closed (the Settings window
 alone does not keep it). Clicking the Dock icon
 of the running app brings its windows forward. While Sparkle shows an update, the app stays
 even without a window, and leaves when that is over.
 
 **The file name of an installed copy.** A copy that was installed as `DuckDB.app`, the
-bundle's name up to 0.1.13, is still called that after it has updated itself: Sparkle puts the
+bundle's name up to 0.1.13, or under the former name `DUX.app` (0.1.14 to 0.3.0), is still called
+that after it has updated itself: Sparkle puts the
 new bundle where the old one was (`Autoupdate/SUInstaller.m` in its sources: the installation
 path is the host's bundle path; giving the bundle another name is a switch of Sparkle's build,
 `SPARKLE_NORMALIZE_INSTALLED_APPLICATION_NAME`, which is off in the Sparkle that is shipped,
 and the installer that runs is the old version's in any case). So the app gives itself its
-name. At an ordinary launch from `/Applications` or `~/Applications` under the file name
-`DuckDB.app` it renames its bundle to `DUX.app`, where it is, starts the renamed bundle and
+name. At an ordinary launch from `/Applications` or `~/Applications` under one of those file
+names it renames its bundle to `dux.app`, where it is, starts the renamed bundle and
 quits (`FormerName` in `Sources/DuckDB/Startup.swift`, before anything is asked and before a
 window opens; the rules are `InstallLocation.renameTarget`, tested in
 `Tests/LauncherCoreTests/FormerNameTests.swift`). Nothing is asked, because nothing is
 replaced and nothing leaves its folder: one `rename` that either happens or does not, and
-never onto a name that is taken. It does not happen when a `DUX.app` is already there, when
+never onto a name that is taken. It does not happen when another `dux.app` is already there, when
 the folder cannot be written to, when the path is a link, when another process runs from the
 bundle, in a run that only looks for updates, or outside an Applications folder; the app then
-runs on under the old file name (the menu bar and every text say DUX all the same) and tries
+runs on under the old file name (the menu bar and every text say dux all the same) and tries
 again at the next launch. If the renamed bundle does not start, the name is put back and the
 run goes on. Inside the bundle nothing changes, so its signature and the Quick Look extension
 are what they were. `duckdb` on the shell PATH pointed into `DuckDB.app`: at the first launch
-as `DUX.app` the app finds its block to be for another place and rewrites the one line in
+as `dux.app` the app finds its block to be for another place and rewrites the one line in
 place, as after any move (`PathCheck.Action.update`); a shell that is already open keeps the
 old PATH until it is started again. `DUCKDB_APP_KEEP_FILE_NAME=1` switches the rename off.
 
+The step from the former name `DUX.app` changes only how the name is written, and a Mac's volume
+usually does not tell capitals from small letters: there the two are one name. The bundle
+answers to both ways of writing it, the path a process was started under may use either, and
+"is there a `dux.app` already" is true of the bundle itself. So the rules go by the name as the
+folder has it written (`InstallLocation.nameInFolder`), and a file of the new name is in the
+way only when it is another file (`isSameFile`). The rename is still the one call that
+replaces nothing: APFS and HFS+ write the name anew in that step (tried on both, and on their
+variants that do tell capitals apart, where the two names are two files). For a file system
+that would answer yes and leave the name as it was, the bundle goes through a name of its own,
+`dux (renaming <pid>).app`, and back if the second step fails. The move to Applications onto a
+copy of the former name replaces it in one step as it replaces any copy, and then writes the
+name the new way, because the file system keeps the way the replaced one was written; such a
+copy is not "the app under an earlier name" that is removed after the move, which would be the
+new copy itself. On a volume that tells capitals apart a copy of the former name is a second
+bundle beside the new one, and is removed like a `DuckDB.app`.
+`Tests/LauncherCoreTests/FormerNameTests.swift` has both kinds of volume in its expectations
+and runs on the one the temporary folder is on.
+
 **Moving to Applications.** Started from its disk image, or from wherever it was downloaded
-to, the app first asks "Move DUX to the Applications folder?" ("Move to Applications" /
+to, the app first asks "Move dux to the Applications folder?" ("Move to Applications" /
 "Not Now"). It asks when it runs translocated (a downloaded app opened before it was moved:
 from the mounted image, from Downloads) or from a read-only volume (the image, when nothing
 is translocated). It does not ask when it is in `/Applications` or `~/Applications`, and not
@@ -322,13 +345,13 @@ for a copy that someone put somewhere else on a writable disk on purpose (a buil
 tools folder): the updater works there, and it is their choice.
 
 On "Move to Applications" the bundle is copied to `/Applications` (to `~/Applications` only
-if `/Applications` cannot be written to), replacing a DUX.app that is already there in one
+if `/Applications` cannot be written to), replacing a dux.app that is already there in one
 step once the copy is complete (and removing a `DuckDB.app` that is there, the same app under
-its earlier name with the same bundle identifier, once the copy is in place: otherwise there
+an earlier name with the same bundle identifier, once the copy is in place: otherwise there
 would be two of the app; the question names it); the quarantine attribute is removed from the copy (the person
 has just approved the app and asked for it to be installed); the copy is started, which opens
 its window as usual; this instance quits; and the disk image it came from is ejected if it
-can be (a detached `hdiutil detach`, tried for a few seconds). A DUX.app that is open from
+can be (a detached `hdiutil detach`, tried for a few seconds). A dux.app that is open from
 the destination is asked to quit first, which ends what runs in its windows; the question
 says so when that is the case. On "Not Now", or if the copy fails, the app carries on from
 where it is, in a window like anywhere else: nothing about the window depends on where the
@@ -383,8 +406,8 @@ question before closing), it waits for that. `PathCheckSequence` and `PathQuesti
 What is added is a marked block of three lines at the end of the shell's startup file:
 
 ```sh
-# >>> DuckDB.app >>> added by DUX.app so that `duckdb` runs the DuckDB inside it; delete these three lines to undo
-export PATH='/Applications/DUX.app/Contents/Helpers/bin':"$PATH"
+# >>> DuckDB.app >>> added by dux.app so that `duckdb` runs the DuckDB inside it; delete these three lines to undo
+export PATH='/Applications/dux.app/Contents/Helpers/bin':"$PATH"
 # <<< DuckDB.app <<<
 ```
 
@@ -425,7 +448,7 @@ program (`Sources/duckdb-path/duckdb-path.c`, about a hundred lines of C) that f
 it is in and becomes the CLI, `Contents/Helpers/duckdb`, by `execv`: same arguments, input,
 output, exit status and signals, and the process is the CLI itself. Before that it does one
 thing for people who use DuckDB from their shell and never open the app, who would otherwise
-never get an update: it asks DUX.app to look for one, in the background. Only when all of
+never get an update: it asks dux.app to look for one, in the background. Only when all of
 this holds, so that scripts, pipes, editors and CI jobs calling `duckdb` are never touched:
 
 - standard input **and** standard output are terminals;
@@ -433,11 +456,11 @@ this holds, so that scripts, pipes, editors and CI jobs calling `duckdb` are nev
 - the last check, by this program or by opening the app, was more than 24 hours ago: the
   time of the file `~/Library/Application Support/DuckDB/last-update-check`.
 
-Then it writes that file and starts `open -n -g DUX.app --args --check-for-updates`
+Then it writes that file and starts `open -n -g dux.app --args --check-for-updates`
 detached (a session of its own, nothing to read or print, not waited for). What that starts
 depends on whether the app is open:
 
-- **The app is open** (any DUX.app, with its windows): the new instance sees it and exits
+- **The app is open** (any dux.app, with its windows): the new instance sees it and exits
   at once, before it becomes an application at all: no window, nothing changes for the one
   that is open, which looks for updates on its own schedule.
 - **The app is not open**: the new instance runs without a window and without a Dock icon
@@ -472,7 +495,7 @@ CLI, not this program (the app looks for updates itself).
 
 **Updates.** The standard Sparkle set-up of an app that stays open
 (`SPUStandardUpdaterController`): Sparkle looks at the feed on its own schedule, once a day,
-and at launch if the last look is longer ago than that; "Check for Updates…" in the DUX
+and at launch if the last look is longer ago than that; "Check for Updates…" in the dux
 menu looks at once. If there is a newer version, Sparkle's standard window offers it;
 versions the user skipped stay skipped. Updates are EdDSA-signed: the archive's signature in
 the feed is checked against `SUPublicEDKey` in the installed app, and the new app must also
@@ -904,9 +927,9 @@ Needs macOS with the Command Line Tools (Swift 6; no Xcode) and network access f
 downloads (DuckDB, Sparkle, SwiftTerm).
 
 ```sh
-scripts/build-app.sh                          # build/DUX.app, latest stable DuckDB, ad-hoc signed
+scripts/build-app.sh                          # build/dux.app, latest stable DuckDB, ad-hoc signed
 DUCKDB_VERSION=2.0.0 scripts/build-app.sh     # a particular DuckDB
-open build/DUX.app
+open build/dux.app
 ```
 
 Each architecture is built with SwiftPM on its own (`swift build --arch ...`) and the two are
@@ -1258,6 +1281,7 @@ is left alone.
   field of Ask;
 - no Quick Look, no updater, no "Add to PATH", no font settings (the terminal's);
 - no map for geometries and no sketch of one in a cell;
+- no load bars under a result (the help's page on the editor describes the Mac's);
 - the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
   the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
   is Ctrl+W to most terminals, which closes a tab);
@@ -1306,7 +1330,7 @@ the model's own time, eight statements) are the Mac's.
 The targets the Mac app shares with `duckdb-ask` (`DuckDBEngine`, `Workbench`, `Assistant`,
 `AssistantLlama`, `VegaLite`, `AskCommandLine`) build and run on Windows, x64 and ARM64, with
 swift.org's toolchain (**6.4.3**, the Linux build's version) and Visual Studio's C++ tools.
-Two things are made of them there: `duckdb-ask.exe`, as on Linux, and DUX for Windows, whose
+Two things are made of them there: `duckdb-ask.exe`, as on Linux, and dux for Windows, whose
 window is its own (`Windows/DUX`) over a core built from these targets (`Sources/DuxCore`);
 `docs/WINDOWS.md` describes the app. For the Mac and for Linux nothing changes: what is
 written for Windows is behind `#if os(Windows)`, or is a rule that takes the system as an
@@ -1488,21 +1512,23 @@ Result, in `dist/` (not in git):
 
 | file | what |
 | --- | --- |
-| `DUX-<version>.dmg` | the disk image people download: signed, notarized, stapled |
-| `DUX.dmg` | the same disk image, byte for byte (a copy made when the image is final), under a name that is the same in every release: `.../releases/latest/download/DUX.dmg`, where the README's download button points |
-| `DUX-<version>-macos.zip` | the app, notarized and stapled, as Sparkle downloads it |
+| `dux-<version>.dmg` | the disk image people download: signed, notarized, stapled |
+| `dux.dmg` | the same disk image, byte for byte (a copy made when the image is final), under a name that is the same in every release: `.../releases/latest/download/dux.dmg`, where the README's download button points |
+| `former-name/DUX.dmg` | the same disk image once more, under the former name of that file (0.1.14 to 0.3.0), for the links to it that are out in the world. In a folder of its own: the two names differ only in capitals, which a Mac's volume takes for one name (`release/fixed-names.sh`) |
+| `dux-<version>-macos.zip` | the app, notarized and stapled, as Sparkle downloads it |
 | `appcast-macos.xml` | the feed, with the archive's EdDSA signature |
 | `manifest-macos.json` | the archive's facts, and which DuckDB is inside and from where |
 | `release-macos.json` | summary: tag, files with SHA-256, notarization submission ids |
 
 **Nothing is uploaded.** Publishing is a separate step by hand: create the release named by
-`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach five files: the disk
-image under its two names, `DUX-<version>.dmg` and `DUX.dmg`, then the
-`-macos.zip`, `appcast-macos.xml` and `manifest-macos.json`. Without `DUX.dmg` the download
-button of the README leads nowhere. (`gh release create <tag> dist/DUX-<version>.dmg dist/DUX.dmg
-dist/DUX-<version>-macos.zip dist/appcast-macos.xml dist/manifest-macos.json`.) The feed names
-the versioned zip only; `DUX.dmg` is in no feed. Before publishing,
-`shasum -a 256 dist/DUX.dmg dist/DUX-<version>.dmg` must print the same hash
+`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach six files: the disk
+image under its names, `dux-<version>.dmg`, `dux.dmg` and `former-name/DUX.dmg` (the former name), then the
+`-macos.zip`, `appcast-macos.xml` and `manifest-macos.json`. Without `dux.dmg` the download
+button of the README leads nowhere, and without the image under its former name the links of
+before do. (`gh release create <tag> dist/dux-<version>.dmg dist/dux.dmg dist/former-name/DUX.dmg
+dist/dux-<version>-macos.zip dist/appcast-macos.xml dist/manifest-macos.json`: gh names a file on the release by the last part of its path, so the former name arrives as it should.) The feed names
+the versioned zip only; `dux.dmg` is in no feed. Before publishing,
+`shasum -a 256 dist/dux.dmg dist/dux-<version>.dmg` must print the same hash
 twice, the one `release-macos.json` lists for each. The file names are chosen so that a
 Windows installer can live in the same release.
 
@@ -1543,8 +1569,9 @@ published one, or the version was released before. So the version and the build 
 a release are the two lines of `release/release.env` at the tag, and nothing else.
 
 The job that publishes makes the release of the tag when there is none (published, but not
-yet "latest"), uploads `DUX-<version>-macos.zip`, `DUX-<version>.dmg`, `DUX.dmg` and
-`appcast-macos.xml`, reads them back by checksum, and only then marks the release as the
+yet "latest"), uploads `dux-<version>-macos.zip`, `dux-<version>.dmg`, `dux.dmg`, the same
+image under its former name (`release-macos.json` says where a file is when it is not beside
+the others) and `appcast-macos.xml`, reads them back by checksum, and only then marks the release as the
 latest: that is the moment installed copies are offered the update. A file that is already
 there with other content is never replaced. Files of another platform in the same release
 are not touched; a workflow of another platform that makes the same release must also make
@@ -1723,7 +1750,7 @@ script.
    would be refused for and goes on, so it works on the main line, where `APP_BUILD` is not
    the next release's.
 
-The result is `DUX-0.1.1.dmg`, `DUX-0.1.1-macos.zip`, build `19`, tag `v0.1.1`.
+The result is `dux-0.1.1.dmg`, `dux-0.1.1-macos.zip`, build `19`, tag `v0.1.1`.
 
 ### A new DuckDB version
 
@@ -1752,11 +1779,11 @@ folder or a real startup file without the person at the screen being asked:
 | variable | effect |
 | --- | --- |
 | `DUCKDB_APP_SKIP_MOVE_OFFER=1` | do not offer the move |
-| `DUCKDB_APP_KEEP_FILE_NAME=1` | a copy installed as `DuckDB.app` (the bundle's name up to 0.1.13) is not renamed to `DUX.app` at launch |
+| `DUCKDB_APP_KEEP_FILE_NAME=1` | a copy installed under an earlier file name (`DuckDB.app`, the bundle's name up to 0.1.13, and the name in capitals after it) is not renamed to `dux.app` at launch |
 | `DUCKDB_APP_MOVE_DESTINATION=<dir>` | move there instead of to an Applications folder |
 | `DUCKDB_APP_MOVE_ANSWER=move\|notnow` | answer the move alert without showing it; only honoured together with `DUCKDB_APP_MOVE_DESTINATION` |
 | `DUCKDB_APP_PATH_ANSWER=add\|notnow` | answer the PATH alert without showing it; only honoured when the home directory in effect is not the account's |
-| `DUCKDB_APP_TEST_INPUT=<lines>` | typed into the first window, line by line, once DuckDB has shown its prompt. Some lines are not typed: `!snapshot <file.png>` draws the window into that file (the app draws itself: no screen recording permission is involved), `!snapshot-sheet <file.png>` the sheet on it, `!snapshot-settings <file.png>` the Settings window if it is open, `!menu <title>` chooses the menu item of that title (`New Terminal Window`, `Close Window`, `Bigger`, `Clear`, `Settings…`, `Dark`, ...; the UI mode renamed `New Window` and `Close`, see ARCHITECTURE.md) |
+| `DUCKDB_APP_TEST_INPUT=<lines>` | typed into the first window, line by line, once DuckDB has shown its prompt. Some lines are not typed: `!snapshot <file.png>` draws the window into that file (the app draws itself: no screen recording permission is involved), `!snapshot-sheet <file.png>` the sheet on it, `!snapshot-settings <file.png>` the Settings window if it is open, `!snapshot-about <file.png>` the About panel if it is open, `!menu <title>` chooses the menu item of that title (`New Terminal Window`, `Close Window`, `Bigger`, `Clear`, `Settings…`, `Dark`, ...; the UI mode renamed `New Window` and `Close`, see ARCHITECTURE.md) |
 | `DUCKDB_APP_TEST_INPUT_DELAY=<seconds>` | the time between those lines (default 1) |
 | `DUCKDB_APP_TEST_CHECK_NOW=1` | look for an update right after launch, quietly, as the schedule does when a look is due |
 | `DUCKDB_APP_TEST_QUIT_AFTER=<seconds>` | quit that long after the first window is up, as ⌘Q does; only honoured when the home directory in effect is not the account's. How long the quit took, step by step, is in that home's `Library/Application Support/DuckDB/Logs/quit.log` ("quit took 85 ms: windows gone 7, ...", "left 86 ms after the quit began"), as it is after every quit |
@@ -1789,7 +1816,7 @@ For example, a window that runs a query, is drawn into a file and closes:
 ```sh
 open -n --env CFFIXED_USER_HOME=/tmp/h --env HOME=/tmp/h \
   --env DUCKDB_APP_TEST_INPUT=$'select 42;\n!snapshot /tmp/window.png\n.quit' \
-  build/DUX.app --args -Appearance dark -ConfirmBeforeClosing NO
+  build/dux.app --args -Appearance dark -ConfirmBeforeClosing NO
 ```
 
 (`screencapture -l <window id>` needs the screen recording permission for whatever runs it
@@ -1827,7 +1854,8 @@ names another map file (or one that is not there, to see that).
 own; `ARCHITECTURE.md`, "Geometries and the map", says what they are.
 
 ```
-scripts/build-map-data.sh                              # once: build/map/world.duxmap, from Natural Earth (31 MB fetched, 8 MB made)
+scripts/build-map-data.sh                              # once: build/map/world.duxmap, from Natural Earth (31 MB fetched, 8 MB made, held against its pinned sum)
+dux-map-build <unpacked archives> <out.duxmap> [--info <text>] [--report]   # what that script runs; `geometry-check build-map` is the same
 geometry-check shots <folder> --home <scratch folder>  # the pictures: cells in both appearances, the panel in a dozen situations
 geometry-check map <out.png> --sql "SELECT ..." [--dark] [--width n] [--height n] [--zoom f] [--center lon,lat]
 geometry-check map <out.png> --wkt "POINT (4.9 52.37)" | --country Italy | --test antimeridian
@@ -1863,7 +1891,7 @@ the longest hold-up. For example:
 open -n --env CFFIXED_USER_HOME=/tmp/h --env HOME=/tmp/h --env DUCKDB_APP_SKIP_MOVE_OFFER=1 \
   --env DUCKDB_APP_TEST_TIMELINE=/tmp/timeline.txt --env DUCKDB_APP_TEST_INPUT_DELAY=0.5 \
   --env DUCKDB_APP_TEST_INPUT=$'.pager off\n!keys 80\n!wait\n!wait\n!wait\n!wait\n!wait\n!wait\n!wait\n!wait\n!wait\n.mode csv\nselect * from range(200000);\n!wait\n!timeline\n.quit' \
-  build/DUX.app
+  build/dux.app
 scripts/perf/timeline.py /tmp/timeline.txt
 ```
 
@@ -1878,7 +1906,8 @@ Two checks, in one script. The first stays in a folder and needs nobody; the sec
 real thing on the screen.
 
 ```sh
-release/test-update-local.sh files <old>/DuckDB.app   # the step from an installed DuckDB.app to build/DUX.app, on files
+release/test-update-local.sh files <old>/DuckDB.app   # the step from an installed DuckDB.app to build/dux.app, on files
+release/test-update-local.sh files <old>/DUX.app      # the same from the former name, 0.1.14 to 0.3.0
 release/test-update-local.sh prepare --automatic   # or without --automatic, to click through Sparkle's window
 release/test-update-local.sh run                   # opens the old app: a window, then the update
 release/test-update-local.sh run --from-shell      # instead: runs its `duckdb` as someone at a terminal would
@@ -1886,8 +1915,9 @@ release/test-update-local.sh clean
 ```
 
 **`files`** takes a build of the last version that was released as `DuckDB.app` (0.1.13: export
-that commit into a folder, `APP_VERSION=0.1.13 APP_BUILD=31 scripts/build-app.sh` there) and
-`build/DUX.app`, built with a higher build number. In a folder of its own
+that commit into a folder, `APP_VERSION=0.1.13 APP_BUILD=31 scripts/build-app.sh` there), or of
+the last one released under the former name `DUX.app` (0.3.0, build 34, built the same way), and
+`build/dux.app`, built with a higher build number. In a folder of its own
 (`dist/update-test-files`, or `UPDATE_TEST_WORK`), which is the home directory of everything
 it runs, it installs the old copy in `<home>/Applications`, lets it leave the state of
 somebody who has used it for a while (`--session-check upgrade-build`), makes the archive, its
@@ -1897,7 +1927,7 @@ installer classes, compiled from the package checkout with the flags of Sparkle'
 configuration (`release/sparkle-installer`), lets the installed copy rename itself
 (`DuckDB --take-new-name`, the first thing an ordinary launch does) and has the new app read
 what the old one left (`upgrade-verify`). It fails unless there is exactly one bundle after
-each step (`DuckDB.app` after Sparkle, `DUX.app` after the rename), with the new build, the
+each step (the old name after Sparkle, `dux.app` after the rename), with the new build, the
 code of the update, valid signatures of the bundle and of the Quick Look extension, and every
 fact of the old state read the same.
 
@@ -1905,16 +1935,17 @@ What `files` leaves out is what cannot be kept in a folder: Sparkle's installer 
 launchd without the app's environment and works in the account's `~/Library/Caches`, and an
 app on the screen keeps its preferences in the account's whatever `HOME` says. So the
 download, Sparkle's window, its installer as a job of launchd and the two relaunches (Sparkle
-opens `DuckDB.app`; that renames itself and opens `DUX.app`) are seen only by `prepare` and
+opens `DuckDB.app`; that renames itself and opens `dux.app`) are seen only by `prepare` and
 `run`, on a Mac where that may happen. Run them before a release that changes anything about
-the update, and once for the step to DUX with `UPDATE_TEST_OLD_APP=<old>/DuckDB.app
+the update, and once for the step to dux with `UPDATE_TEST_OLD_APP=<old>/DuckDB.app
 UPDATE_TEST_OLD_BUILD=31 UPDATE_TEST_OLD_VERSION=0.1.13 UPDATE_TEST_IN_APPLICATIONS=1`: the
 old copy is then in `dist/update-test/home/Applications`, which the app takes for the
 person's Applications folder, and `run` says at its end which bundles are there (one,
-`DUX.app`).
+`dux.app`). For the step from the name in capitals, give the old copy that file name with
+`UPDATE_TEST_OLD_NAME` (and a build of 0.3.0, build 34, as `UPDATE_TEST_OLD_APP`).
 
 **`prepare` and `run`** make an older copy of the app under the file name `DuckDB.app`
-(a copy of `build/DUX.app`, or of `UPDATE_TEST_OLD_APP`), stamped as the last build before the app had a version of
+(a copy of `build/dux.app`, or of `UPDATE_TEST_OLD_APP`), stamped as the last build before the app had a version of
 its own (version `2.0.1`, build `2.0.1.17`; every build number since is newer than that, so
 each run is also a run of the step from the old scheme to the new one;
 `UPDATE_TEST_OLD_BUILD=18 UPDATE_TEST_OLD_VERSION=0.1.0` gives it another), whose feed is
@@ -1993,16 +2024,18 @@ Tests/QuickLookTests/                      tests of the previews, without Quick 
 Sources/Geometry/                          geometry values without a screen: WKB, WKT, the sketch, the map's arithmetic and file
 Sources/GeometryViews/                     the sketch drawn, and the map panel
 Sources/GeometryCheck/                     `geometry-check`: pictures, measurements, the panel in a window, the map file's builder
+Sources/MapBuild/, DuxMapBuild/            the map file's builder (shapefiles in, world.duxmap out) and `dux-map-build`, its program for the builds
 Sources/Workbench/GeometryCells.swift      the geometries of one result for a grid: which columns, the sketches of the cells in sight, the open maps
 Sources/DuckDB/Window/GridGeometryMaps.swift   the map under a row of the grid, and the windows that show maps large
 Tests/GeometryTests/, GeometryViewsTests/  tests of both, without a window
+Tests/MapBuildTests/                       the builder against shapefiles made in the test, and that its bytes are the same on the Mac and on Windows
 Sources/duckdb-path/duckdb-path.c          `duckdb` on the shell PATH (Contents/Helpers/bin/duckdb)
 Tests/LauncherCoreTests/                   unit tests of that logic and of the real CLI on a pseudo-terminal (swift test)
 Resources/                                 Info.plist, QuickLook-Info.plist (the extension's), AppIcon.icns
 scripts/fetch-duckdb.sh                    get and check the DuckDB CLI and the engine
 scripts/build-map-data.sh                  the world map of the geometry panel, from Natural Earth (build/map/world.duxmap)
 scripts/build-duckdb-dylib.sh              the engine's archives as one dynamic library (the Mac)
-scripts/build-app.sh                       build/DUX.app
+scripts/build-app.sh                       build/dux.app
 scripts/build-linux.sh                     duckdb-ask and dux on Linux: toolchain, engine, llama-server with CUDA, the programs, the archive of a release
 scripts/build-windows.ps1                  duckdb-ask on Windows, the same steps in PowerShell
 scripts/make-icon.sh, make-icon.swift      regenerate the icon

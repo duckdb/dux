@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The tests of the part of DUX for Windows that looks for updates: a program that runs them and says what
+  <!-- The tests of the part of dux for Windows that looks for updates: a program that runs them and says what
        failed (scripts\build-windows.ps1 test-updates). No packages and no test framework: .NET alone. It is
        built from the app's own files (Windows\DUX\Updates, the part without the window) and the feed tool's. -->
   <PropertyGroup>

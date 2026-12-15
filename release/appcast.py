@@ -1,4 +1,4 @@
-"""The update feed of DUX.app: what a release manifest must look like, and the Sparkle appcast
+"""The update feed of dux.app: what a release manifest must look like, and the Sparkle appcast
 written from manifests. Used by release/make-appcast.py.
 
 Nothing here is trusted by the app for integrity: Sparkle verifies the EdDSA signature of
@@ -123,10 +123,10 @@ def build_appcast(items, url_for):
     url_for(item) returns the enclosure URL."""
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = "DUX"
+    ET.SubElement(channel, "title").text = "dux"
     for item in items:
         node = ET.SubElement(channel, "item")
-        ET.SubElement(node, "title").text = "DUX " + item["version"]
+        ET.SubElement(node, "title").text = "dux " + item["version"]
         if item["publishedAt"] is not None:
             ET.SubElement(node, "pubDate").text = formatdate(item["publishedAt"] / 1000.0, usegmt=True)
         ET.SubElement(node, "{%s}version" % SPARKLE_NS).text = item["build"]

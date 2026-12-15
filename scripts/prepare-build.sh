@@ -19,7 +19,8 @@
 #   4. the sample data of the start page                          scripts/build-demo-data.sh
 #   5. the reference of the chart tests (never in the app)        scripts/fetch-vega-reference.sh
 #   6. the world map of the geometry panel, made from Natural Earth's archives with this
-#      repository's own tool (which is built for it)              scripts/build-map-data.sh
+#      repository's own tool (which is built for it), and held against the sum pinned for
+#      the file itself                                            scripts/build-map-data.sh
 #   7. the check: every download the scripts recorded is in scripts/build-inputs.lock with
 #      the checksum it had
 #
@@ -106,9 +107,11 @@ scripts/fetch-vega-reference.sh
 
 step "6/7 the world map"
 MAP="build/map"
-# (The map that is there is the one of the pinned archives when its record names the sums that scripts/build-map-data.sh pins.)
+# (The map that is there is the one of the pinned archives when its record names the sums that scripts/build-map-data.sh pins
+# and the file has the sum pinned there for it, MAP_SUM.)
 map_ready() {
   [ -s "$MAP/world.duxmap" ] && [ -s "$MAP/source.json" ] || return 1
+  [ "$(shasum -a 256 "$MAP/world.duxmap" | cut -d' ' -f1)" = "$(sed -n 's/^MAP_SUM=//p' scripts/build-map-data.sh)" ] || return 1
   /usr/bin/python3 -I - "$MAP/source.json" scripts/build-map-data.sh <<'PY'
 import json, re, sys
 recorded = sorted(d["sha256"] for d in json.load(open(sys.argv[1], encoding="utf-8"))["sources"])

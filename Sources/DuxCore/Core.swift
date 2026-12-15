@@ -1,4 +1,4 @@
-// What is behind the window of DUX for Windows: one database, opened through the engine in this process, the
+// What is behind the window of dux for Windows: one database, opened through the engine in this process, the
 // window's models (the same ones the Mac app's window has: query tabs, runs, the conversation), the assistant,
 // and Terminal mode. The window asks with commands (JSON in, JSON out) and is told with events that something
 // changed; it then asks for the state and shows it. Everything here runs on the main actor, which is the
@@ -18,7 +18,7 @@ public typealias DuxEventCallback = @convention(c) (UnsafePointer<CChar>?) -> Vo
 @MainActor
 final class Core {
     static var shared: Core?
-    static let appName = "DUX"
+    static let appName = "dux"
 
     private let callback: DuxEventCallback?
     let engine: LocalEngine
@@ -51,6 +51,13 @@ final class Core {
     /// (For AroundCore.swift: why the last model file could not be imported, and whether DuckDB runs in the terminal.)
     var importProblem: String?
     var terminalIsRunning: Bool { terminal?.isRunning ?? false }
+    /// The result grids (GridCore.swift).
+    lazy var grids = GridCore(core: self)
+    lazy var maps = MapPanels(scratch: scratch, environment: environment) { [weak self] event in self?.emit(event) }
+    /// The Execution side of a result (TraceCore.swift).
+    lazy var traces = TraceCore(core: self)
+    /// The Column Explorer beside the editor's result (ExplorerCore.swift).
+    lazy var explorer = ExplorerCore(core: self)
 
     init(arguments: [String], callback: DuxEventCallback?) throws {
         self.callback = callback
@@ -88,6 +95,7 @@ final class Core {
         model.onConversationsChange = { [weak self] in self?.changed() }
         model.onCatalogChange = { [weak self] in self?.editing.catalogChanged(); self?.catalogChanged() }
         model.summary.onChange = { [weak self] in self?.changed() }
+        applyResultBudget()
         sample = AskSample.penguins(resources: Bundle.main.executableURL?.deletingLastPathComponent(), environment: environment)
         Task { @MainActor in
             do { try await model.open() } catch { Log.line("open failed: \(error)") }
@@ -112,6 +120,8 @@ final class Core {
     /// What changed since the last time is told once (called after the main queue's work has run).
     func flush() {
         sidebarTick()
+        grids.flush()
+        explorer.flush()
         if stateChanged {
             stateChanged = false
             // (Foundation on Windows writes the preferences when it is told to, not when the program ends.)
@@ -214,19 +224,36 @@ final class Core {
         return ["key": key(handle), "columns": columns, "rowCount": handle.rowCount, "complete": handle.isComplete]
     }
 
+    /// Said after the reason why a statement is not previewed, while the rows of an earlier preview are still shown.
+    static let olderRows = "The rows are those of the last preview"
+
     private func sqlState() -> [String: Any] {
         guard let tab = model.selectedTab else { return ["body": "empty", "status": ""] }
         let pane = tab.paneState()
         var state: [String: Any] = ["running": pane.isRunning]
+        state["execution"] = traces.brief(tab, pane)
         var status = pane.status
         if let banner = pane.banner, !banner.isEmpty { status += status.isEmpty ? banner : "  ·  " + banner }
         if case .failed(let why) = model.phase { status = why }
         if model.phase == .opening { status = "Opening the database…" }
         // The editor's own line about the preview: what it waits for, why there is none.
-        if let note = editing.note(of: tab), !pane.isRunning { status = note }
+        // (Not over the result of a run of this very text: "not previewed, Ctrl+Enter to run" under "Table created".)
+        if let note = editing.note(of: tab), !pane.isRunning, !tab.showsTheRunOfItsText { status = note }
         if let note = editing.note, !pane.isRunning { status = note }
+        // The statement as it is now is not previewed (it changes something, the preview is paused, statements above it
+        // have not been run): the rows that are there are those of the last preview. They say so, and are dimmed as
+        // they are while a newer text is being previewed.
+        var older = false
+        if !pane.isRunning, case .grid = pane.body, pane.source == .preview, !pane.isHistorical {
+            switch tab.previewNote {
+            case .paused, .notPreviewable: older = true
+            default: older = editing.pendingRun(of: tab) != nil
+            }
+        }
+        if older { status += (status.isEmpty ? "" : "  ·  ") + Core.olderRows }
         state["status"] = Core.keys(status)
-        state["dimmed"] = pane.isDimmed
+        state["dimmed"] = pane.isDimmed || older
+        state["older"] = older
         if let pending = editing.pendingRun(of: tab), !pane.isRunning { state["pendingRun"] = pending.title }
         switch pane.body {
         case .empty:
@@ -275,14 +302,14 @@ final class Core {
                 "tabs": model.tabs.map { ["id": $0.id.uuidString, "title": $0.title] }, "selected": model.selectedIndex,
                 "tabId": model.selectedTab?.id.uuidString ?? "",
                 "sql": sqlState(), "ask": askState(), "sidebar": sidebarState(), "summary": summaryState(),
-                "editor": editing.state(hasFormatter: true), "around": aroundState(),
+                "editor": editing.state(hasFormatter: true), "around": aroundState(), "explorer": explorer.state(),
                 "terminal": ["running": terminal?.isRunning ?? false, "banner": terminalBanner]]) { _, new in new }
         return state
     }
 
     // MARK: commands
 
-    private func slot(of target: String) -> ResultSlot? {
+    func slot(of target: String) -> ResultSlot? {
         if target.hasPrefix("ask:") { return model.ask.slot(for: String(target.dropFirst(4))) }
         if target == "summary" { return model.summary.rows }
         return model.selectedTab?.visibleSlot
@@ -365,7 +392,7 @@ final class Core {
         case "close":
             close()
         default:
-            if let answer = askCommand(name, command) ?? sidebarCommand(name, command) ?? aroundCommand(name, command) { return answer }
+            if let answer = askCommand(name, command) ?? sidebarCommand(name, command) ?? aroundCommand(name, command) ?? grids.command(name, command) ?? historyCommand(name, command) ?? maps.command(name, command) ?? traces.command(name, command) ?? explorer.command(name, command) { return answer }
             return editorCall(name, command) ?? ["error": "unknown command \(name)"]
         }
         return [:]

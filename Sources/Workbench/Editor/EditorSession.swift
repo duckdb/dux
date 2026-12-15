@@ -1,6 +1,6 @@
 // The editor of a query tab without its view: the text with its tokens and statements, what the keys of an
 // editor do to it, when it is formatted by itself, which statements a command runs, which were run, and where
-// an error is marked. A window whose text control is the system's own (the window of DUX for Windows) keeps
+// an error is marked. A window whose text control is the system's own (the window of dux for Windows) keeps
 // one of these beside the control: it says what was typed and where the cursor is, and gets back the change
 // to make and what to draw. The rules are the Mac editor's, whose view controller holds them for AppKit's
 // text view; the commands themselves (`EditorCommands`, `EngineFormatter`, `RunRequest`, `ExecutionLedger`)

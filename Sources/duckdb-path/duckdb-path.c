@@ -1,20 +1,20 @@
-// duckdb, as it is on the shell PATH once DUX.app is installed:
-// DUX.app/Contents/Helpers/bin/duckdb (that directory holds nothing else).
+// duckdb, as it is on the shell PATH once dux.app is installed:
+// dux.app/Contents/Helpers/bin/duckdb (that directory holds nothing else).
 //
 // It becomes the DuckDB command line client inside the app, Contents/Helpers/duckdb, with the
 // same arguments, input, output, exit status and signals: it ends in an execv.
 //
 // Before that, at most once in 24 hours and only when someone is sitting at a terminal, it
-// asks DUX.app to look for an update in the background. People who only ever type `duckdb`
+// asks dux.app to look for an update in the background. People who only ever type `duckdb`
 // never open the app, and would otherwise never hear of a new version. Nothing is waited for
-// and nothing is printed; if there is an update, DUX.app shows its usual window.
+// and nothing is printed; if there is an update, dux.app shows its usual window.
 //
 // The check is NOT started when
 //   - standard input or standard output is not a terminal (scripts, pipes, editors, CI), or
 //   - DUCKDB_APP_NO_UPDATE_CHECK is set (to anything), or
 //   - the last check (by this program or by opening the app) was less than 24 hours ago:
 //     the time of ~/Library/Application Support/DuckDB/last-update-check.
-// DUX.app itself does nothing if automatic update checks are switched off
+// dux.app itself does nothing if automatic update checks are switched off
 // (defaults write org.duckdb.DuckDB SUEnableAutomaticChecks -bool false).
 //
 // A compiled program and not a shell script because it runs at every `duckdb`: starting

@@ -514,7 +514,7 @@ final class SummaryColumnsView: NSView, NSViewToolTipOwner {
     /// "Command 34% · Science 33% · Operations 33%", or smallest and largest value.
     static func valuesText(_ card: ColumnCard) -> String {
         guard let summary = card.summary else { return "" }
-        if card.column.typeClass != .number, card.column.typeClass != .temporal, let top = card.topValues, ColumnCardView.isTelling(top), summary.rowCount > 0 {
+        if card.column.typeClass != .number, card.column.typeClass != .temporal, let top = card.topValues, ColumnCardOutline.isTelling(top), summary.rowCount > 0 {
             return top.entries.prefix(3).map { "\(CellText.oneLine($0.value ?? "NULL")) \(Words.percent(Double($0.count) / Double(summary.rowCount)))" }.joined(separator: " · ")
         }
         return card.rangeText.map { CellText.oneLine($0) } ?? ""
@@ -582,7 +582,7 @@ final class SummaryColumnsView: NSView, NSViewToolTipOwner {
                     let height = max(1.5, area.height * CGFloat(value.count) / CGFloat(most))
                     NSRect(x: area.minX + CGFloat(bin) * step, y: area.maxY - height, width: max(1, step - 1), height: height).fill()
                 }
-            } else if card.column.typeClass != .number, card.column.typeClass != .temporal, let top = card.topValues, ColumnCardView.isTelling(top), summary.rowCount > 0 {
+            } else if card.column.typeClass != .number, card.column.typeClass != .temporal, let top = card.topValues, ColumnCardOutline.isTelling(top), summary.rowCount > 0 {
                 // The most frequent values as shares of one bar; what is left of it is everything else.
                 var x = area.minX
                 let bar = NSRect(x: area.minX, y: area.midY - 4, width: area.width, height: 8)

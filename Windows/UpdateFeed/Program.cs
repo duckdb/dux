@@ -1,4 +1,4 @@
-// dux-update-feed: writes and signs the update feed of DUX for Windows, and checks one.
+// dux-update-feed: writes and signs the update feed of dux for Windows, and checks one.
 //
 //   dotnet run --project Windows\UpdateFeed -- <command> ...
 //
@@ -141,7 +141,7 @@ public static class Program
         }
         var output = options.One("out");
         File.WriteAllBytes(output, feed);
-        Console.WriteLine($"wrote {output}: DUX {release.AppVersion} (build {release.Build}) for {string.Join(", ", release.Installers.Keys)}, signed");
+        Console.WriteLine($"wrote {output}: dux {release.AppVersion} (build {release.Build}) for {string.Join(", ", release.Installers.Keys)}, signed");
         return 0;
     }
 
@@ -151,7 +151,7 @@ public static class Program
         var feed = File.ReadAllBytes(options.Plain[0]);
         var release = UpdateFeed.Read(feed, PublicKeys(options));
         if (!FeedWriter.CopyIsTrue(feed)) throw new InvalidDataException($"{options.Plain[0]}: what the feed says beside its signed payload is not what the payload says");
-        Console.WriteLine($"{options.Plain[0]}: signed with the key given; DUX {release.AppVersion} (build {release.Build})");
+        Console.WriteLine($"{options.Plain[0]}: signed with the key given; dux {release.AppVersion} (build {release.Build})");
         foreach (var installer in release.Installers.Values)
         {
             Console.WriteLine($"  {installer.Architecture}: {installer.Url} ({installer.Size} bytes, sha256 {installer.Sha256})");

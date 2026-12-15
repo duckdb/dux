@@ -1,0 +1,47 @@
+# A large result: a hundred thousand rows of four columns. The grid has views only for the rows in sight, however
+# far it is scrolled; the wheel, the keys, a jump to the end and a sort all leave it so.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT i AS id, 'name ' || i AS name, i * 1.5 AS amount, DATE '2020-01-01' + (i % 1000)::INTEGER AS day FROM range(100000) t(i);
+click Sql.Run
+wait Sql.Status 60 ^Run · 100,000 rows · 4 columns
+wait Sql.Grid.State 10 rows=100000 realized=([1-3]?\d) shown=([1-2]?\d) top=0
+wait Sql.Grid.Cell.0.1 10 ^name 0$
+report Sql.Grid.State grid-large-start.txt
+# The wheel, many notches: the rows come as they are reached.
+wheel Sql.Grid -40
+wheel Sql.Grid -40
+wheel Sql.Grid -40
+wait Sql.Grid.State 10 rows=100000 realized=([1-3]?\d) shown=([1-2]?\d) top=[1-9]\d*
+report Sql.Grid.State grid-large-wheel.txt
+# Pages with the keyboard.
+clickat Sql.Grid.Cell.362.1
+key PageDown
+key PageDown
+key PageDown
+key PageDown
+key PageDown
+key PageDown
+wait Sql.Grid.State 10 realized=([1-3]?\d) shown=([1-2]?\d)
+report Sql.Grid.State grid-large-pages.txt
+# To the end and back.
+key Ctrl+End
+wait Sql.Grid.State 10 realized=([1-3]?\d) shown=([1-2]?\d) top=999\d\d .*focus=r100000c2
+wait Sql.Grid.Row.99999 10 ^100,000$
+shot grid-large-end-light
+key Ctrl+Home
+wait Sql.Grid.State 10 top=0 .*focus=r1c2
+report Sql.Grid.State grid-large-jump.txt
+# A sort of all of it, by the engine: descending, the largest first.
+clickat Sql.Grid.Header.0
+wait Sql.Grid.State 20 sort=1a
+clickat Sql.Grid.Header.0
+wait Sql.Grid.State 20 realized=([1-3]?\d) shown=([1-2]?\d) top=0 .*sort=1d
+wait Sql.Grid.Cell.0.0 10 ^99,?999$
+report Sql.Grid.State grid-large-sorted.txt
+key Ctrl+End
+wait Sql.Grid.Cell.99999.0 10 ^0$
+wait Sql.Grid.State 10 realized=([1-3]?\d) shown=([1-2]?\d)
+theme dark
+shot grid-large-dark
+theme light

@@ -45,7 +45,7 @@ the same design manual:
   and https://duckdb.org/images/designmanual/DuckDB_inline-darkmode.svg
 - SHA-256: 24f1ec624c2663322e3a3160ae66dba7d36363f64d75464e17a0092dac4687ae (lightmode), 90f3e1ad30cd83d5c0f5cf3c71883e539d28aa0e197f44a9f532e6a7b814adde (darkmode)
 
-They are not shown anywhere at present (the app is called DUX; its windows carry no word mark).
+They are not shown anywhere at present (the app is called dux; its windows carry no word mark).
 
 ## Where the icon is shown
 

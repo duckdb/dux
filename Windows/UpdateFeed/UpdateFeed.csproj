@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The tool that writes and signs the update feed of DUX for Windows, and checks one (Program.cs says how).
+  <!-- The tool that writes and signs the update feed of dux for Windows, and checks one (Program.cs says how).
        No packages: .NET alone. It is built from the app's own description of the feed, so that what writes a
        feed and what reads one cannot drift apart. -->
   <PropertyGroup>

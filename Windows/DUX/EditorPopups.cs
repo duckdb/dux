@@ -46,6 +46,9 @@ internal sealed class EditorPopups
     public bool ListOpen { get; private set; }
     public bool CardOpen { get; private set; }
     public bool CardIsSignature { get; private set; }
+    /// <summary>Where the signature is beside the line that is being typed, for the editor's summary of what it drew:
+    /// " signature above, 1 line free", " signature under"; empty without one.</summary>
+    public string SignaturePlace { get; private set; } = "";
     /// <summary>The stretch of the text the card is about (the name under the pointer).</summary>
     public (int Start, int Length) CardRange { get; private set; }
     /// <summary>Where in the text the list hangs; where the card does.</summary>
@@ -335,8 +338,11 @@ internal sealed class EditorPopups
 
     /// <summary>Puts what is open where its place in the text is now: `place` says where a character stands in the
     /// editor's area (and how high its line is); `null`: it is out of sight.</summary>
-    public void Place(Func<int, Rect?> place, FrameworkElement area)
+    /// <param name="caret">Where the cursor is: the line that is being typed.</param>
+    public void Place(Func<int, Rect?> place, FrameworkElement area, int caret)
     {
+        SignaturePlace = "";
+        double listTop = double.NaN, listBottom = double.NaN;
         var root = area.XamlRoot;
         if (root == null) return;
         var origin = area.TransformToVisual(null).TransformPoint(new Point(0, 0));
@@ -353,6 +359,7 @@ internal sealed class EditorPopups
                 x = Math.Max(4 - origin.X, Math.Min(x, window.Width - 6 - size.Width - origin.X));
                 listPopup.HorizontalOffset = Math.Round(x);
                 listPopup.VerticalOffset = Math.Round(y);
+                listTop = y; listBottom = y + size.Height;
                 if (!listPopup.IsOpen) listPopup.IsOpen = true;
             }
             else if (listPopup.IsOpen) listPopup.IsOpen = false;
@@ -366,9 +373,20 @@ internal sealed class EditorPopups
                 double x = at.X, y;
                 if (CardIsSignature)
                 {
-                    // Above the line that is being typed; under it only at the very top (and never where the list is).
-                    y = at.Y - 4 - size.Height;
-                    if (origin.Y + y < 4) y = at.Y + at.Height + 4;
+                    // Above the line that is being typed, with the line before it left free: what was written a moment
+                    // ago is what is looked at while the arguments are typed. (The call's name can be lines further
+                    // up: the line is the cursor's.) Under the line where the editor has no room above (the
+                    // card would lie over the commands), and then under the list when that is there.
+                    Rect line = place(caret) ?? at;
+                    if (line.Y < at.Y) line = at;
+                    y = line.Y - line.Height - 4 - size.Height;
+                    if (y < 0 || origin.Y + y < 4)
+                    {
+                        y = line.Y + line.Height + 4;
+                        if (!double.IsNaN(listTop) && y < listBottom && y + size.Height > listTop) y = listBottom + 4;
+                    }
+                    int free = (int)Math.Floor((line.Y - (y + size.Height)) / Math.Max(1, line.Height) + 0.01);
+                    SignaturePlace = y < line.Y ? $" signature above, {free} line{(free == 1 ? "" : "s")} free" : " signature under";
                 }
                 else
                 {

@@ -209,12 +209,16 @@ public final class ParquetPreviewEngine {
         func failure(_ message: String) -> ParquetPreviewError {
             watchdog.fired ? .timedOut(seconds: limits.seconds) : .unreadable(describe(message))
         }
+        /// The limit holds whether or not the watchdog's thread came to run in time: a statement
+        /// that ended after the limit is as late as one that was interrupted.
+        var late: Bool { watchdog.fired || Date().timeIntervalSince(started) >= limits.seconds }
         // 1. The columns: names and types, as data.
         let described: [[String?]]
         switch run("DESCRIBE SELECT * FROM read_parquet(?)", path: link) {
         case .success(let rows): described = rows
         case .failure(let failed): return .failure(failure(failed.message))
         }
+        if late { return .failure(.timedOut(seconds: limits.seconds)) }
         guard !described.isEmpty else { return .failure(.noColumns) }
         let shown = described.prefix(limits.columns)
         let columns = shown.map { row -> ParquetPreviewColumn in
@@ -253,6 +257,7 @@ public final class ParquetPreviewEngine {
             guard let count = read.values.first?.count else { return .failure(failure(failed.message)) }
             rows = (0..<count).map { row in values.indices.map { read[$0].flatMap { row < $0.count ? $0[row] : nil } } }
         }
+        if late { return .failure(.timedOut(seconds: limits.seconds)) }
         for row in rows.indices {
             for column in rows[row].indices {
                 if let text = rows[row][column] { rows[row][column] = PreviewText.oneLine(text, limit: limits.cellCharacters) }

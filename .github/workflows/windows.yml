@@ -290,7 +290,7 @@ jobs:
         if: ${{ !(matrix.arch == 'amd64' || runner.arch == 'ARM64') }}
         shell: bash
         run: |
-          WHY="DUX for ARM64 was built on an x64 runner: it is built, and its tests did NOT run."
+          WHY="dux for ARM64 was built on an x64 runner: it is built, and its tests did NOT run."
           echo "::warning::$WHY"
           echo "$WHY" >> "$GITHUB_STEP_SUMMARY"
       # When the tests did not end well: which test process crashed and where, which did not
@@ -683,7 +683,7 @@ jobs:
         shell: powershell
         run: |
           # (The ones named by their version. Their copies under the fixed names are made anew from the signed ones.)
-          $files = @(Get-ChildItem -Path build\windows\dist\DUX-*-windows-*.msi | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path build\windows\dist\dux-*-windows-*.msi | ForEach-Object { $_.FullName })
           $files | ForEach-Object { Write-Host $_ }
           if ($files.Count -ne 2) { Write-Host "::error::Expected two installers (x64 and arm64), found $($files.Count)."; exit 1 }
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "files=$($files -join ',')`n")
@@ -726,7 +726,7 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           $feed = Get-Content -Raw -Encoding UTF8 -LiteralPath build\windows\dist\dux-update-windows.json | ConvertFrom-Json
-          $lines = @("### DUX $($feed.app_version) for Windows (build $($feed.build))$(if ($env:MODE -ne 'release') { ', snapshot: not a release' })", '',
+          $lines = @("### dux $($feed.app_version) for Windows (build $($feed.build))$(if ($env:MODE -ne 'release') { ', snapshot: not a release' })", '',
                      "commit ``$($env:COMMIT)``", '', '| file | bytes | sha256 | signed by |', '|---|---:|---|---|')
           foreach ($arch in @('x64', 'arm64')) {
             $installer = $feed.installers.$arch
@@ -741,7 +741,7 @@ jobs:
         with:
           name: dux-windows-${{ needs.plan.outputs.mode }}-${{ needs.plan.outputs.version }}
           path: |
-            build/windows/dist/DUX-*.msi
+            build/windows/dist/dux-*.msi
             build/windows/dist/dux-update-windows.json
           if-no-files-found: error
           compression-level: 0

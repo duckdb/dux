@@ -3,9 +3,11 @@
 # Two checks. The first stays inside a folder and needs nobody; the second is the real thing on
 # the screen.
 #
-#   release/test-update-local.sh files <old DuckDB.app>  the step from a copy that is installed as
-#                                                        DuckDB.app (the bundle's name up to 0.1.13)
-#                                                        to build/DUX.app, on files only: see below
+#   release/test-update-local.sh files <old app>         the step from a copy that is installed under
+#                                                        an earlier file name (DuckDB.app, the bundle's
+#                                                        name up to 0.1.13, or the former name DUX.app,
+#                                                        0.1.14 to 0.3.0) to build/dux.app, on files
+#                                                        only: see below
 #   release/test-update-local.sh prepare [--automatic]   make dist/update-test/ (old app, feed)
 #   release/test-update-local.sh run                     serve the feed and open the old app: a
 #                                                        window with DuckDB appears and the app
@@ -17,7 +19,10 @@
 #   release/test-update-local.sh clean                   remove dist/update-test/
 #
 # ---- files -------------------------------------------------------------------------------
-# What happens to an installed DuckDB.app when the update holds DUX.app, checked without opening
+# What happens to a copy installed under an earlier file name when the update holds dux.app (the
+# lines below say DuckDB.app; a copy of the former name DUX.app goes the same way, and there the
+# new name differs from the old one only in capitals, which a Mac's volume usually takes for one
+# name: the check says which kind of volume it ran on), checked without opening
 # an app on the screen and without anything outside one folder (UPDATE_TEST_WORK, default
 # dist/update-test-files): the home directory of every program that is run ($HOME and
 # CFFIXED_USER_HOME), the Applications folder the old app is installed in (<home>/Applications),
@@ -25,11 +30,11 @@
 # with the release's update key: both copies are signed ad hoc, and the archive with a key made
 # for this run (release/make-test-key.swift), whose public half both copies are given.
 #
-#   1. <old DuckDB.app> (a build of the last version released under that name; the bundle must be
-#      called DuckDB.app) is copied to <home>/Applications/DuckDB.app.
+#   1. <old app> (a build of the last version released under that name; the bundle must be
+#      called as it was installed) is copied to <home>/Applications under that name.
 #   2. It leaves the state of somebody who has used it for a while in that home: windows, tabs,
 #      results, a conversation, models, settings (`--session-check upgrade-build`, UpgradeCheck.swift).
-#   3. build/DUX.app, which must have a higher build, is made into the update archive as a release
+#   3. build/dux.app, which must have a higher build, is made into the update archive as a release
 #      makes it, signed, and put in a feed (make-manifest.sh, make-appcast.py). The feed must offer
 #      it to the old build (sparkle-compare.swift) and the signature must match the key the old
 #      copy carries (verify-ed-signature.swift).
@@ -40,12 +45,12 @@
 #      extension's.
 #   5. The installed copy gives itself its name (`DuckDB --take-new-name`, what an ordinary launch
 #      from an Applications folder does first; Startup.swift, FormerName). Then again: one
-#      bundle, DUX.app, the same code as build/DUX.app, signatures valid.
-#   6. DUX.app reads what the old copy left and says every fact that differs (`upgrade-verify`).
+#      bundle, dux.app, the same code as build/dux.app, signatures valid.
+#   6. dux.app reads what the old copy left and says every fact that differs (`upgrade-verify`).
 #
 # What this check cannot show, and `run` below can: the download, Sparkle's window, its
 # installer as a launchd job, and the two relaunches (Sparkle's of DuckDB.app, the app's own of
-# DUX.app). Sparkle's installer does not get the app's environment: it works in the account's
+# dux.app). Sparkle's installer does not get the app's environment: it works in the account's
 # ~/Library/Caches, and an app on the screen keeps its preferences in the account's, whatever
 # HOME says. That is why they are not part of a check that must stay in its folder.
 #
@@ -56,9 +61,9 @@
 #
 # Needs a finished release (or dry run) in dist/ and the app it was made from in build/.
 #
-# The old app is a copy of build/DUX.app (or of UPDATE_TEST_OLD_APP, a build of an earlier
+# The old app is a copy of build/dux.app (or of UPDATE_TEST_OLD_APP, a build of an earlier
 # version) under the file name DuckDB.app, the bundle's name up to 0.1.13, so that the update
-# is the step from that name to DUX.app. Three things in it are changed, then it is signed again
+# is the step from that name to dux.app. Three things in it are changed, then it is signed again
 # with the release identity (it is not notarized; it never leaves this Mac):
 #   - CFBundleVersion 2.0.1.17 and CFBundleShortVersionString 2.0.1: what the last release
 #     before the app had a version of its own said. Every build number since (18, 19, ...) is
@@ -92,11 +97,13 @@
 # its file name (the app renames itself only in an Applications folder). With
 # UPDATE_TEST_IN_APPLICATIONS=1 it is put in dist/update-test/home/Applications instead, which
 # the app takes for the person's Applications folder: after the update it is opened again by
-# Sparkle as DuckDB.app, renames itself to DUX.app and opens once more. `run` says at its end
+# Sparkle as DuckDB.app, renames itself to dux.app and opens once more. `run` says at its end
 # which bundles are there.
 #
 # Environment: UPDATE_TEST_PORT (default 8123), UPDATE_TEST_WAIT (seconds to wait for the app
-# to quit, default 180), UPDATE_TEST_QUIT_AFTER, UPDATE_TEST_OLD_APP, UPDATE_TEST_IN_APPLICATIONS.
+# to quit, default 180), UPDATE_TEST_QUIT_AFTER, UPDATE_TEST_OLD_APP, UPDATE_TEST_IN_APPLICATIONS,
+# UPDATE_TEST_OLD_NAME (the old copy's file name, default DuckDB.app; the name in capitals of
+# 0.1.14 to 0.3.0 for the step that changes only how the name is written).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -104,8 +111,9 @@ ROOT="$(cd "$HERE/.." && pwd)"
 PORT="${UPDATE_TEST_PORT:-8123}"
 WORK="$ROOT/dist/update-test"
 if [ "${UPDATE_TEST_IN_APPLICATIONS:-0}" = "1" ]; then INSTALLED="$WORK/home/Applications"; else INSTALLED="$WORK/old"; fi
-OLD="$INSTALLED/DuckDB.app"
-NEW_APP="$ROOT/build/DUX.app"
+# (UPDATE_TEST_OLD_NAME: the file name of the old copy of `prepare` and `run`, when it is not DuckDB.app.)
+OLD="$INSTALLED/${UPDATE_TEST_OLD_NAME:-DuckDB.app}"
+NEW_APP="$ROOT/build/dux.app"
 SERVE="$WORK/serve"
 fail() { echo "error: $*" >&2; exit 1; }
 plist() { /usr/libexec/PlistBuddy -c "$1" "$OLD/Contents/Info.plist"; }
@@ -113,9 +121,15 @@ plist() { /usr/libexec/PlistBuddy -c "$1" "$OLD/Contents/Info.plist"; }
 case "${1:-}" in
   files)
     GIVEN="${2:-}"
-    [ -n "$GIVEN" ] && [ -d "$GIVEN" ] || fail "usage: test-update-local.sh files <old DuckDB.app>"
-    [ "$(basename "$GIVEN")" = "DuckDB.app" ] || fail "the old app must be a bundle called DuckDB.app, the name it was installed under"
-    [ -d "$NEW_APP" ] || fail "build/DUX.app not found: run scripts/build-app.sh first"
+    [ -n "$GIVEN" ] && [ -d "$GIVEN" ] || fail "usage: test-update-local.sh files <old app: DuckDB.app, or DUX.app of 0.1.14 to 0.3.0>"
+    # The name it was installed under, as its folder has it written (a path may write it otherwise).
+    OLD_NAME="$(ls "$(dirname "$GIVEN")" | grep -ix "$(basename "$GIVEN" | sed 's/\./\\./g')" | head -1)"
+    case "$OLD_NAME" in
+      DuckDB.app) ;;
+      DUX.app) ;;          # the former name, 0.1.14 to 0.3.0
+      *) fail "the old app must be a bundle called DuckDB.app or, in capitals, as from 0.1.14 to 0.3.0: the name it was installed under (it is $OLD_NAME)" ;;
+    esac
+    [ -d "$NEW_APP" ] || fail "build/dux.app not found: run scripts/build-app.sh first"
     SETTINGS="$("$HERE/load-env.sh")"          # a refusal of release.env ends the script here
     while IFS= read -r line; do if [ -n "$line" ]; then export "$line"; fi; done <<< "$SETTINGS"
     FEED_NAME="${PUBLIC_FEED_URL##*/}"
@@ -135,9 +149,13 @@ case "${1:-}" in
       [ "$(info "$1/Contents/PlugIns/QuickLook.appex" CFBundleIdentifier)" = "org.duckdb.DuckDB.QuickLook" ] || fail "$1: the Quick Look extension's identifier changed"
     }
     step() { printf '\n==> %s\n' "$*"; }
+    # Whether this volume takes a name in capitals and the same name in small letters for one name.
+    : > "$W/Probe"
+    if [ -e "$W/probe" ]; then VOLUME="capitals and small letters are one name here"; else VOLUME="capitals and small letters are two names here"; fi
+    rm -f "$W/Probe"
 
-    step "1. the old app, installed as DuckDB.app"
-    OLD="$APPS/DuckDB.app"
+    step "1. the old app, installed as $OLD_NAME ($VOLUME)"
+    OLD="$APPS/$OLD_NAME"
     ditto "$GIVEN" "$OLD"
     swift "$HERE/make-test-key.swift" > "$W/key"
     PRIVATE="$(sed -n 1p "$W/key")"; PUBLIC="$(sed -n 2p "$W/key")"
@@ -159,7 +177,7 @@ case "${1:-}" in
     echo "left in $W/state: $(ls "$W/state" | tr '\n' ' ')"
 
     step "3. the update: archive, signature, feed"
-    NEW="$W/new/DUX.app"
+    NEW="$W/new/dux.app"
     ditto "$NEW_APP" "$NEW"
     /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $PUBLIC" "$NEW/Contents/Info.plist"
     CODESIGN_IDENTITY=- "$HERE/sign-app.sh" "$NEW" >/dev/null 2>&1 || fail "could not sign the new app"
@@ -169,7 +187,7 @@ case "${1:-}" in
     for key in SUFeedURL; do
       [ "$(info "$NEW" "$key")" = "$(info "$OLD" "$key")" ] || fail "$key of the new app differs from the old one's"
     done
-    ZIP="$W/serve/DUX-$NEW_VERSION-macos.zip"
+    ZIP="$W/serve/dux-$NEW_VERSION-macos.zip"
     ditto -c -k --keepParent "$NEW" "$ZIP"          # as release/sign-and-notarize.sh makes the archive
     SPARKLE_ED_PRIVATE_KEY="$PRIVATE" EXPECTED_PUBLIC_ED_KEY="$PUBLIC" "$HERE/make-manifest.sh" "$NEW" "$ZIP" "$W/manifest-macos.json"
     /usr/bin/python3 -I "$HERE/make-appcast.py" --allow-local --download-url-template "http://127.0.0.1:$PORT/{file}" \
@@ -190,8 +208,8 @@ case "${1:-}" in
     ditto -x -k "$ZIP" "$W/update"          # as Sparkle unpacks a zip (Autoupdate/SUPipedUnarchiver.m)
     echo "in the archive: $(ls "$W/update" | tr '\n' ' ')"
     "$W/bin/sparkle-installer" "$OLD" "$W/update"
-    [ "$(bundles)" = "DuckDB.app" ] || fail "after the installation the Applications folder holds: $(bundles)"
-    [ "$(info "$OLD" CFBundleVersion)" = "$NEW_BUILD" ] && [ "$(info "$OLD" CFBundleName)" = "DUX" ] || fail "what is installed is not the new app"
+    [ "$(bundles)" = "$OLD_NAME" ] || fail "after the installation the Applications folder holds: $(bundles)"
+    [ "$(info "$OLD" CFBundleVersion)" = "$NEW_BUILD" ] && [ "$(info "$OLD" CFBundleName)" = "dux" ] || fail "what is installed is not the new app"
     [ -n "$(cdhash "$OLD")" ] && [ "$(cdhash "$OLD")" = "$(cdhash "$NEW")" ] || fail "what is installed is not the code of the update"
     signed "$OLD"
     INSTALLED_HASH="$(cdhash "$OLD")"
@@ -200,8 +218,8 @@ case "${1:-}" in
     step "5. the app gives itself its name"
     SAID="$("$OLD/Contents/MacOS/DuckDB" --take-new-name)"
     echo "$SAID"
-    [ "$(bundles)" = "DUX.app" ] || fail "after the rename the Applications folder holds: $(bundles)"
-    DUX="$APPS/DUX.app"
+    [ "$(bundles)" = "dux.app" ] || fail "after the rename the Applications folder holds: $(bundles)"
+    DUX="$APPS/dux.app"
     signed "$DUX"
     [ "$(cdhash "$DUX")" = "$INSTALLED_HASH" ] || fail "the renamed bundle is not the code that was installed"
     [ "$(info "$DUX" CFBundleVersion)" = "$NEW_BUILD" ] || fail "the renamed bundle is not the new build"
@@ -223,7 +241,7 @@ case "${1:-}" in
       done
     done
     echo
-    echo "update-test files: ok. DuckDB.app $OLD_VERSION (build $OLD_BUILD) -> DUX.app $NEW_VERSION (build $NEW_BUILD): one bundle, renamed, state read. Not checked here: the download, Sparkle's window and launchd installer, the relaunches (see the head of this script)."
+    echo "update-test files: ok. $OLD_NAME $OLD_VERSION (build $OLD_BUILD) -> dux.app $NEW_VERSION (build $NEW_BUILD): one bundle, renamed, state read ($VOLUME). Not checked here: the download, Sparkle's window and launchd installer, the relaunches (see the head of this script)."
     ;;
   prepare)
     AUTOMATIC=0
@@ -267,7 +285,7 @@ case "${1:-}" in
     [ -d "$OLD" ] || fail "run 'test-update-local.sh prepare' first"
     BEFORE="$(plist 'Print :CFBundleVersion')"
     # A run started before the bundle was renamed must not find the path gone under its feet.
-    [ "${UPDATE_TEST_IN_APPLICATIONS:-0}" != "1" ] || [ ! -e "$INSTALLED/DUX.app" ] || fail "$INSTALLED/DUX.app is there already: prepare again"
+    [ "${UPDATE_TEST_IN_APPLICATIONS:-0}" != "1" ] || [ ! -e "$INSTALLED/dux.app" ] || fail "$INSTALLED/dux.app is there already: prepare again"
     # Only this Mac can reach the server (127.0.0.1), and it serves only the two public files.
     /usr/bin/python3 -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$SERVE" > "$WORK/server.log" 2>&1 &
     SERVER=$!
@@ -279,7 +297,7 @@ case "${1:-}" in
     # A home of its own: DuckDB's history, the login shell's startup files and "when was the
     # last check" start empty and stay out of the real home directory.
     mkdir -p "$WORK/home/Library/Application Support"
-    # (The bundle may be DUX.app by the end; the executable in it is called DuckDB either way.)
+    # (The bundle may be dux.app by the end; the executable in it is called DuckDB either way.)
     running() { pgrep -f "$INSTALLED/[A-Za-z]*\.app/Contents/MacOS/DuckDB" >/dev/null; }
     if [ "${2:-}" = "--from-shell" ]; then
       echo "running $OLD/Contents/Helpers/bin/duckdb --version in a pseudo-terminal (build $BEFORE) ..."

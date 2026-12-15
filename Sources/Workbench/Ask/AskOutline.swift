@@ -1,4 +1,4 @@
-// A conversation as a window shows it that is not made of the Mac's views (DUX for Windows): the same things in
+// A conversation as a window shows it that is not made of the Mac's views (dux for Windows): the same things in
 // the same order with the same words, as plain values that go through the core's interface as JSON. The rules
 // are the ones of the Mac's views (Sources/DuckDB/Ask): what the start page offers, when the query log is open,
 // which statement stands unfolded over its result, when "Chart", "Columns" and "Run Again" are offered, what a

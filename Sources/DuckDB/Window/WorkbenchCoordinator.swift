@@ -97,7 +97,7 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
             return made
         } catch {
             engineFailure = (error as? EngineError)?.description ?? error.localizedDescription
-            NSLog("DUX: the engine of the database windows did not start: %@", engineFailure ?? "")
+            NSLog("dux: the engine of the database windows did not start: %@", engineFailure ?? "")
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The database windows are not available"

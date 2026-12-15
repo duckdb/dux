@@ -44,7 +44,7 @@ extension CoreTests {
         try await Fixture.wait("the database to open") { (core.state()["phase"] as? String) == "open" }
         _ = core.call(["cmd": "switchMode", "to": "sql"])
         var menu = core.call(["cmd": "menu"])
-        #expect((menu["menus"] as? [[String: Any]])?.map { $0["title"] as? String } == ["DUX", "File", "Edit", "Query", "View", "DuckDB", "Help"])
+        #expect((menu["menus"] as? [[String: Any]])?.map { $0["title"] as? String } == ["dux", "File", "Edit", "Query", "View", "DuckDB", "Help"])
         #expect((menu["checked"] as? [String])?.contains("view.editor") == true)
         #expect((menu["titles"] as? [String: String])?["file.newTab"] == "New Query Tab" && (menu["titles"] as? [String: String])?["duckdb.version"] == "DuckDB " + (core.engine.libraryVersion.hasPrefix("v") ? String(core.engine.libraryVersion.dropFirst()) : core.engine.libraryVersion))
         #expect((menu["disabled"] as? [String])?.contains("query.run") == false)
@@ -101,7 +101,7 @@ extension CoreTests {
         for (name, value) in WindowsHelp.figures(home: core.home, environment: core.environment, duckdb: core.engine.libraryVersion) { #expect(!value.isEmpty, "\(name) is empty") }
         #expect(WindowsHelp.figures(home: "C:\\Users\\someone", environment: ["LOCALAPPDATA": "C:\\Users\\someone\\AppData\\Local"], duckdb: "2.0.1")["model.folder"] == "%LOCALAPPDATA%\\DuckDB\\Models")
         let help = core.call(["cmd": "help", "topic": "privacy"])
-        #expect((help["topics"] as? [[String: Any]])?.count == HelpTopic.allCases.count && help["title"] as? String == "DUX Help")
+        #expect((help["topics"] as? [[String: Any]])?.count == HelpTopic.allCases.count && help["title"] as? String == "dux Help")
         #expect((help["page"] as? [String: Any])?["title"] as? String == "Privacy and security")
         // A place: the page and the piece of its heading.
         let place = core.call(["cmd": "help", "link": "help:settings#data"])
@@ -119,7 +119,7 @@ extension CoreTests {
     @Test func aboutTheModelsAndTheQuestionBeforeClosing() async throws {
         let core = try Fixture.started()
         let about = core.call(["cmd": "about"])
-        #expect(about["name"] as? String == "DUX" && (about["version"] as? String)?.contains("9.8.7") == true)
+        #expect(about["name"] as? String == "dux" && (about["version"] as? String)?.contains("9.8.7") == true)
         #expect((about["credits"] as? String)?.contains("With DuckDB") == true && (about["parts"] as? [[String: Any]])?.count == AboutOutline.windowsParts.count)
         // The list of models: the shared one, in this computer's words; or why there is none.
         let models = core.call(["cmd": "models"])

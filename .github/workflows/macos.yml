@@ -370,7 +370,7 @@ jobs:
           /usr/bin/python3 -I - dist/release-macos.json >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           s = json.load(open(sys.argv[1], encoding="utf-8"))
-          print("### DUX %s (build %s), DuckDB %s inside%s\n" % (s["version"], s["build"], (s.get("duckdb") or {}).get("duckdbVersion", "?"), ", snapshot: not a release" if s.get("snapshot") else ""))
+          print("### dux %s (build %s), DuckDB %s inside%s\n" % (s["version"], s["build"], (s.get("duckdb") or {}).get("duckdbVersion", "?"), ", snapshot: not a release" if s.get("snapshot") else ""))
           print("commit `%s`\n" % s["commit"])
           print("| file | bytes | sha256 |\n|---|---:|---|")
           for f in s["files"]:
@@ -386,9 +386,10 @@ jobs:
         with:
           name: dux-macos-${{ steps.what.outputs.mode }}-${{ steps.what.outputs.version }}
           path: |
-            dist/DUX-*.dmg
-            dist/DUX.dmg
-            dist/DUX-*-macos.zip
+            dist/dux-*.dmg
+            dist/dux.dmg
+            dist/former-name/DUX.dmg
+            dist/dux-*-macos.zip
             dist/appcast-macos.xml
             dist/manifest-macos.json
             dist/release-macos.json

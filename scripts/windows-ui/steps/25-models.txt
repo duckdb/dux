@@ -78,7 +78,7 @@ shot models-imported-light
 # The "?" closes the list and opens the help at the part about the model.
 focus Models.Help
 key Enter
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 wait Help.Title 5 ^The local model$
 key Escape
 gone Page.Title

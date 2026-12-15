@@ -43,7 +43,8 @@ f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93  https://raw.gi
 # The world map of the geometry panel (scripts/build-map-data.sh): seven themes of the Natural
 # Earth 1:10m vector data, public domain (ThirdParty/natural-earth/NOTICE.md). The host serves
 # the current edition under these names: when an archive is republished its sum changes, and
-# the pin here and in the script is moved together with the versions in the notice.
+# the pin here and in the script is moved together with the versions in the notice (and with
+# MAP_SUM in the script, the sum of the file that is made of them, on the Mac and on Windows).
 ce1ac7036499a0edd641fbc093cd209a98f96a49d2eca8480aaacad35138a7f6  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip
 efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip
 86acd56ce6c0e47f5fa79725591533b5766f26d6ed1437b086f2b8d4028fe456  https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces_lines.zip

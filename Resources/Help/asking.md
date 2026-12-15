@@ -36,7 +36,7 @@ Conversations come back when you open the app again, with their answers ([Settin
 
 ## Asking while it is working {#queue}
 
-You do not have to wait. What you send while an answer is being written is listed over the field under {{ui:Next, when DUX is ready}}, and is asked as one question when the answer is finished. The x beside an item takes it out.
+You do not have to wait. What you send while an answer is being written is listed over the field under {{ui:Next, when dux is ready}}, and is asked as one question when the answer is finished. The x beside an item takes it out.
 
 If you cancel the answer, the list is kept but not sent: it then says {{ui:Not sent}} and has a {{ui:Send}} button.
 
@@ -44,7 +44,7 @@ If you cancel the answer, the list is kept but not sent: it then says {{ui:Not s
 
 The model only reads. DuckDB runs every statement the model writes in a way that cannot change anything.
 
-When you ask for a change (a new table, an update, writing a file), the model writes the statement and the app shows it in a box that says {{says:DUX proposes a change. Nothing has been run.}} Read it. {{ui:Run This}} runs it; {{ui:Dismiss}} does not. Nothing changes until you press {{ui:Run This}}, and Return does not press it for you.
+When you ask for a change (a new table, an update, writing a file), the model writes the statement and the app shows it in a box that says {{says:dux proposes a change. Nothing has been run.}} Read it. {{ui:Run This}} runs it; {{ui:Dismiss}} does not. Nothing changes until you press {{ui:Run This}}, and Return does not press it for you.
 
 ## When it stops {#limits}
 

@@ -1,4 +1,4 @@
-// The topics of the built-in help (Help > DUX Help), the places in it, and what in the
+// The topics of the built-in help (Help > dux Help), the places in it, and what in the
 // app has a "?" that opens one. One Markdown file per topic, in `Resources/Help/<id>.md`,
 // in the bundle: the help describes the version it came with, works offline and before
 // anything is set up, and fetches nothing. No views (Sources/DuckDB/Help has them).

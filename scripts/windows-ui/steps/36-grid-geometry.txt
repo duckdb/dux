@@ -1,0 +1,69 @@
+# Geometries in the grid: a small drawing and what it is in the cell; a click on it, or Space, opens the map
+# under the row, drawn by the app from its own world map; the map is zoomed, moved, made higher, opened in a
+# window of its own; and the geometries of the selected cells are shown on one map.
+size 1200 800
+mode SQL
+set Sql.Editor SELECT * FROM (VALUES (1, 'Amsterdam', 'POINT (4.9 52.37)'::GEOMETRY), (2, 'A line', 'LINESTRING (2.35 48.86, 4.9 52.37, 13.4 52.52)'::GEOMETRY), (3, 'Iberia', 'POLYGON ((-9.5 36, 3.3 36, 3.3 43.8, -9.5 43.8, -9.5 36), (-4 39, -3 39, -3 40, -4 40, -4 39))'::GEOMETRY), (4, 'Nothing', NULL)) t(id, name, geom);
+click Sql.Run
+wait Sql.Status 30 ^Run · 4 rows · 3 columns
+wait Sql.Grid.Cell.0.2 10 ^Point
+wait Sql.Grid.Cell.2.2 5 ^Polygon
+shot grid-geometry-cells-light
+# With the keys: Space on a geometry's cell opens its map under the row, and closes it again.
+clickat Sql.Grid.Cell.0.1
+key Right
+key Space
+wait Sql.Grid.State 10 maps=r1:240
+key Space
+wait Sql.Grid.State 10 maps= focused
+# A click on the drawing does the same.
+clickat Sql.Grid.Fold.0.2
+wait Sql.Grid.State 10 maps=r1:240
+wait Sql.Grid.MapPanel.0 20 .+
+enabled Sql.Grid.MapPanel.0.ZoomIn yes
+enabled Sql.Grid.MapPanel.0.OpenInWindow yes
+sleep 1500
+shot grid-geometry-map-light
+theme dark
+sleep 1500
+shot grid-geometry-map-dark
+theme light
+# Its buttons, with real clicks; a drag moves it.
+clickat Sql.Grid.MapPanel.0.ZoomOut
+clickat Sql.Grid.MapPanel.0.ZoomOut
+dragat Sql.Grid.MapPanel.0 120 30
+clickat Sql.Grid.MapPanel.0.ZoomToFit
+sleep 1200
+# The lower edge of the map, dragged: the map is higher.
+dragat Sql.Grid.MapGrip.0 0 120
+wait Sql.Grid.State 5 maps=r1:(2[6-9]\d|3\d\d)
+sleep 1200
+shot grid-geometry-map-higher-light
+# In a window of its own.
+clickat Sql.Grid.MapPanel.0.OpenInWindow
+window Map: geom, row 1
+enabled Map.Window.ZoomIn yes
+sleep 1200
+shot grid-geometry-window-light
+key Escape
+window
+clickat Sql.Grid.Fold.0.2
+wait Sql.Grid.State 10 maps= focused
+# The selected cells on one map: the menu's command.
+clickat Sql.Grid.Cell.0.2
+key Shift+Down
+key Shift+Down
+wait Sql.Grid.State 5 selection=r1c3:r3c3
+rclickat Sql.Grid.Cell.1.2
+enabled Sql.Grid.Menu.map yes
+screenshot grid-geometry-menu-light
+click Sql.Grid.Menu.map
+window Map: 3 geometries of geom
+sleep 1500
+shot grid-geometry-selected-light
+theme dark
+sleep 1500
+shot grid-geometry-selected-dark
+theme light
+key Escape
+window

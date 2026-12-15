@@ -1,7 +1,7 @@
 // What an editor does beside the text itself, without a view: the list of suggestions, the signature of the
 // call that is being written, what a name is (the card under it), the live preview with its errors, and the
 // statements a preview waits for. It stands beside an `EditorSession` (which has the text): a window whose text
-// control is the system's own (DUX for Windows) tells it what was typed and where the cursor and the pointer
+// control is the system's own (dux for Windows) tells it what was typed and where the cursor and the pointer
 // are, and draws what it says. The rules are the Mac editor's, whose view controller holds them for AppKit's
 // text view; the parts are the same code (`CompletionController`, `LiveQueryController`, `FunctionLookup`,
 // `FunctionSignatures`, `NameLookup`, `PreviewErrorExplanation`).

@@ -1223,6 +1223,15 @@ import DuckDBEngineMock
             tab.text = "ATTACH '\(sales.path)' AS sales; ATTACH '\(archive.path)' AS old; CREATE TABLE old.t (i INTEGER); DETACH old; ATTACH '\(archive.path)' AS old (READ_ONLY); ATTACH ':memory:' AS scratchpad; CREATE TABLE sales.orders AS SELECT 42 AS id; USE sales"
             tab.run(spans(sandbox.engine, tab.text))
             await tab.waitForRun()
+            // (Every statement ran: one that did not says why, instead of leaving it to what follows to be wrong.)
+            #expect(tab.runs.count == 8)
+            for run in tab.runs {
+                switch run.outcome {
+                case .failed(let error): Issue.record("\(run.statement.text) failed: \(error)")
+                case .interrupted, .running: Issue.record("\(run.statement.text) did not end: \(run.outcome)")
+                default: break
+                }
+            }
             await tab.waitForCurrent()
             await model.waitForCatalog()
             #expect(tab.current?.database == "sales")

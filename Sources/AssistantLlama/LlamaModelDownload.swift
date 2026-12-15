@@ -7,7 +7,7 @@
 // of a Hugging Face repository) and the redirect it answers with (to its storage), when the
 // person presses Download, and again when a download is resumed. Nothing else: no
 // telemetry, no account, no token. The session is ephemeral and keeps no cookies, no cache
-// and no credentials; the request says "DUX.app/<version>" and nothing about the Mac or
+// and no credentials; the request says "dux.app/<version>" and nothing about the Mac or
 // the person.
 //
 // The partial file is the whole state of a download. Bytes are only ever appended to it,
@@ -41,6 +41,7 @@
 // so that the tests of the download run against it (docs/DEVELOPING.md, "The shared code on Windows").
 import Assistant
 import Foundation
+import SystemLoad
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -89,7 +90,7 @@ public struct LlamaDownloadSettings: Sendable {
         #endif
     }
 
-    /// "DUX.app/0.1.0": the app and its own version (not the version of the DuckDB inside,
+    /// "dux.app/0.1.0": the app and its own version (not the version of the DuckDB inside,
     /// whose own requests say "duckdb/<its version>" and, behind it, "dux/<the app's version>":
     /// `UserAgent` in Sources/ClientIdentity).
     public static var userAgent: String {
@@ -455,6 +456,8 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         hasher.update(data: data)
         received += Int64(data.count)
+        // (For the load indicator: the app's own count of what it brought over the network.)
+        TransferCounter.shared.add(received: data.count)
         report(.downloading(received: received, total: total, isPaused: false), false)
     }
 

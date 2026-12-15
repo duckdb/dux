@@ -1,4 +1,4 @@
-// The built-in help (Help > DUX Help) held against the app, so that it cannot drift from
+// The built-in help (Help > dux Help) held against the app, so that it cannot drift from
 // it: every command it names is in the menu bar the app builds, with the key it says; every
 // button, line of Settings and sentence it quotes is in the app's code under that name;
 // every figure comes from the constant the app uses; and the pages are drawn by the real
@@ -100,10 +100,10 @@ private enum TheApp {
             #expect(document.title == topic.title)
         }
         // The help is in the Help menu, with the key the system gives a help: ⌘?.
-        #expect(TheApp.menu.item("Help > DUX Help")?.keys == "⌘?")
-        #expect(TheApp.menu.items.first?.path == ["DUX", "About DUX"])
+        #expect(TheApp.menu.item("Help > dux Help")?.keys == "⌘?")
+        #expect(TheApp.menu.items.first?.path == ["dux", "About dux"])
         // The menu about DuckDB itself goes by the name VoiceOver reads.
-        #expect(TheApp.menu.item("DuckDB > Extensions…")?.keys == "⇧⌘E" && TheApp.menu.item("DUX > Settings…")?.keys == "⌘,")
+        #expect(TheApp.menu.item("DuckDB > Extensions…")?.keys == "⇧⌘E" && TheApp.menu.item("dux > Settings…")?.keys == "⌘,")
         #expect(TheApp.menu.item("Query > Run")?.keys == "⌘↩" && TheApp.menu.item("Query > Show Older Result")?.keys == "⌥⌘←" && TheApp.menu.item("Query > Show Next Query Tab")?.keys == "⌃⇥")
         // A command that is there for a second key only is listed once; one that is only a key is listed with it.
         #expect(TheApp.menu.items.filter { $0.path == ["View", "Bigger"] }.count == 1 && TheApp.menu.item("File > Save Database…")?.keys == "⌘S")
@@ -297,7 +297,7 @@ private enum TheApp {
             guard let keys = item.keys else { continue }
             #expect(shortcuts.contains(item.path.dropFirst().joined(separator: " > ") + "  " + keys), "\(item.written) (\(keys)) is not on the shortcuts page")
         }
-        #expect(shortcuts.contains("The Query menu") && shortcuts.contains("DUX Help  ⌘?"))
+        #expect(shortcuts.contains("The Query menu") && shortcuts.contains("dux Help  ⌘?"))
         // A place of the help opens at its heading; a web address goes to the browser and nowhere else.
         view.open(HelpLink(.privacy, "stored"))
         #expect(view.topic == .privacy && view.page.enclosingScrollView?.contentView.bounds.minY ?? 0 > 200)

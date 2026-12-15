@@ -28,9 +28,9 @@
     <AssemblyVersion>$(Version).$(DUX_BUILD)</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
     <ApplicationIcon>Assets\DUX.ico</ApplicationIcon>
-    <Product>DUX</Product>
+    <Product>dux</Product>
     <Company>DuckDB</Company>
-    <AssemblyTitle>DUX</AssemblyTitle>
+    <AssemblyTitle>dux</AssemblyTitle>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />

@@ -1,4 +1,4 @@
-// About DUX: the app's name and what it stands for, its version, the DuckDB inside, and whose work is in it,
+// About dux: the app's name and what it stands for, its version, the DuckDB inside, and whose work is in it,
 // each with its licence (the files are beside the program, in Licenses). The words are the core's (Workbench's
 // AboutOutline, which also has the Mac's).
 using System;

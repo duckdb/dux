@@ -2,9 +2,9 @@
 size 780 560
 mode SQL
 clickat App.More
-clickat Menu.DUX
+clickat Menu.dux
 clickat Update.Check
-wait Update.Problem 30 signature is not from DUX's key
+wait Update.Problem 30 signature is not from dux's key
 size 1200 800
 shot update-wrong-key
 theme dark

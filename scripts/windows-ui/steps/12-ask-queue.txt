@@ -11,7 +11,7 @@ wait Ask.Stop 10 Stop
 wait Ask.Progress 5 Thinking
 type What is the revenue per city?
 key Enter
-wait Ask.Queue.Title 5 ^Next, when DUX is ready$
+wait Ask.Queue.Title 5 ^Next, when dux is ready$
 type And by month?
 key Enter
 count Ask.Queue.Remove. 2

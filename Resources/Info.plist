@@ -4,7 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
-	<!-- The app is DUX ("DuckDB User eXperience"): that is its name wherever one is shown. Its
+	<!-- The app is dux ("DuckDB User eXperience"): that is its name wherever one is shown (in
+	     capitals from 0.1.14 to 0.3.0). Its
 	     executable and its identifier are what they were when the bundle was DuckDB.app (up to
 	     0.1.13): the preferences, the permissions and the update feed of installed copies hang
 	     on the identifier, and scripts and the `duckdb` on the shell PATH on the executable. -->
@@ -17,9 +18,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>DUX</string>
+	<string>dux</string>
 	<key>CFBundleDisplayName</key>
-	<string>DUX</string>
+	<string>dux</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<!-- Placeholders. scripts/build-app.sh stamps both from release/release.env

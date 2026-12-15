@@ -1,0 +1,93 @@
+# The earlier results of a tab: every run leaves a card in the strip over the result; a click on a card shows
+# its result again, the keys of the Query menu step through them, Escape goes back to the latest; a card's menu
+# pins it, copies or inserts its SQL, runs it again or removes it; a narrow strip has a list for the rest.
+size 1200 800
+mode SQL
+absent Sql.Results.Latest
+set Sql.Editor SELECT i AS id, 'duck ' || i AS name FROM range(1, 4) t(i);
+click Sql.Run
+wait Sql.Status 30 ^Run · 3 rows
+wait Sql.Results.Latest 5 ^Latest result, shown$
+count Sql.Results.Card. 1
+set Sql.Editor SELECT i * 2 AS twice FROM range(10) t(i);
+click Sql.Run
+wait Sql.Status 30 ^Run · 10 rows
+set Sql.Editor SELECT nope FROM nowhere;
+click Sql.Run
+wait Sql.Results.Card.0 30 error
+count Sql.Results.Card. 3
+wait Sql.Results.Card.1 5 10 rows, \d\d:\d\d$
+# A click on the oldest card: its rows again, and the status says of when they are.
+clickat Sql.Results.Card.2
+wait Sql.Grid.State 10 rows=3
+wait Sql.Status 5 Result from \d\d:\d\d · 2 results ago
+wait Sql.Results.Card.2 5 , shown$
+wait Sql.Grid.Cell.0.1 5 ^duck 1$
+shot results-kept-light
+theme dark
+shot results-kept-dark
+theme light
+# The keys: a newer one, the latest, an older one.
+key Alt+Right
+wait Sql.Grid.State 5 rows=10
+wait Sql.Results.Card.1 5 , shown$
+key Alt+Home
+wait Sql.Results.Latest 5 , shown$
+key Alt+Left
+wait Sql.Results.Card.0 5 , shown$
+key Alt+Left
+wait Sql.Grid.State 5 rows=10
+# Escape in the grid: the selection goes first, then the earlier result.
+clickat Sql.Grid.Cell.0.0
+wait Sql.Grid.State 5 selection=r1c1:r1c1
+key Escape
+key Escape
+wait Sql.Results.Latest 5 , shown$
+# A card's menu: a pin, the SQL to the clipboard and into the editor, and the statement run again.
+rclickat Sql.Results.Card.1
+enabled Sql.Results.Menu.rerun yes
+enabled Sql.Results.Menu.remove yes
+screenshot results-menu-light
+click Sql.Results.Menu.togglePin
+wait Sql.Results.Card.1 5 , pinned
+rclickat Sql.Results.Card.1
+click Sql.Results.Menu.copySQL
+clipboard 5 ^SELECT\s+i \* 2 AS twice
+# (Into the editor where the cursor is: at the end of its text, on a line of its own.)
+clickat Sql.Editor
+key Ctrl+End
+rclickat Sql.Results.Card.2
+click Sql.Results.Menu.insertSQL
+wait Sql.Editor 5 nowhere;\s+SELECT\s+i AS id,
+rclickat Sql.Results.Card.1
+click Sql.Results.Menu.rerun
+wait Sql.Status 30 ^Run · 10 rows
+count Sql.Results.Card. 4
+wait Sql.Results.Card.2 5 , pinned
+# The list of all, at the strip's end: a line for each; the one chosen is shown.
+click Sql.Results.List
+wait Sql.Results.Line.3 5 SELECT
+wait Sql.Results.Clear 5 ^Clear Results$
+screenshot results-list-light
+click Sql.Results.Line.3
+wait Sql.Grid.State 10 rows=3
+wait Sql.Results.Card.3 5 , shown$
+# A narrow window: the cards that fit, the number of the others on the button; the one shown keeps its card.
+size 500 700
+wait Sql.Results.List 5 \d (has|have) no card here
+enabled Sql.Results.Card.3 yes
+inside Sql.Results.List
+shot results-narrow-light
+size 1200 800
+count Sql.Results.Card. 4
+# Removing one, and clearing: what is pinned stays, until all are cleared.
+rclickat Sql.Results.Card.0
+click Sql.Results.Menu.remove
+count Sql.Results.Card. 3
+click Sql.Results.List
+click Sql.Results.Clear
+count Sql.Results.Card. 1
+wait Sql.Results.Card.0 5 , pinned
+click Sql.Results.List
+click Sql.Results.ClearAll
+gone Sql.Results.Latest

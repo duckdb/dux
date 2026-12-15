@@ -7,6 +7,7 @@ import Assistant
 import AssistantLlama
 import DuckDBEngine
 import Foundation
+import SystemLoad
 import TerminalKit
 import Workbench
 
@@ -59,6 +60,7 @@ enum HelpFacts {
         let support = environment.supportDirectory
         let budget = WorkbenchSettings.defaultPreviewTimeBudget
         let kept = WorkbenchSettings.defaultResultCacheMegabytes
+        let load = LoadTuning()
         var values: [String: String] = [
             "app": AppEnvironment.name,
             "version": "version " + AppEnvironment.version,
@@ -85,6 +87,12 @@ enum HelpFacts {
             "text.largest": "32",
             // (The Mac app's limit of cells on one map: its result grid's, which is not part of this program.)
             "map.cells": Words.count(5_000),
+            // The load bars, which this window does not draw: the page's figures are the Mac's.
+            "load.disk-rate": LoadWords.rate(load.diskReferenceRate),
+            "load.network-rate": LoadWords.rate(load.networkReferenceRate),
+            "load.minute": "\(Int((Double(load.historyCapacity) * load.sampleInterval).rounded())) seconds",
+            "load.per-second": Words.count(Int((1 / load.sampleInterval).rounded())),
+            "load.warning": "\(Int((load.warningShare * 100).rounded()))%",
             "folder.support": underHome(support, home: home),
             "folder.caches": underHome(environment.cachesDirectory, home: home),
             "log.quit": underHome(support.appendingPathComponent("Logs/quit.log"), home: home),

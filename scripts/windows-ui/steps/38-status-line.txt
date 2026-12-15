@@ -1,0 +1,42 @@
+# The status line at the foot of the view: what the result is, or why the statement is not previewed. Nothing of it
+# is cut at 1024 pixels, where it is one line; at 640 it may take a second line. A statement that is not previewed
+# leaves the rows of the last preview where they are: they are dimmed, and the line says whose rows they are.
+size 1024 768
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+type from '{data}/cities.csv' where population > 500000
+wait Sql.Status 20 ^Preview · 4 rows · 4 columns · [^·]*$
+inside Sql.Status
+height Sql.Status 10 22
+shot status-preview-light
+key Ctrl+A
+type set threads = 2
+wait Sql.Status 20 ^Not previewed: .*Ctrl\+Enter to run  ·  The rows are those of the last preview$
+text Sql.Status
+inside Sql.Status
+height Sql.Status 10 22
+rows Sql.Grid 4
+shot status-not-previewed-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot status-not-previewed-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+size 640 400
+inside Sql.Status
+height Sql.Status 10 40
+inside Sql.Run
+shot status-640-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot status-640-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+size 1024 768
+# A query again: its own rows, and the line says nothing of older ones.
+key Ctrl+A
+type select 42 as answer
+wait Sql.Status 20 ^Preview · 1 row · 1 column · [^·]*$
+rows Sql.Grid 1
+shot status-preview-again-light

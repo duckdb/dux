@@ -65,7 +65,7 @@ enum Surroundings {
 
     // For tests only (docs/DEVELOPING.md, "Testing the questions at launch"):
     //   DUCKDB_APP_SKIP_MOVE_OFFER=1          do not offer the move
-    //   DUCKDB_APP_KEEP_FILE_NAME=1           do not rename a bundle called DuckDB.app to DUX.app
+    //   DUCKDB_APP_KEEP_FILE_NAME=1           do not rename a bundle under an earlier file name to dux.app
     //   DUCKDB_APP_MOVE_DESTINATION=<dir>     move there instead of to an Applications folder
     //   DUCKDB_APP_MOVE_ANSWER=move|notnow    answer the move alert without showing it; only
     //                                         together with DUCKDB_APP_MOVE_DESTINATION
@@ -217,23 +217,23 @@ enum Translocation {
     }
 }
 
-// MARK: - DuckDB.app becomes DUX.app
+// MARK: - DuckDB.app and DUX.app, the former names, become dux.app
 
-/// A copy that was installed as DuckDB.app, the bundle's name up to 0.1.13, and has updated itself is still
-/// called that in the Finder and in the Dock: the update put the new bundle where the old one was
-/// (`InstallLocation.renameTarget` says why). At its first ordinary launch such a copy renames its bundle to
-/// DUX.app, where it is, and starts again from there. Nothing is asked: nothing is replaced, nothing moves to
-/// another folder, and what the system keeps for the app (preferences, permissions, the Dock's and the login
-/// items' references) is kept by its identifier or follows the file. When the rename cannot be (a DUX.app is
-/// already there, the folder is not the person's to write to, another copy runs from the bundle) the app runs
-/// on under the old file name and tries again at the next launch.
+/// A copy that was installed as DuckDB.app (the bundle's name up to 0.1.13) or under the former name DUX.app
+/// (0.1.14 to 0.3.0) and has updated itself is still called that in the Finder: the update put the new bundle
+/// where the old one was (`InstallLocation.renameTarget` says why). At its first ordinary launch such a copy
+/// renames its bundle to dux.app, where it is, and starts again from there. Nothing is asked: nothing is
+/// replaced, nothing moves to another folder, and what the system keeps for the app (preferences, permissions,
+/// the Dock's and the login items' references) is kept by its identifier or follows the file. When the rename
+/// cannot be (another dux.app is already there, the folder is not the person's to write to, another copy runs
+/// from the bundle) the app runs on under the old file name and tries again at the next launch.
 @MainActor
 enum FormerName {
     /// `DuckDB --take-new-name`: the rename alone, without an application and without starting anything, for
     /// the check of the update (release/test-update-local.sh). Says what it did in one line.
     nonisolated static let argument = "--take-new-name"
     nonisolated static func runFromCommandLine() -> Never {
-        let bundle = Bundle.main.bundleURL
+        let bundle = asTheFolderHasIt(Bundle.main.bundleURL)
         switch InstallLocation.renameTarget(bundlePath: bundle.path, homeDirectory: Surroundings.home,
                                             isTranslocated: InstallLocation.looksTranslocated(bundle.path)) {
         case .failure(let why):
@@ -251,35 +251,42 @@ enum FormerName {
         }
     }
 
+    /// The bundle's address with its name as the folder has it written: the path a process was started under
+    /// may write it otherwise where capitals and small letters are one (dux.app for a bundle of the former name DUX.app).
+    nonisolated static func asTheFolderHasIt(_ bundle: URL) -> URL {
+        guard let name = InstallLocation.nameInFolder(bundle.path), name != bundle.lastPathComponent else { return bundle }
+        return bundle.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+    }
+
     /// Returns true when the bundle was renamed and started under its new name: this instance is on its way out.
     static func finishIfNeeded() -> Bool {
         guard !Surroundings.keepFileName else { return false }
-        let bundle = Bundle.main.bundleURL
-        guard bundle.lastPathComponent == AppIdentity.formerBundleName else { return false }
+        let bundle = asTheFolderHasIt(Bundle.main.bundleURL)
+        guard AppIdentity.formerBundleNames.contains(bundle.lastPathComponent) else { return false }
         let target: URL
         switch InstallLocation.renameTarget(bundlePath: bundle.path, homeDirectory: Surroundings.home,
                                             isTranslocated: Translocation.isTranslocated(bundle)) {
         case .success(let url): target = url
         case .failure(let why):
-            NSLog("DUX: the bundle keeps the file name %@: %@", bundle.lastPathComponent, String(describing: why))
+            NSLog("dux: the bundle keeps the file name %@: %@", bundle.lastPathComponent, String(describing: why))
             return false
         }
         // Another process of this bundle (a second user's, a run that only looks for updates) would lose the
         // files it has not read yet.
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter {
-            $0.processIdentifier != getpid() && $0.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
+            $0.processIdentifier != getpid() && InstallLocation.isSameFile($0.bundleURL?.resolvingSymlinksInPath().path ?? "", bundle.resolvingSymlinksInPath().path)
         }
         guard others.isEmpty else {
-            NSLog("DUX: the bundle keeps the file name %@ for now: another copy is running from it", bundle.lastPathComponent)
+            NSLog("dux: the bundle keeps the file name %@ for now: another copy is running from it", bundle.lastPathComponent)
             return false
         }
         do {
             try InstallLocation.rename(bundle: bundle, to: target)
         } catch {
-            NSLog("DUX: could not rename %@ to %@: %@", bundle.path, target.lastPathComponent, error.localizedDescription)
+            NSLog("dux: could not rename %@ to %@: %@", bundle.path, target.lastPathComponent, error.localizedDescription)
             return false
         }
-        NSLog("DUX: renamed %@ to %@", bundle.path, target.lastPathComponent)
+        NSLog("dux: renamed %@ to %@", bundle.path, target.lastPathComponent)
         // This process has its bundle under a path that is gone: it starts the renamed one and leaves. Should
         // that not start, the name is put back and this run goes on as if nothing had been tried.
         let configuration = NSWorkspace.OpenConfiguration()
@@ -294,9 +301,9 @@ enum FormerName {
         let deadline = Date().addingTimeInterval(20)
         while outcome == nil && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         if case .failure(let error) = outcome {
-            NSLog("DUX: %@ did not start: %@", target.path, error.localizedDescription)
+            NSLog("dux: %@ did not start: %@", target.path, error.localizedDescription)
             if (try? InstallLocation.rename(bundle: target, to: bundle)) != nil {
-                NSLog("DUX: the bundle is %@ again", bundle.lastPathComponent)
+                NSLog("dux: the bundle is %@ again", bundle.lastPathComponent)
                 return false
             }
         }
@@ -306,7 +313,7 @@ enum FormerName {
     }
 }
 
-// MARK: - "Move DUX to the Applications folder?"
+// MARK: - "Move dux to the Applications folder?"
 
 @MainActor
 enum MoveOffer {
@@ -330,33 +337,35 @@ enum MoveOffer {
             ?? [URL(fileURLWithPath: "/Applications", isDirectory: true),
                 URL(fileURLWithPath: Surroundings.home, isDirectory: true).appendingPathComponent("Applications", isDirectory: true)]
         guard let directory = InstallLocation.destinationDirectory(candidates: candidates) else {
-            NSLog("DUX: no Applications folder can be written to; not offering to move")
+            NSLog("dux: no Applications folder can be written to; not offering to move")
             return false
         }
         let destination = directory.appendingPathComponent(bundle.lastPathComponent)
-        // The app under the file name it had up to 0.1.13 (DuckDB.app), when this copy has the new one: it is
-        // the same app, and is replaced like a copy of the same name, or there would be two.
+        // The app under a file name it had before (DuckDB.app up to 0.1.13, then the former name DUX.app), when
+        // this copy has the new one: it is the same app, and is replaced like a copy of the same name, or there
+        // would be two. (Where capitals and small letters are one, a copy of the former name DUX.app is the destination itself.)
         let former = bundle.lastPathComponent == AppIdentity.bundleName
-            ? InstallLocation.formerBundle(in: directory, identifier: Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier) : nil
+            ? InstallLocation.formerBundles(in: directory, identifier: Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier) : []
         var existingVersion: String?
         if FileManager.default.fileExists(atPath: destination.path) {
             existingVersion = Bundle(url: destination)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        } else if let former {
-            existingVersion = Bundle(url: former)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        } else if let first = former.first {
+            existingVersion = Bundle(url: first)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         }
-        let formerOnly = former != nil && !FileManager.default.fileExists(atPath: destination.path)
-        NSLog("DUX: running from %@%@; offering to move to %@", original.path, translocated ? " (translocated)" : "", directory.path)
+        let formerOnly = FileManager.default.fileExists(atPath: destination.path) ? nil : former.first?.lastPathComponent
+        NSLog("dux: running from %@%@; offering to move to %@", original.path, translocated ? " (translocated)" : "", directory.path)
         // A copy that is open from the destination has to quit before it is replaced,
         // and the sessions in its windows end with it: the question says so.
-        let replaced = Set(([destination] + (former.map { [$0] } ?? [])).map { $0.resolvingSymlinksInPath().path })
-        let runningAtDestination = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter {
-            $0.processIdentifier != getpid() && replaced.contains($0.bundleURL?.resolvingSymlinksInPath().path ?? "")
+        let replaced = ([destination] + former).map { $0.resolvingSymlinksInPath().path }
+        let runningAtDestination = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { running in
+            let path = running.bundleURL?.resolvingSymlinksInPath().path ?? ""
+            return running.processIdentifier != getpid() && replaced.contains { $0 == path || InstallLocation.isSameFile($0, path) }
         }
 
         let move: Bool
         if let answer = Surroundings.moveAnswer {
             move = answer == "move"
-            NSLog("DUX: the move was answered by DUCKDB_APP_MOVE_ANSWER: %@", answer)
+            NSLog("dux: the move was answered by DUCKDB_APP_MOVE_ANSWER: %@", answer)
         } else {
             let alert = NSAlert()
             alert.messageText = InstallLocation.moveAlertTitle
@@ -382,7 +391,7 @@ enum MoveOffer {
         do {
             installed = try InstallLocation.install(source: bundle, into: directory)
         } catch {
-            NSLog("DUX: could not move to %@: %@", directory.path, error.localizedDescription)
+            NSLog("dux: could not move to %@: %@", directory.path, error.localizedDescription)
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "\(AppIdentity.name) could not be moved to the Applications folder"
@@ -391,14 +400,15 @@ enum MoveOffer {
             _ = Alerts.run(alert)
             return false
         }
-        NSLog("DUX: installed at %@", installed.path)
-        if let former {
-            // Only now, with the new copy in place: a move that failed has left the old one where it was.
+        NSLog("dux: installed at %@", installed.path)
+        // Only now, with the new copy in place: a move that failed has left the old one where it was. (And never
+        // what is the new copy itself, should the volume take an earlier name for the new one after all.)
+        for earlier in former where !InstallLocation.isSameFile(earlier.path, installed.path) {
             do {
-                try FileManager.default.removeItem(at: former)
-                NSLog("DUX: removed %@, the same app under its earlier name", former.path)
+                try FileManager.default.removeItem(at: earlier)
+                NSLog("dux: removed %@, the same app under its earlier name", earlier.path)
             } catch {
-                NSLog("DUX: could not remove %@: %@", former.path, error.localizedDescription)
+                NSLog("dux: could not remove %@: %@", earlier.path, error.localizedDescription)
             }
         }
 
@@ -411,7 +421,7 @@ enum MoveOffer {
         NSWorkspace.shared.openApplication(at: installed, configuration: configuration) { _, error in
             let problem = error?.localizedDescription
             Task { @MainActor in
-                if let problem { NSLog("DUX: the moved copy did not start: %@", problem) }
+                if let problem { NSLog("dux: the moved copy did not start: %@", problem) }
                 if let imageVolume { eject(imageVolume) }
                 QuitLog.terminating("the copy in Applications was started in this one's place")
                 NSApp.terminate(nil)
@@ -517,7 +527,7 @@ enum PathSetup {
         switch next {
         case .nothing:
             if let definition = found.definition, found.block == .none {
-                NSLog("DUX: %@ defines %@ duckdb of its own; leaving the PATH alone", definition.file, definition.kind == .alias ? "an alias" : "a function")
+                NSLog("dux: %@ defines %@ duckdb of its own; leaving the PATH alone", definition.file, definition.kind == .alias ? "an alias" : "a function")
             }
         case .noteSettled:
             UserDefaults.standard.set(found.directory, forKey: Key.knownDirectory)
@@ -535,12 +545,12 @@ enum PathSetup {
         do {
             let outcome = try ShellPath.addBlock(ShellPath.block(directory: found.directory, for: found.shell), toStartupFile: URL(fileURLWithPath: found.file))
             UserDefaults.standard.set(found.directory, forKey: Key.knownDirectory)
-            NSLog("DUX: %@ at the front of the PATH in %@ (%@)", found.directory, found.file,
+            NSLog("dux: %@ at the front of the PATH in %@ (%@)", found.directory, found.file,
                   outcome == .written ? (found.block == .elsewhere ? "the lines were for another place" : "added") : "was already there")
             Timeline.note("path: written")
             return true
         } catch {
-            NSLog("DUX: could not add %@ to the PATH in %@: %@", found.directory, found.file, error.localizedDescription)
+            NSLog("dux: could not add %@ to the PATH in %@: %@", found.directory, found.file, error.localizedDescription)
             // Not again at every launch: the next attempt is with the next version.
             UserDefaults.standard.set(version, forKey: Key.declinedVersion)
             return false
@@ -553,7 +563,7 @@ enum PathSetup {
     /// its buttons take nothing at all.
     private static func ask(_ found: PathCheck.Found, other: String) {
         if let answer = Surroundings.pathAnswer {
-            NSLog("DUX: the PATH question (other duckdb: %@) was answered by DUCKDB_APP_PATH_ANSWER: %@", other, answer)
+            NSLog("dux: the PATH question (other duckdb: %@) was answered by DUCKDB_APP_PATH_ANSWER: %@", other, answer)
             answered(found, answer == "add" ? .add : .notNow(doNotAskAgain: false), on: nil)
             return
         }
@@ -721,7 +731,7 @@ enum PathSetup {
         do {
             _ = try ShellPath.addBlock(ShellPath.block(directory: target.directory, for: target.shell), toStartupFile: target.file)
             UserDefaults.standard.set(target.directory, forKey: Key.knownDirectory)
-            NSLog("DUX: %@ at the front of the PATH in %@ (asked for in Settings)", target.directory, target.file.path)
+            NSLog("dux: %@ at the front of the PATH in %@ (asked for in Settings)", target.directory, target.file.path)
             return nil
         } catch {
             return "\(ShellPath.abbreviated(target.file.path, homeDirectory: Surroundings.home)) could not be changed: \(error.localizedDescription)\n\nYou can add this line to it yourself:\n\(ShellPath.pathLine(directory: target.directory, for: target.shell))"

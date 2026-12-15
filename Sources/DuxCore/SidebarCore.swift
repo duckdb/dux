@@ -1,4 +1,4 @@
-// The sidebar and the summary of a table, as the window of DUX for Windows shows them: the tree of the catalog
+// The sidebar and the summary of a table, as the window of dux for Windows shows them: the tree of the catalog
 // with what is open in it (Workbench's SidebarOutline: the Mac sidebar's rules), whether the sidebar shows itself
 // (SidebarVisibility: by itself when there is something to list, until the person decides), and the commands of
 // its rows and of their menus. The catalog is the window model's; nothing is queried here.

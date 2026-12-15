@@ -14,9 +14,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>DUX Quick Look</string>
+	<string>dux Quick Look</string>
 	<key>CFBundleDisplayName</key>
-	<string>DUX Preview</string>
+	<string>dux Preview</string>
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>

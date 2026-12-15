@@ -1,4 +1,4 @@
-// Draws the background picture of the DUX disk image, and a composed preview of the window.
+// Draws the background picture of the dux disk image, and a composed preview of the window.
 //
 //   swift make-background.swift background <layout.json> <out dir>
 //       writes background.png (1x) and background@2x.png; make-dmg.sh joins them into the
@@ -153,7 +153,7 @@ case "preview":
         drawBackground(cg)
         // the two icons at the layout's centres and size, and Finder's labels under them
         let s = layout.iconSize
-        for (image, point, label) in [(appIcon, layout.app, "DUX"), (folderIcon, layout.applications, "Applications")] {
+        for (image, point, label) in [(appIcon, layout.app, "dux"), (folderIcon, layout.applications, "Applications")] {
             image.draw(in: CGRect(x: point.x - s / 2, y: point.y - s / 2, width: s, height: s), from: .zero,
                        operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             drawText(label, centreX: point.x, top: point.y + s / 2 + 6, font: .systemFont(ofSize: layout.textSize),

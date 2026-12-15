@@ -1,0 +1,56 @@
+# Statements typed faster than anybody types, with everything on that changes the text beside the person: the
+# layout made while typing, brackets and quotes that come in pairs, the list of suggestions. Every character
+# that was typed is in the text once, in its place: none is lost, none is added (a second closing bracket where
+# the layout had put the first one on a line of its own). As characters first, then as keys of the keyboard,
+# and at the pace of somebody typing; twice each, the second time over what the first left.
+size 1200 800
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+key Ctrl+A
+key Delete
+typefast create table towns as select * from '{data}/cities.csv';
+key Enter
+typefast select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+key Enter
+typefast with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+squeezed Sql.Editor 60 create table towns as select * from '{data}/cities.csv';select city, upper(country) as land, population from towns where population > 400000 order by population desc;with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+shot typed-fast-light
+key Ctrl+A
+key Delete
+typefast create table towns as select * from '{data}/cities.csv';
+key Enter
+typefast select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+key Enter
+typefast with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+squeezed Sql.Editor 60 create table towns as select * from '{data}/cities.csv';select city, upper(country) as land, population from towns where population > 400000 order by population desc;with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+key Ctrl+A
+key Delete
+typekeys create table towns as select * from '{data}/cities.csv';
+key Enter
+typekeys select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+key Enter
+typekeys with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+squeezed Sql.Editor 60 create table towns as select * from '{data}/cities.csv';select city, upper(country) as land, population from towns where population > 400000 order by population desc;with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+key Ctrl+A
+key Delete
+typekeys create table towns as select * from '{data}/cities.csv';
+key Enter
+typekeys select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+key Enter
+typekeys with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+squeezed Sql.Editor 60 create table towns as select * from '{data}/cities.csv';select city, upper(country) as land, population from towns where population > 400000 order by population desc;with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+key Ctrl+A
+key Delete
+type create table towns as select * from '{data}/cities.csv';
+key Enter
+type select city, upper(country) as land, population from towns where population > 400000 order by population desc;
+key Enter
+type with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+squeezed Sql.Editor 60 create table towns as select * from '{data}/cities.csv';select city, upper(country) as land, population from towns where population > 400000 order by population desc;with big as (select city, population from towns where population > 400000) select count(*) as n, max(population) from big where city like 'A%';
+shot typed-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot typed-dark
+theme light
+wait Sql.EditorPaint 5 theme light

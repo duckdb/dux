@@ -1,0 +1,18 @@
+# A new window has no sidebar: there is nothing to list (as on the Mac). The first table brings it.
+size 1200 800
+mode SQL
+wait Sidebar.Toggle 5 ^Show Sidebar$
+absent Sidebar.Tree
+shot new-window-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot new-window-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+set Sql.Editor create table ships (name varchar, tonnage integer);
+click Sql.Run
+# (The line says what the run did, not that such a statement is not previewed.)
+wait Sql.Status 20 ^Run · Table created
+wait Sidebar.Item.memory.main.ships 20 ^Table ships
+wait Sidebar.Toggle 5 ^Hide Sidebar$
+shot first-table-light

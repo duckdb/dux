@@ -29,10 +29,10 @@ public sealed partial class MainWindow
     private void StartUpdates(string? failed)
     {
         var build = UpdateBuild.OfThisApp();
-        var version = $"DUX {build.Version.Major}.{build.Version.Minor}.{build.Version.Build} (build {build.Version.Revision})";
+        var version = $"dux {build.Version.Major}.{build.Version.Minor}.{build.Version.Build} (build {build.Version.Revision})";
         UpdateVersionItem.Text = version;
         // A copy updates itself when it was built with a feed and a key, and is where the installer put it.
-        if (!build.IsOn) updatesOff = "This build of DUX does not update itself";
+        if (!build.IsOn) updatesOff = "This build of dux does not update itself";
         else if (!Updater.IsInstalledCopy(AppContext.BaseDirectory, Updater.InstalledFolder())) updatesOff = "This copy was not installed, and does not update itself";
         UpdateCheckItem.IsEnabled = updatesOff.Length == 0;
         UpdateAutomaticItem.IsEnabled = updatesOff.Length == 0;
@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         updater = new Updater(build, UpdateBuild.Architecture, UpdateSettings.Folder);
         updateSettings = UpdateSettings.Load(updater.Folder);
         UpdateAutomaticItem.IsChecked = updateSettings.Automatic;
-        ToolTipService.SetToolTip(UpdateAutomaticItem, $"About once a day DUX asks {build.Feed!.Host} for a small file that names the newest version. The request says that DUX asks, and its version; nothing about you or your data.");
+        ToolTipService.SetToolTip(UpdateAutomaticItem, $"About once a day dux asks {build.Feed!.Host} for a small file that names the newest version. The request says that dux asks, and its version; nothing about you or your data.");
         if (failed != null)
             Root.Loaded += async (_, _) => await SayAboutUpdates("The update was not installed", $"Windows Installer could not install the update (it answered {failed}). This is the version that was here before. Check for Updates… tries again.", true);
         else updater.Tidy();
@@ -143,6 +143,7 @@ public sealed partial class MainWindow
         if (closed) return;
         closed = true;
         Placement.Save(this, handle);
+        foreach (var map in System.Linq.Enumerable.ToList(MapWindow.Open)) map.Close();
         AppWindow.Hide();
         Core.Call("close");
     }

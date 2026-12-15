@@ -60,7 +60,6 @@ public enum AppCommands {
     private static func own(_ keys: String...) -> AppCommand.Windows { .menu(keys: keys, listens: false) }
     private static let plain = AppCommand.Windows.menu(keys: [], listens: false)
 
-    private static let history = "Earlier results of a tab are not kept on Windows yet."
     private static let session = "Windows and their tabs are not kept between launches on Windows yet."
     /// The keys the SQL editor has for itself on Windows. No command of the menu may take one of them for something else.
     public static let editorKeys = ["Ctrl+Enter", "F5", "Ctrl+Shift+Enter", "Ctrl+Shift+F", "Shift+Alt+F", "Ctrl+/", "Alt+Up", "Alt+Down", "Ctrl+B",
@@ -114,12 +113,12 @@ public enum AppCommands {
             AppCommand("query.runAll", ["Query", "Run All"], "⇧⌘↩", own("Ctrl+Shift+Enter")),
             AppCommand("query.cancel", ["Query", "Cancel"], "⌘.", own("Esc", "Ctrl+Break")),
             AppCommand("query.livePreview", ["Query", "Live Preview"], "⇧⌘L", keys("Ctrl+Shift+L")),
-            AppCommand("query.keep", ["Query", "Keep Result"], "⌘D", .notYet(history)),
-            AppCommand("query.older", ["Query", "Show Older Result"], "⌥⌘←", .notYet(history)),
-            AppCommand("query.newer", ["Query", "Show Newer Result"], "⌥⌘→", .notYet(history)),
-            AppCommand("query.latest", ["Query", "Show Latest Result"], "⌥⌘↑", .notYet(history)),
-            AppCommand("query.clearResults", ["Query", "Clear Results"], nil, .notYet(history)),
-            AppCommand("query.clearAll", ["Query", "Clear All Including Pinned"], nil, .notYet(history)),
+            AppCommand("query.keep", ["Query", "Keep Result"], "⌘D", .notYet("Keeping the result of a live preview is not in the window for Windows yet. The result of every run is kept as it is.")),
+            AppCommand("query.older", ["Query", "Show Older Result"], "⌥⌘←", keys("Alt+Left"), group: true),
+            AppCommand("query.newer", ["Query", "Show Newer Result"], "⌥⌘→", keys("Alt+Right")),
+            AppCommand("query.latest", ["Query", "Show Latest Result"], "⌥⌘↑", keys("Alt+Home")),
+            AppCommand("query.clearResults", ["Query", "Clear Results"], nil, plain),
+            AppCommand("query.clearAll", ["Query", "Clear All Including Pinned"], nil, plain),
             AppCommand("query.format", ["Query", "Format SQL"], "⌥⌘L", own("Ctrl+Shift+F"), group: true),
             AppCommand("query.formatAll", ["Query", "Format All SQL"], "⌥⇧⌘L", own("Shift+Alt+F")),
             AppCommand("query.selectStatement", ["Query", "Select Statement"], nil, plain),
@@ -135,7 +134,7 @@ public enum AppCommands {
             AppCommand("view.editor", ["View", "Editor"], "⌘1", own("Ctrl+2"), as: ["View", "SQL"]),
             AppCommand("view.terminal", ["View", "Terminal"], "⌘2", own("Ctrl+3")),
             AppCommand("view.sidebar", ["View", "Show Sidebar"], "⌃⌘S", own("Ctrl+B"), group: true),
-            AppCommand("view.columnExplorer", ["View", "Show Column Explorer"], "⌘I", .notYet("The Column Explorer is not built on Windows yet.")),
+            AppCommand("view.columnExplorer", ["View", "Show Column Explorer"], "⌘I", keys("Ctrl+I")),
             AppCommand("view.hideQueryLog", ["View", "Hide Query Log in Ask"], nil, plain),
             AppCommand("view.bigger", ["View", "Bigger"], "⌘+", own("Ctrl+Plus"), group: true),
             AppCommand("view.smaller", ["View", "Smaller"], "⌘-", own("Ctrl+Minus")),

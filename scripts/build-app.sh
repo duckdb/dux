@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/DUX.app: the universal app, its Quick Look extension, Sparkle, DuckDB's
+# Builds build/dux.app: the universal app, its Quick Look extension, Sparkle, DuckDB's
 # library, and the official DuckDB CLI.
 #
 #   scripts/build-app.sh
@@ -11,7 +11,7 @@
 #   APP_BUILD           the app's build number. Default: APP_BUILD in release/release.env.
 #   CODESIGN_IDENTITY   default "-": ad-hoc, for this Mac only. release/release-local.sh signs
 #                       again with the Developer ID identity.
-#   DUCKDB_APP_OUT      where to put the bundle. Default: build/DUX.app.
+#   DUCKDB_APP_OUT      where to put the bundle. Default: build/dux.app.
 #
 # The app's version is its own and is in release/release.env: CFBundleShortVersionString is
 # APP_VERSION, CFBundleVersion is APP_BUILD (release/set-version.sh). Which DuckDB is inside is
@@ -39,10 +39,10 @@ APP_BUILD="${ENV_APP_BUILD:-${APP_BUILD:-1}}"
 APP_VERSION="${ENV_APP_VERSION:-${APP_VERSION:-}}"
 [ -n "$APP_VERSION" ] || fail "APP_VERSION is not set in release/release.env"
 export CODESIGN_IDENTITY="$ENV_IDENTITY"
-APP="${DUCKDB_APP_OUT:-$ROOT/build/DUX.app}"
+APP="${DUCKDB_APP_OUT:-$ROOT/build/dux.app}"
 # (The executable inside, Contents/MacOS/DuckDB, and the bundle identifier kept the name the
 # app had up to 0.1.13: Sources/AppBasics/AppIdentity.swift.)
-[ "$(basename "$APP")" = "DUX.app" ] || fail "the bundle must be named DUX.app"
+[ "$(basename "$APP")" = "dux.app" ] || fail "the bundle must be named dux.app"
 
 echo "==> the DuckDB CLI"
 DUCKDB_DIR="$(scripts/fetch-duckdb.sh | tail -1)"
@@ -135,7 +135,7 @@ fi
 ditto "$SPARKLE_SRC" "$APP/Contents/Frameworks/Sparkle.framework"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-# The built-in help (Help > DUX Help): one Markdown file per topic, read from the bundle.
+# The built-in help (Help > dux Help): one Markdown file per topic, read from the bundle.
 mkdir -p "$APP/Contents/Resources/Help"
 cp Resources/Help/*.md "$APP/Contents/Resources/Help/"
 cp ThirdParty/duckdb/LICENSE.txt "$APP/Contents/Resources/Licenses/duckdb-LICENSE.txt"
@@ -295,4 +295,4 @@ rmdir "$QL_SCRATCH" || fail "the Quick Look checks left something in $QL_SCRATCH
 echo "==> signing ($([ "$CODESIGN_IDENTITY" = "-" ] && echo "ad-hoc" || echo "$CODESIGN_IDENTITY"))"
 release/sign-app.sh "$APP" | tail -2
 
-echo "==> built $APP: DUX.app $APP_VERSION (build $APP_BUILD), DuckDB $DUCKDB_INSIDE inside, feed ${PUBLIC_FEED_URL:-none}"
+echo "==> built $APP: dux.app $APP_VERSION (build $APP_BUILD), DuckDB $DUCKDB_INSIDE inside, feed ${PUBLIC_FEED_URL:-none}"

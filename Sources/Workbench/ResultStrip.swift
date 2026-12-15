@@ -75,3 +75,60 @@ public extension ResultHistory {
         }
     }
 }
+
+/// What can be done with an entry of the strip, from its card's menu or its line in the list.
+public enum ResultEntryAction: String, Sendable, CaseIterable {
+    case rerun, copySQL, insertSQL, togglePin, remove
+}
+
+/// What a card shows before its title.
+public enum ResultEntryMark: String, Sendable {
+    case rows, preview, message, failed, expired
+}
+
+public extension ResultStrip {
+    /// What the button at the end of the strip is called, and the list in the Query menu.
+    static let listTitle = "Earlier Results"
+    static let pinsWarning = "Pinned results exceed the limit for kept results"
+    static let latestTitle = "Latest"
+    static let latestHelp = "The live result: previews as you type, and the last run"
+
+    static func latestDetail(hasNewerPreview: Bool) -> String { hasNewerPreview ? "new preview" : "live" }
+    static func latestSpoken(hasNewerPreview: Bool) -> String { "Latest result" + (hasNewerPreview ? ", a new preview is available" : "") }
+
+    /// The button at the end of the strip says how many entries have no card.
+    static func buttonTitle(hidden: Int) -> String { hidden > 0 ? "+\(hidden)" : "" }
+
+    static func listHelp(_ fit: ResultStripFit) -> String {
+        var help = fit.hidden == 0 ? "All earlier results of this tab" : fit.hidden == 1 ? "All earlier results of this tab: 1 has no card here" : "All earlier results of this tab: \(fit.hidden) have no card here"
+        if fit.viewedIsHidden { help += ", the one shown among them" }
+        return help
+    }
+
+    /// What can be done with an entry, in the order of a card's menu, with the title each has in a menu.
+    @MainActor static func actions(for entry: ResultEntry) -> [(title: String, action: ResultEntryAction, isEnabled: Bool, startsGroup: Bool)] {
+        [("Run Again", .rerun, true, false), ("Copy SQL", .copySQL, true, false), ("Insert SQL into Editor", .insertSQL, true, false),
+         (entry.isPinned ? "Unpin" : "Pin", .togglePin, !entry.isExpired, true), ("Remove", .remove, true, false)]
+    }
+
+    @MainActor static func mark(of entry: ResultEntry) -> ResultEntryMark {
+        switch entry.content {
+        case .failed: return .failed
+        case .expired: return .expired
+        case .message: return .message
+        case .rows: return entry.origin == .preview ? .preview : .rows
+        }
+    }
+
+    /// What is put into the editor for "Insert SQL into Editor": the statement, ended.
+    @MainActor static func insertion(of entry: ResultEntry) -> String { entry.sql + (entry.sql.hasSuffix(";") ? "" : ";") }
+
+    /// The same for an editor that holds `text` with its selection at `location`: in place of the selection, or,
+    /// with nothing selected, on a line of its own (a line break first when the cursor is not at a line's start).
+    @MainActor static func insertion(of entry: ResultEntry, into text: String, at location: Int, length: Int) -> String {
+        let text = text as NSString
+        let location = min(max(0, location), text.length)
+        let before: unichar = location > 0 ? text.character(at: location - 1) : 10
+        return (length == 0 && before != 10 ? "\n" : "") + insertion(of: entry)
+    }
+}

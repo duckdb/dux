@@ -10,7 +10,7 @@ inside Page.Back
 inside Setting.Appearance
 shot layout-settings-small
 key F1
-wait Page.Title 10 ^DUX Help$
+wait Page.Title 10 ^dux Help$
 inside Help.Search
 inside Help.Title
 shot layout-help-small
@@ -19,7 +19,7 @@ gone Page.Title
 key F10
 key Right
 key Enter
-wait About.Name 10 ^DUX$
+wait About.Name 10 ^dux$
 inside About.Name
 shot layout-about-small
 key Escape
