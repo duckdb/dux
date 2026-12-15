@@ -81,6 +81,8 @@ enum HelpFacts {
             "text.default": "14",
             "text.smallest": "9",
             "text.largest": "32",
+            // (The Mac app's limit of cells on one map: its result grid's, which is not part of this program.)
+            "map.cells": Words.count(5_000),
             "folder.support": underHome(support, home: home),
             "folder.caches": underHome(environment.cachesDirectory, home: home),
             "log.quit": underHome(support.appendingPathComponent("Logs/quit.log"), home: home),

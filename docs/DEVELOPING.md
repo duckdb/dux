@@ -1249,6 +1249,7 @@ is left alone.
 - no drag and drop: Open… (a path to type, with completion), or a path typed alone into the
   field of Ask;
 - no Quick Look, no updater, no "Add to PATH", no font settings (the terminal's);
+- no map for geometries and no sketch of one in a cell;
 - the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
   the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
   is Ctrl+W to most terminals, which closes a tab);
@@ -1266,14 +1267,12 @@ are read as text (`Surface.text`) and takes keys and mouse events (`send`): the 
 at the real thing from a script, tmux does it: `tmux new-session -d -s dux -x 140 -y 40
 build/linux/dux/dux`, `tmux send-keys`, `tmux capture-pane -p`.
 
-**The tests on that machine** (the whole of `swift test`; the terminal's own,
-`TerminalInterfaceTests` and `TerminalKitTests`, again after the last change, and on the
-Mac): everything passes but two tests of `WorkbenchTests` that the section above names
-(`theKeysStayInsideTheText`, `aCopyIsWrittenPageByPageOffTheMainThreadWithProgressALimitAndAStop`).
-The first is about the editor's commands on text with emoji and a byte order mark, which
-`dux` uses too: such text may put the cursor in the wrong place there. The tests of
+**The tests on that machine** (the whole of `swift test`, and on the Mac): everything
+passes, also the two tests of `WorkbenchTests` that the section above names as failing on
+Linux (`theKeysStayInsideTheText`,
+`aCopyIsWrittenPageByPageOffTheMainThreadWithProgressALimitAndAStop`). The tests of
 `DuckDBEngineTests` that make an http(s) request pass on Ubuntu 26.04 (its libcurl is new
-enough), and the two that need the command line client find it now (`build-linux.sh cli`).
+enough), and the two that need the command line client find it (`build-linux.sh cli`).
 
 **On GitHub.** `.github/workflows/linux.yml` does this for every pull request and every push
 to `main`, on x86_64 (GitHub's image of Ubuntu 24.04; in the `duckdb` organisation the
@@ -1282,8 +1281,8 @@ cli`, then `dux` (the release build and the folder; a copy of the folder elsewhe
 its parts and start), then the tests of the two targets that are the terminal's,
 `DuxTerminalTests` and `TerminalKitTests`
 (`TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.'`). No `llama-server` is built there
-and no model is asked. The rest of the package's tests run in the Mac workflow only, because
-of the two above. The job also holds the DuckDB version of `scripts/build-linux.sh` to the
+and no model is asked. The rest of the package's tests run in the Mac workflow only: the
+whole of them was run on Ubuntu 26.04 so far, not on the job's 24.04. The job also holds the DuckDB version of `scripts/build-linux.sh` to the
 one in `scripts/build-inputs.lock`.
 
 **Speed of the model.** Without a GPU (`scripts/build-linux.sh llama` builds for CUDA only

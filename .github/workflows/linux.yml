@@ -104,8 +104,8 @@ jobs:
       # ---- The tests of the interface: the application without a terminal (frames read as
       # text, keys and mouse sent to it) against the real engine, a program on a
       # pseudo-terminal, and the terminal's own screen, keys and mouse. The rest of the
-      # package's tests are the Mac workflow's: two of them are known not to pass on Linux
-      # (docs/DEVELOPING.md, "The tests on Linux").
+      # package's tests are the Mac workflow's: on Linux the whole of them was run on Ubuntu
+      # 26.04 only so far (docs/DEVELOPING.md, "dux in a terminal").
       # At most four tests at a time, as in the Mac workflow, and for the same reason: these
       # wait for things to happen within seconds.
       - name: Tests (DuxTerminalTests, TerminalKitTests)
