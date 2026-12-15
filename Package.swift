@@ -90,17 +90,21 @@ let engineLink: [LinkerSetting] = [
 let engineLink: [LinkerSetting] = [.unsafeFlags(["-L" + engineDir + "/lib", "-Xlinker", "/DELAYLOAD:duckdb.dll"]), .linkedLibrary("duckdb"), .linkedLibrary("delayimp")]
 #else
 // Linux (scripts/build-linux.sh puts the same libraries into build/engine): the archives as one
-// group, because the linker there reads each archive once, in the order given; libcurl is the
-// system's here too (build/engine/lib/libcurl.so points at it); and GNU's C++ library. The
+// group, because the linker there reads each archive once, in the order given; libcurl, in the
+// group as well, is the system's here too (build/engine/lib/libcurl.so points at it) or, for a
+// release, an archive like the others (build/engine/lib/libcurl.a); and GNU's C++ library. The
 // linker is the toolchain's lld: gold, which swiftc would take, does not get through DuckDB's
 // archive in a quarter of an hour. lld must be told to keep the sections Swift finds at run
 // time (`-z nostart-stop-gc`): without it the protocol conformances of our own types are thrown
 // away, every `as? SomeProtocol` on them is nil, and URLSession calls no delegate.
+// (libstdc++_nonshared.a is there on Red Hat's systems with a newer compiler than the
+// system's own, where the release is built: scripts/build-linux.sh, `engine`, says what it is.)
+let engineCxxExtra = FileManager.default.fileExists(atPath: engineDir + "/lib/libstdc++_nonshared.a") ? ["-lstdc++_nonshared"] : []
 let engineLink: [LinkerSetting] = [.unsafeFlags(
-    ["-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc", "-L" + engineDir + "/lib", "-Xlinker", "--start-group"] + engineLibraries.map { "-l" + $0 } + ["-Xlinker", "--end-group",
+    ["-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc", "-L" + engineDir + "/lib", "-Xlinker", "--start-group"] + engineLibraries.map { "-l" + $0 } + ["-lcurl", "-Xlinker", "--end-group",
      // (The C++ library by its file's name: on Ubuntu 22.04 the compiler looks in the newest
      // gcc's folder, which has no libstdc++.so unless that gcc's -dev package is installed.)
-     "-lcurl", "-l:libstdc++.so.6", "-lm", "-ldl", "-lpthread"])]
+     "-l:libstdc++.so.6"] + engineCxxExtra + ["-lm", "-ldl", "-lpthread"])]
 #endif
 // A Swift target that imports CDuckDB has to find duckdb.h as well, and so has every target
 // that depends on one (the compiler looks at the modules behind a module, too).
@@ -180,19 +184,40 @@ let portableTargets: [Target] = [
                 swiftSettings: testSettings + engineSwift),
 ]
 
+// The interface in a terminal (`dux`): the same windows as the Mac app, drawn with
+// characters, for Linux and for use over SSH. TerminalKit is the screen: cells, keys,
+// the mouse, and writing only what changed; it knows nothing of DuckDB. DuxTerminal is
+// the windows on Workbench's models: the sidebar, the SQL editor, the result grid, Ask,
+// charts, and the DuckDB command line client on a pseudo-terminal (CPty; its terminal
+// emulation is SwiftTerm's, without a view). docs/DEVELOPING.md, "dux in a terminal".
+// Not on Windows: the terminal there is the system's pseudo-console behind the app's own window
+// (DuxCore, below), and what these targets stand on (termios, a pseudo-terminal) is not there.
+// (CPty is the Mac app's as well: LauncherCore starts the DuckDB client with it.)
+#if os(Windows)
+let terminalTargets: [Target] = []
+#else
+let terminalTargets: [Target] = [
+    .target(name: "TerminalKit", path: "Sources/TerminalKit"),
+    .testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"], path: "Tests/TerminalKitTests", swiftSettings: testSettings),
+    .target(name: "CPty", path: "Sources/CPty"),
+    .target(name: "DuxTerminal",
+            dependencies: ["TerminalKit", "CPty", "DuckDBEngine", "DuckDBEngineMock", "Workbench", "Assistant", "AssistantLlama", "VegaLite",
+                           .product(name: "SwiftTerm", package: "SwiftTerm")],
+            path: "Sources/DuxTerminal", swiftSettings: engineSwift),
+    .executableTarget(name: "dux", dependencies: ["DuxTerminal"], path: "Sources/DuxCommand", swiftSettings: engineSwift),
+    .testTarget(name: "DuxTerminalTests", dependencies: ["DuxTerminal", "TerminalKit", "Workbench", "DuckDBEngine", "DuckDBEngineMock"], path: "Tests/DuxTerminalTests",
+                swiftSettings: testSettings + engineSwift),
+]
+#endif
+
 // The Mac app, and what only it needs. On Linux none of it is in the package (and nothing is fetched for it):
-// there the package is `duckdb-ask` and the tests of the portable targets. On Windows there is the app for
+// there the package is `duckdb-ask`, `dux` and the tests of the portable targets. On Windows there is the app for
 // Windows instead (below).
 #if os(macOS)
 let appDependencies: [Package.Dependency] = [
     // Two dependencies, both pinned exactly; bump deliberately.
     // The updater.
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
-    // The terminal emulation of the app's windows (MIT). 1.11.2 is the newest release that
-    // builds with the Command Line Tools alone: from 1.12.0 on the package has a Metal
-    // shader among its resources, and compiling that needs `metal`, which only Xcode has
-    // (the app does not use the Metal renderer). See docs/DEVELOPING.md, "SwiftTerm".
-    .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.11.2"),
 ]
 let appTargets: [Target] = [
     // Views of the app that are checked without the app (the executable cannot be imported by
@@ -223,8 +248,7 @@ let appTargets: [Target] = [
     // What can be tested without a screen: where the app is, the move to Applications, the
     // shell PATH, a program on a pseudo-terminal and its environment. Foundation only.
     .target(name: "LauncherCore", dependencies: ["CPty", "AppBasics"], path: "Sources/LauncherCore"),
-    // Starting a program on a pseudo-terminal: the steps between fork and exec, in C.
-    .target(name: "CPty", path: "Sources/CPty"),
+    // (CPty, starting a program on a pseudo-terminal, is among the terminal's targets, above.)
     .executableTarget(
         name: "DuckDB",
         dependencies: ["AppViews", "ChartViews", "VegaLite", .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), "LauncherCore",
@@ -296,10 +320,9 @@ let appTargets: [Target] = [
 // DUX for Windows: the window is a WinUI 3 program (Windows/DUX, C#), and everything behind it is this package,
 // as a library with a C interface (DuxCore.dll): the engine, the same models as the Mac app's (Workbench), the
 // assistant, the charts (drawn with GDI+), the terminal (the system's pseudo-console). No web view.
-// One package of the Mac app's is used here as well, at the same version: the terminal emulation (without its views).
-let appDependencies: [Package.Dependency] = [
-    .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.11.2"),
-]
+// One package of the Mac app's is used here as well, at the same version: the terminal emulation (without its views),
+// which is among the dependencies of every platform (portableDependencies, below).
+let appDependencies: [Package.Dependency] = []
 let appTargets: [Target] = [
     // GDI+'s flat C interface (the system's header for it is C++ only).
     .target(name: "CWinGraphics", path: "Sources/CWinGraphics", linkerSettings: [.linkedLibrary("gdiplus")]),
@@ -314,6 +337,14 @@ let appTargets: [Target] = [
 let appDependencies: [Package.Dependency] = []
 let appTargets: [Target] = []
 #endif
+// Everywhere: the terminal emulation (MIT), of the Mac app's terminal windows, of the terminal
+// mode of `dux` and of the terminal of the app for Windows. 1.11.2 is the newest release that
+// builds with the Command Line Tools alone: from 1.12.0 on the package has a Metal shader among
+// its resources, and compiling that needs `metal`, which only Xcode has (the app does not use
+// the Metal renderer). See docs/DEVELOPING.md, "SwiftTerm". Off the Mac only its engine is built.
+let portableDependencies: [Package.Dependency] = [
+    .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.11.2"),
+]
 #if os(Windows)
 let appProducts: [Product] = [.library(name: "DuxCore", type: .dynamic, targets: ["DuxCore"])]
 #else
@@ -327,6 +358,6 @@ let package = Package(
     // 10.13). scripts/build-app.sh checks that the bundle does not promise less than its parts.
     platforms: [.macOS(.v13)],
     products: appProducts,
-    dependencies: appDependencies,
-    targets: appTargets + portableTargets
+    dependencies: appDependencies + portableDependencies,
+    targets: appTargets + portableTargets + terminalTargets
 )

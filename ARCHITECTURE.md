@@ -38,8 +38,10 @@ macOS 13, arm64 and x86_64. No web views, no third-party editor or grid componen
 | `AskCommandLine` | `Sources/AskCommandLine` | `--ask`: a conversation without a window, printed and written as JSON. One implementation for the app and for `duckdb-ask` | `Workbench`, `AssistantLlama`, `DuckDBEngine`, `Assistant` |
 | `duckdb-ask` | `Sources/DuckDBAsk` | The Ask agent as a command-line program; builds on Linux too (`docs/DEVELOPING.md`, "duckdb-ask on Linux") and on Windows ("The shared code on Windows") | `AskCommandLine` |
 | `SHA256Fallback` | `Sources/SHA256Fallback` | SHA-256 where there is no CryptoKit; only Linux imports it | Foundation |
+| `TerminalKit` | `Sources/TerminalKit` | A terminal's screen in cells, its keys and its mouse; writes only what changed. Knows nothing of DuckDB | Foundation |
+| `DuxTerminal`, `dux` | `Sources/DuxTerminal`, `Sources/DuxCommand` | The database window in a terminal, for Linux and over SSH: the same modes, menus and models as the app's AppKit views (`docs/DEVELOPING.md`, "dux in a terminal") | `TerminalKit`, `Workbench`, `DuckDBEngine`, `Assistant`, `AssistantLlama`, `VegaLite`, `CPty`, SwiftTerm |
 | `DuckDB` (the app) | `Sources/DuckDB` | AppKit views and the existing terminal | `Workbench`, `DuckDBEngine`, AppKit |
-| `LauncherCore`, `CPty` | as before | The terminal side's logic | – |
+| `LauncherCore`, `CPty` | as before | The terminal side's logic (`CPty`, starting a program on a pseudo-terminal, is in the package on Linux as well: `dux` uses it too) | – |
 | `PreviewSupport` | `Sources/PreviewSupport` | Quick Look: which of DuckDB's built-in extensions the extension's process registers, a connection for fixed statements with bound values, the time limit | `CDuckDB`, `ClientIdentity`, Foundation |
 | `ParquetPreview` | `Sources/ParquetPreview` | Quick Look: the first rows of one Parquet file, with DuckDB locked down | `PreviewSupport` |
 | `SQLPreview` | `Sources/SQLPreview` | Quick Look: a SQL file laid out and coloured as the editor does it; the text is tokenized and parsed, never run | `Workbench`, `DuckDBEngine` (the contract), `PreviewSupport`, `CDuckDB` |
@@ -84,8 +86,10 @@ Rules: only `DuckDBEngine` imports `CDuckDB`. Views and `Workbench` talk to
 (`LocalEngine()` in the app, `MockEngine()` in tests and while building), never construct
 engine classes themselves. `Workbench` does not import AppKit.
 
-Everything in the table except the app and `LauncherCore`/`CPty` is portable: Foundation only,
-and built on Linux as well (`Package.swift` leaves the app, Sparkle and SwiftTerm out there).
+Everything in the table except the app, `AppViews`, `LauncherCore` and the Quick Look targets is portable:
+Foundation only, and built on Linux as well (`Package.swift` leaves the app and Sparkle out
+there). `DuxTerminal` is a second set of views on `Workbench`, with the same rule as the
+first: it talks to `DuckDBEngine/Contract` and takes its `Engine` from outside.
 What differs on Linux is behind `#if canImport(Darwin)` and is listed in `docs/DEVELOPING.md`; a new
 Apple-only API in these targets breaks `scripts/build-linux.sh`.
 

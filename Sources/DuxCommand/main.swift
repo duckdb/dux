@@ -1,0 +1,3 @@
+import DuxTerminal
+
+DuxMain.run()

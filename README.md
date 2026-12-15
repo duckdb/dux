@@ -32,6 +32,7 @@ settings, its models and its saved windows where they were.
 - [First steps](#first-steps)
 - [Privacy and security](#privacy-and-security)
 - [When something is wrong](#when-something-is-wrong)
+- [In a terminal, on Linux](#in-a-terminal-on-linux)
 - [For developers](#for-developers)
 
 ## Install and first start
@@ -223,6 +224,43 @@ there is DuckDB's own business: it reads and writes what your statements say.
   About DUX), which macOS and which Mac, and what you did. Attach the last lines of the
   quit log if the app went away. Look through what you attach first: file names and SQL may
   be in it.
+
+## In a terminal, on Linux
+
+There is no DUX app for Linux. The same window can be used in a terminal there, also over
+SSH: `dux`, with Ask, the SQL editor and the DuckDB command line client as its three modes,
+the same menus, and keys in place of ⌘ (F10 opens the menus, F1 the help).
+
+The releases after 0.3.0 have it as an archive, for x86_64 and for arm64, each with a GPG
+signature beside it (`.asc`):
+
+```sh
+tar -xzf dux-<version>-linux-x64.tar.gz     # or -arm64: a folder dux
+dux/dux                                     # or: dux/dux sales.duckdb orders.csv
+```
+
+It runs where the C library is 2.34 or newer (Red Hat's 9 and what is made of it, Debian 12,
+Ubuntu 22.04, and what came after them) and asks the system for nothing but the C and the
+C++ library; nothing is installed, and the folder can be anywhere. The model of Ask runs on
+the processor in it. `gpg --verify dux-<version>-linux-x64.tar.gz.asc
+dux-<version>-linux-x64.tar.gz` checks the signature. `dux` does not look for updates.
+
+It can be built from this repository as well, on the machine it runs on, and then uses an
+NVIDIA GPU when the CUDA toolkit is there:
+
+```sh
+scripts/build-linux.sh        # Ubuntu 22.04, 24.04 or 26.04; x86_64 or arm64
+build/linux/dux/dux           # or: build/linux/dux/dux sales.duckdb orders.csv
+```
+
+The script fetches or builds everything under `build/` (the Swift toolchain, the engine, the
+model's helper, the DuckDB client) and installs nothing into the system; the few packages it
+expects to be there already are listed at its top (`build-essential`, `cmake`, `curl` and
+the like). `build/linux/dux` is a folder that can be copied elsewhere as it is. So far `dux`
+has been used on Ubuntu 26.04 on arm64 and, a little, on Fedora 43 on x86_64.
+
+It builds on a Mac as well, as a way to work on it: `docs/DEVELOPING.md`, "dux in a
+terminal", has that, what it is made of, its keys, and what of the Mac app is not in it.
 
 ## For developers
 

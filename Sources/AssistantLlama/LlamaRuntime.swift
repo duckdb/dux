@@ -71,7 +71,11 @@ public struct LlamaRuntime {
         #elseif os(Windows)
         return "build/llama/out/windows-x86_64/\(helperName)"
         #else
+        #if arch(arm64)
+        return "build/llama/out/linux-aarch64/\(helperName)"
+        #else
         return "build/llama/out/linux-x86_64/\(helperName)"
+        #endif
         #endif
     }
 
