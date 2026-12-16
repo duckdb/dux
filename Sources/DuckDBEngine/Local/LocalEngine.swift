@@ -50,12 +50,23 @@ public final class LocalEngine: Engine, @unchecked Sendable {
         /// (An instance is two databases; a process that opens hundreds of instances at once, as a test run
         /// does, would otherwise start thousands of threads.)
         public var threads: Int?
+        /// Told what the databases of the engine's instances moved over the network, in bytes, as DuckDB's
+        /// HTTP requests end (https, s3 and the like, the download of an extension). `nil`: not counted. With
+        /// it, the engine keeps DuckDB's logging of HTTP requests switched on in those databases and empties
+        /// that log as it reads it; what that means for a person who logs for themselves is in LocalTraffic.swift.
+        /// Called on a queue of the engine's.
+        public var onTraffic: (@Sendable (_ received: UInt64, _ sent: UInt64) -> Void)?
+        /// Asked before each reading for `onTraffic`: false while nobody looks at the count (a setting that
+        /// switches its display off). The engine then reads nothing and switches the logging it had switched on
+        /// off again, the next time a database works.
+        public var countsTraffic: @Sendable () -> Bool = { true }
         /// (Both kinds: the ones that run queries, and the ones that read files, of which DuckDB starts four per core.)
         var threadSettings: [(String, String)] { threads.map { [("threads", "\(max(1, $0))"), ("async_threads", "\(max(1, $0))")] } ?? [] }
 
         public init(resultStoreDirectory: URL, inMemoryRowLimit: Int = 100_000, temporaryDirectory: URL? = nil, minimumFreeDiskSpace: Int = 2 << 30,
-                    scratchDirectory: URL? = nil, threads: Int? = nil) {
+                    scratchDirectory: URL? = nil, threads: Int? = nil, onTraffic: (@Sendable (_ received: UInt64, _ sent: UInt64) -> Void)? = nil) {
             self.threads = threads
+            self.onTraffic = onTraffic
             self.scratchDirectory = scratchDirectory
             self.resultStoreDirectory = resultStoreDirectory
             self.inMemoryRowLimit = inMemoryRowLimit
@@ -411,6 +422,10 @@ final class LocalInstance: Instance, @unchecked Sendable {
     let janitor: Worker
     /// Sorting results: on its own, so that a sort does not wait for statistics.
     let sorter: Worker
+    /// Reads what the database moved over the network (LocalTraffic.swift), when somebody wants to know.
+    private let traffic: Worker?
+    /// The connections the instance has from its opening to its end, each with its queue.
+    private var ownWorkers: [Worker] { [meta, storeMeta, reader, analysis, janitor, sorter] + (traffic.map { [$0] } ?? []) }
     /// Sees which extensions were installed or loaded.
     let extensionWatcher: ExtensionWatcher
     func extensionChanges() -> AsyncStream<ExtensionChange> { extensionWatcher.stream() }
@@ -486,10 +501,18 @@ final class LocalInstance: Instance, @unchecked Sendable {
         }
         settings += configuration.threadSettings
         for (name, value) in options.settings.sorted(by: { $0.key < $1.key }) { settings.append((name, value)) }
+        let watch = configuration.onTraffic.map { TrafficWatch(sink: $0, wanted: configuration.countsTraffic) }
         do {
-            database = try NativeDatabase(path: path, settings: settings)
+            database = try NativeDatabase(path: path, settings: settings, traffic: watch)
         } catch let error as NativeOpenError {
             throw EngineError.cannotOpen(message: error.message, readOnlyWouldWork: error.message.contains("read-only mode"))
+        }
+        if let watch {
+            let worker = Worker(try database.connect(watched: false), label: "traffic")
+            watch.start(worker)
+            traffic = worker
+        } else {
+            traffic = nil
         }
         meta = Worker(try database.connect(), label: "meta")
         // The store's instance: nothing of the user's reaches it, so DuckDB's own settings hold
@@ -830,7 +853,7 @@ final class LocalInstance: Instance, @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionsClosing.notify(queue: .global(qos: .userInitiated)) { continuation.resume() }
         }
-        let workers = [meta, storeMeta, reader, analysis, janitor, sorter] + lock.withLock { extraWorkers }
+        let workers = ownWorkers + lock.withLock { extraWorkers }
         for worker in workers { _ = try? await worker.perform { $0.close() } }
         database.close()
         storeDatabase.close()
@@ -852,7 +875,7 @@ final class LocalInstance: Instance, @unchecked Sendable {
             return sessions.compactMap { $0.session }
         }
         guard let open else { return }
-        let workers = [meta, storeMeta, reader, analysis, janitor, sorter] + lock.withLock { extraWorkers }
+        let workers = ownWorkers + lock.withLock { extraWorkers }
         for session in open { session.haltForExit() }
         for worker in workers { worker.connection.interrupt() }
         for queue in open.map(\.worker.queue) + workers.map(\.queue) {
@@ -884,7 +907,7 @@ final class LocalInstance: Instance, @unchecked Sendable {
         if !closed, ExitGuard.shared.begin() {
             defer { ExitGuard.shared.end() }
             extensionWatcher.finish()
-            for worker in [meta, storeMeta, reader, analysis, janitor, sorter] + extraWorkers { worker.connection.close() }
+            for worker in ownWorkers + extraWorkers { worker.connection.close() }
             database.close()
             storeDatabase.close()
             removeStoreFiles()

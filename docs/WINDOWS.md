@@ -524,8 +524,12 @@ system's. Nothing about the computer as a whole is read anywhere.
   (100 MB/s) and are not taken out; the flyout's line and the bar's tip say "files and pipes". A mapped file's
   pages are no read operations: a model as its helper loads it is not in the count. Socket operations are
   counted by Windows as "other", which is not read.
-- **Network.** The app's own count (`TransferCounter`: the download of a model), as on the Mac. Windows has no
-  public way to ask for a process's network bytes either.
+- **Network.** The app's own count (`TransferCounter`), as on the Mac; Windows has no public way to ask for a
+  process's network bytes either. Two add to it: the download of a model, as it comes, and the engine, which
+  reads what DuckDB's HTTP requests moved from DuckDB's log of them (`LocalEngine.Configuration.onTraffic`,
+  set in `Core.swift`; `Sources/DuckDBEngine/Local/LocalTraffic.swift` has the rules and what was measured). A
+  request is counted when it has ended. Counted only while "Show the load of dux" is on (`countsTraffic`). The
+  terminal's DuckDB is another program and is not in the count.
 - **Clock.** `QueryPerformanceCounter`.
 
 The arithmetic is the Mac's (`LoadModel`: smoothing, the last minute, when the bars make way for ticks, the

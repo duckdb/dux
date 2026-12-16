@@ -22,7 +22,7 @@
 //               read operation and is not in the count. Sockets are counted by Windows as "other" operations,
 //               which are not read here.
 // The system has no public way to ask how many bytes a process moved over the network: the network numbers are
-// the app's own count (TransferCounter), as on the Mac. Nothing that is read leaves the process.
+// the app's own count (TransferCounter: DuckDB's requests and the download of a model), as on the Mac. Nothing that is read leaves the process.
 #if os(Windows)
 import Foundation
 import WinSDK

@@ -6,6 +6,7 @@ import AppKit
 import DuckDBEngine
 import DuckDBEngineMock
 import LauncherCore
+import SystemLoad
 import UniformTypeIdentifiers
 import Workbench
 
@@ -19,9 +20,15 @@ enum EngineChoice {
     /// - Parameter scratchDirectory: where scratch databases are: under Application Support,
     ///   not under Caches (which the system may clear): they hold tables of the user's.
     static func make(resultStoreDirectory: URL, scratchDirectory: URL? = nil) throws -> Engine {
-        isMock ? MockEngine() : try LocalEngine(configuration: .init(resultStoreDirectory: resultStoreDirectory,
-                                                                     temporaryDirectory: resultStoreDirectory.deletingLastPathComponent().appendingPathComponent("tmp", isDirectory: true),
-                                                                     scratchDirectory: scratchDirectory))
+        if isMock { return MockEngine() }
+        var configuration = LocalEngine.Configuration(resultStoreDirectory: resultStoreDirectory,
+                                                      temporaryDirectory: resultStoreDirectory.deletingLastPathComponent().appendingPathComponent("tmp", isDirectory: true),
+                                                      scratchDirectory: scratchDirectory)
+        // For the load indicator's network half: what DuckDB's requests moved, and only while the bars are switched
+        // on (General > Show the load of dux; off, nothing is counted).
+        configuration.onTraffic = { received, sent in TransferCounter.shared.add(received: received, sent: sent) }
+        configuration.countsTraffic = { AppSettings().showsLoad }
+        return try LocalEngine(configuration: configuration)
     }
 }
 

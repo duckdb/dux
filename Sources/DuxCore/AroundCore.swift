@@ -218,6 +218,10 @@ enum Preferences {
         return .standard
     }()
 
+    /// The setting "Show the load of dux", for whoever asks from another thread (the engine, before it counts
+    /// what DuckDB moved over the network).
+    static var showsLoad: Bool { AppSettings(store: store).showsLoad }
+
     /// What another window's program wrote is read before this one goes by it, or adds to it.
     static func fresh() { _ = store.synchronize() }
 

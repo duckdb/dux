@@ -4,7 +4,7 @@
 // Public interfaces only (libproc's proc_pid_rusage and proc_listchildpids, both in the SDK's libproc.h), no
 // other program is run, and nothing is asked about any process that is not the app's. The system has no public
 // way to ask how many bytes a process moved over the network, so that is not read here: the network numbers are
-// the app's own count (TransferCounter). Nothing that is read leaves the process.
+// the app's own count (TransferCounter: DuckDB's requests and the download of a model). Nothing that is read leaves the process.
 #if os(macOS)
 import Darwin
 import Foundation

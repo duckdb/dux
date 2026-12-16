@@ -456,7 +456,7 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         hasher.update(data: data)
         received += Int64(data.count)
-        // (For the load indicator: the app's own count of what it brought over the network.)
+        // (For the load indicator: the app's own count of what it brought over the network, to which DuckDB adds its requests.)
         TransferCounter.shared.add(received: data.count)
         report(.downloading(received: received, total: total, isPaused: false), false)
     }

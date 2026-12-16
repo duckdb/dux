@@ -165,7 +165,7 @@ import Testing
             ["Processor", "2.0 of 8 cores", "dux and its helpers · of all cores"],
             ["Memory", "4 GB of 16 GB", "App 1 GB · helpers 3 GB"],
             ["Disk", "R 36 MB/s · W 0 KB/s", "dux and its helpers"],
-            ["Network", "↓ 0 KB/s · ↑ 0 KB/s", "Model downloads by dux only"],
+            ["Network", "↓ 0 KB/s · ↑ 0 KB/s", "DuckDB requests · model downloads"],
         ])
         #expect(!detail.memoryIsWarned)
         // The histories: the newest value at the right edge, a minute across the width, never outside the picture.

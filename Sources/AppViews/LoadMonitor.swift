@@ -4,7 +4,9 @@
 // It does nothing while there is nothing to show it in: the timer runs only while at least one of its views is
 // in a window that can be seen (not hidden, not covered, not minimized) and stops when the last one goes. The
 // timer has a tolerance, so that the system can fire it together with others. One reading is a handful of
-// system calls about the app's own processes (SystemLoad's sampler); nothing is written, logged or sent.
+// system calls about the app's own processes (SystemLoad's sampler); nothing is written, logged or sent. (The
+// network half is the app's own count, TransferCounter: the download of a model, and what DuckDB's requests
+// moved, which the engine reads from DuckDB's log of them in memory while the bars are switched on.)
 import AppKit
 import SystemLoad
 

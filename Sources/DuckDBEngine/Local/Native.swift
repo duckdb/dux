@@ -52,10 +52,13 @@ enum Native {
 final class NativeDatabase: @unchecked Sendable {
     private var handle: duckdb_database?
     private let lock = NSLock()
+    /// Told when a connection of this database goes into DuckDB and when it comes out again (LocalTraffic.swift).
+    private let traffic: TrafficWatch?
 
     /// Throws the message DuckDB gives for a failed open. Every database says who opened it
     /// (`UserAgent`): the setting is taken only here, when a database is opened.
-    init(path: String?, settings: [(String, String)]) throws {
+    init(path: String?, settings: [(String, String)], traffic: TrafficWatch? = nil) throws {
+        self.traffic = traffic
         guard Native.registered else { throw EngineError.failed("DuckDB's built-in extensions could not be registered.") }
         var config: duckdb_config?
         guard duckdb_create_config(&config) == DuckDBSuccess else { throw EngineError.failed("DuckDB could not create a configuration.") }
@@ -73,12 +76,14 @@ final class NativeDatabase: @unchecked Sendable {
         }
     }
 
-    func connect() throws -> NativeConnection {
+    /// `watched`: what the connection does counts as work of the database for whoever counts its traffic
+    /// (not the connection that does the counting).
+    func connect(watched: Bool = true) throws -> NativeConnection {
         lock.lock(); defer { lock.unlock() }
         guard handle != nil else { throw EngineError.closed }
         var connection: duckdb_connection?
         guard duckdb_connect(handle, &connection) == DuckDBSuccess, connection != nil else { throw EngineError.failed("DuckDB could not open a connection.") }
-        return NativeConnection(connection)
+        return NativeConnection(connection, traffic: watched ? traffic : nil)
     }
 
     /// Releases the instance. The file is free once every connection is closed as well.
@@ -135,8 +140,13 @@ final class NativeConnection: @unchecked Sendable {
     private var users = 0
     /// `close()` came while a call was inside: the connection takes no more, and the call that leaves last disconnects it.
     private var closing = false
+    /// Who counts the database's network traffic, if somebody does: told while a call is inside DuckDB.
+    private let traffic: TrafficWatch?
 
-    init(_ handle: duckdb_connection?) { self.handle = handle }
+    init(_ handle: duckdb_connection?, traffic: TrafficWatch? = nil) {
+        self.handle = handle
+        self.traffic = traffic
+    }
 
     /// Closes the connection: now, or, when a statement has it this moment (on another thread), once that
     /// statement has left it. DuckDB frees a connection that is disconnected, and a statement looks at the
@@ -162,7 +172,11 @@ final class NativeConnection: @unchecked Sendable {
         guard let handle, !closing else { lock.unlock(); throw EngineError.closed }
         users += 1
         lock.unlock()
-        defer { leave() }
+        traffic?.begin()
+        defer {
+            traffic?.end()
+            leave()
+        }
         return try body(handle)
     }
 

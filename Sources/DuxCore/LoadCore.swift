@@ -6,7 +6,9 @@
 // Nothing here keeps time. The window asks for a reading four times a second (`load`), and only while it can be
 // seen and is not minimized; when it stops asking it says so (`loadPause`), so that the next reading starts
 // afresh instead of spreading the pause's work over one step. With the setting "Show the load of dux" off,
-// nothing is read at all. Nothing that is read is written, logged or sent.
+// nothing is read at all. Nothing that is read is written, logged or sent. (The network half is the app's own
+// count, TransferCounter: the download of a model, and what DuckDB's requests moved, which the engine reads
+// from DuckDB's log of them in memory while the setting is on; Core.swift sets that up.)
 //
 //   load       {"detail": true|false} -> {"shown": false}, or {"shown": true, "interval": seconds} with what
 //              LoadOutline.bars says (the marks' lengths 0...1, "active", "warning", the bars' names, values and

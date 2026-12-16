@@ -40,7 +40,8 @@ public struct LoadSample: Equatable, Sendable {
     public var processes: [ProcessCounters]
     /// How many of `processes`, from the front, are the app itself (1, or 0 when it could not be read).
     public var ownProcesses: Int
-    /// Bytes the app itself has counted as received from and sent to the network since it began; nil: not counted.
+    /// Bytes the app itself has counted as received from and sent to the network since it began (`TransferCounter`:
+    /// DuckDB's requests and the download of a model); nil: not counted.
     public var networkBytesReceived: UInt64?
     public var networkBytesSent: UInt64?
     /// What the measures are held against: the logical cores and the memory of the computer.
@@ -120,6 +121,11 @@ public struct RateTracker: Sendable {
 
 /// The app's own count of what it moved over the network: whoever transfers something adds to it. There is no
 /// way to ask the system for a process's network bytes, so this is all the indicator's network half can show.
+/// Two add to it: the download of a model, as its bytes arrive, and the DuckDB that runs in the app, which says
+/// what its HTTP requests moved (https, s3 and the like, the download of an extension) when each has ended: the
+/// bodies, as DuckDB's own log of requests has them. A request therefore shows as a step when it ends and not as
+/// a flow while it runs. What is not in the count: the DuckDB of the terminal, which is a program of its own,
+/// and whatever else the app asks of the network (a look for updates, map tiles).
 public final class TransferCounter: @unchecked Sendable {
     public static let shared = TransferCounter()
 
@@ -134,9 +140,9 @@ public final class TransferCounter: @unchecked Sendable {
         lock.lock(); received &+= UInt64(bytes); lock.unlock()
     }
 
-    public func add(sent bytes: Int) {
-        guard bytes > 0 else { return }
-        lock.lock(); sent &+= UInt64(bytes); lock.unlock()
+    /// For `LocalEngine.Configuration.onTraffic`: what DuckDB's requests moved.
+    public func add(received: UInt64, sent: UInt64) {
+        lock.lock(); self.received &+= received; self.sent &+= sent; lock.unlock()
     }
 
     public var totals: (received: UInt64, sent: UInt64) {

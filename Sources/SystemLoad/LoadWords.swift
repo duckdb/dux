@@ -82,7 +82,10 @@ public enum LoadWords {
         guard let receive = reading.networkReceive.bytesPerSecond, let send = reading.networkSend.bytesPerSecond else { return notMeasured }
         return "↓ \(rate(receive)) · ↑ \(rate(send))"
     }
-    public static let networkNote = "Model downloads by dux only"
+    /// What the network half counts (LoadRates.swift, `TransferCounter`): DuckDB's requests in the app's windows,
+    /// each when it has ended, and the download of a model as it comes. (Short: the panel has room for some 36
+    /// letters. That a request counts when it ends is in the bar's tip and in the help.)
+    public static let networkNote = "DuckDB requests · model downloads"
     /// Under the histories: what a dashed line is.
     public static let legend = "Dashed: writes and uploads"
 
@@ -112,7 +115,7 @@ public enum LoadWords {
             guard let read = reading.diskRead.bytesPerSecond, let write = reading.diskWrite.bytesPerSecond else { return notMeasured }
             var text = "Disk: reading \(rate(read)), writing \(rate(write))"
             if let receive = reading.networkReceive.bytesPerSecond, let send = reading.networkSend.bytesPerSecond {
-                text += ". Model downloads: receiving \(rate(receive)), sending \(rate(send))"
+                text += ". Network: receiving \(rate(receive)), sending \(rate(send))"
             }
             return text
         }
@@ -129,7 +132,8 @@ public enum LoadWords {
         case .transfer:
             return "Disk: \(diskValue(reading)). Network: \(networkValue(reading)).\n"
                 + "Left: \(diskTip); full at 100 MB/s. "
-                + "Right: model downloads by dux; full at 25 MB/s. Other network use is not counted. Click for details."
+                + "Right: what DuckDB in dux received (top) and sent (bottom) in web requests, counted when a request ends, "
+                + "and model downloads; full at 25 MB/s. The terminal and other network use are not counted. Click for details."
         }
     }
 }

@@ -122,8 +122,9 @@ A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
   largest. At its right end, three thin bars show the load of dux itself (the app and the
   helper programs it started; nothing else on the Mac): processor time against all cores,
   memory against the Mac's memory, and disk and network transfer. The network half counts
-  only what dux counts itself, the download of a model, because macOS does not tell an app
-  its network bytes. Click the bars for the numbers and the last 60 seconds. Nothing of it
+  what dux counts itself, because macOS does not tell an app its network bytes: the web
+  requests of DuckDB in its windows (remote files, extensions), each when it has ended, and
+  the download of a model. Click the bars for the numbers and the last 60 seconds. Nothing of it
   is stored or sent anywhere, and Settings > General switches the bars off. The same bars
   are under the input in Ask.
 - View > Show Column Explorer (⌘I) shows statistics for every column of a result.

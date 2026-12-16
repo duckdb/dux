@@ -13,6 +13,9 @@ enum StateSettings {
         "max_temp_directory_size", "enable_external_file_cache", "external_file_cache_spill", "extension_directory", "search_path", "schema",
         // Follows from the number of threads and the memory limit (measured: it moves when threads is set).
         "write_buffer_row_group_memory_limit",
+        // The log is the engine's where it counts the database's traffic (LocalTraffic.swift), and a setting of the
+        // whole database at any time: how it is set is not a session's state.
+        "enable_logging", "logging_level", "logging_mode", "enabled_log_types", "disabled_log_types", "logging_sink",
     ]
     /// Cannot be set while a database runs (measured with 2.0.1: each refuses even its own
     /// value), or must not be handed on (locking the configuration, unsigned extensions).

@@ -133,9 +133,10 @@ private func close(_ a: Double, _ b: Double, within tolerance: Double = 1e-9) ->
         let counter = TransferCounter()
         counter.add(received: 1200)
         counter.add(received: -5)
-        counter.add(sent: 300)
-        counter.add(sent: 0)
-        #expect(counter.totals.received == 1200 && counter.totals.sent == 300)
+        // What DuckDB's requests moved comes in both directions at once.
+        counter.add(received: 800, sent: 300)
+        counter.add(received: 0, sent: 0)
+        #expect(counter.totals.received == 2000 && counter.totals.sent == 300)
     }
 }
 
@@ -298,7 +299,7 @@ private func close(_ a: Double, _ b: Double, within tolerance: Double = 1e-9) ->
         #expect(LoadWords.diskValue(reading) == "R 36 MB/s · W 340 KB/s" && LoadWords.networkValue(reading) == "↓ 12 MB/s · ↑ 0 KB/s")
         #expect(LoadWords.value(.cpu, reading) == "16 percent of all cores: 1.3 of 8 cores")
         #expect(LoadWords.value(.memory, reading) == "26 percent of this computer’s memory: 4.2 GB of 16 GB")
-        #expect(LoadWords.value(.transfer, reading) == "Disk: reading 36 MB/s, writing 340 KB/s. Model downloads: receiving 12 MB/s, sending 0 KB/s")
+        #expect(LoadWords.value(.transfer, reading) == "Disk: reading 36 MB/s, writing 340 KB/s. Network: receiving 12 MB/s, sending 0 KB/s")
         // Every bar has a name and a tip that says what it is held against; none speaks of anything but the app.
         for bar in LoadWords.Bar.allCases {
             #expect(!LoadWords.label(bar).isEmpty && LoadWords.label(bar).contains("dux"))

@@ -9,6 +9,7 @@ import AssistantLlama
 import ClientIdentity
 import DuckDBEngine
 import Foundation
+import SystemLoad
 import VegaLite
 import WinSDK
 import Workbench
@@ -78,8 +79,13 @@ final class Core {
         environment = ProcessInfo.processInfo.environment
         let support = LlamaRuntime.supportDirectory(home: home, environment: environment)
         scratch = support.appendingPathComponent("Cache/Window-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        engine = try LocalEngine(configuration: .init(resultStoreDirectory: scratch.appendingPathComponent("Results", isDirectory: true),
-                                                       scratchDirectory: SessionCore.scratchDirectory(home: home, environment: environment)))
+        var configuration = LocalEngine.Configuration(resultStoreDirectory: scratch.appendingPathComponent("Results", isDirectory: true),
+                                                      scratchDirectory: SessionCore.scratchDirectory(home: home, environment: environment))
+        // For the load bars' network half (LoadCore.swift): what DuckDB's requests moved, and only while the bars
+        // are switched on (with "Show the load of dux" off nothing is counted).
+        configuration.onTraffic = { received, sent in TransferCounter.shared.add(received: received, sent: sent) }
+        configuration.countsTraffic = { Preferences.showsLoad }
+        engine = try LocalEngine(configuration: configuration)
         var options = InstanceOptions()
         // DuckDB's library for Windows has no httpfs and no full-text search in it: the build puts them beside the program.
         if let installed = LlamaRuntime.installedExtensions(environment: environment) { options.extensionDirectory = installed }

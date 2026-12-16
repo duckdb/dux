@@ -11,11 +11,15 @@ final class Scratch {
     let engine: LocalEngine
 
     /// - Parameter minimumFreeDiskSpace: what is to stay free on the disk (`nil`: the engine's own figure).
-    init(inMemoryRowLimit: Int = 100_000, minimumFreeDiskSpace: Int? = nil) throws {
+    /// - Parameter onTraffic: who is told what the databases moved over the network (`nil`: nobody, and their log is left alone).
+    init(inMemoryRowLimit: Int = 100_000, minimumFreeDiskSpace: Int? = nil, onTraffic: (@Sendable (UInt64, UInt64) -> Void)? = nil,
+         countsTraffic: (@Sendable () -> Bool)? = nil) throws {
         directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("duckdb-engine-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("home"), withIntermediateDirectories: true)
         var configuration = LocalEngine.Configuration(resultStoreDirectory: directory.appendingPathComponent("results"), inMemoryRowLimit: inMemoryRowLimit, threads: TestTiming.threads)
         if let minimumFreeDiskSpace { configuration.minimumFreeDiskSpace = minimumFreeDiskSpace }
+        configuration.onTraffic = onTraffic
+        if let countsTraffic { configuration.countsTraffic = countsTraffic }
         engine = try LocalEngine(configuration: configuration)
         #if os(Windows)
         // On Windows httpfs and fts are not in the engine's library: scripts\build-windows.ps1 fetches them beside it and

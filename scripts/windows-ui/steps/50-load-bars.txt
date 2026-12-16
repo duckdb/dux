@@ -9,7 +9,7 @@ wait Sql.Editor 30 .*
 wait Sql.Load 15 ^Load of dux$
 wait Sql.Load.cpu 15 ^Processor load of dux: .* of all cores: [0-9.]+ of \d+ cores?$
 wait Sql.Load.memory 15 ^Memory use of dux: .* of this computer’s memory: [0-9.]+ (MB|GB) of [0-9.]+ (MB|GB)$
-wait Sql.Load.transfer 15 ^Disk and network transfer of dux: Disk: reading [0-9.]+ [KM]B/s, writing [0-9.]+ [KM]B/s\. Model downloads: receiving 0 KB/s, sending 0 KB/s$
+wait Sql.Load.transfer 15 ^Disk and network transfer of dux: Disk: reading [0-9.]+ [KM]B/s, writing [0-9.]+ [KM]B/s\. Network: receiving [0-9.]+ [KM]B/s, sending [0-9.]+ [KM]B/s$
 inside Sql.Load
 width Sql.Load 138 142
 inside Sql.Status
@@ -51,7 +51,7 @@ wait Load.Value.disk 5 ^R 3\d MB/s · W 8\d MB/s$
 wait Load.Note.disk 5 ^dux and its helpers · files and pipes$
 wait Load.Row.network 5 ^Network$
 wait Load.Value.network 5 ^↓ 0 KB/s · ↑ 0 KB/s$
-wait Load.Note.network 5 ^Model downloads by dux only$
+wait Load.Note.network 5 ^DuckDB requests · model downloads$
 wait Load.History.cpu 5 ^Processor, last 60 seconds$
 wait Load.History.network 5 ^Network transfer, last 60 seconds$
 inside Load.Title
@@ -84,7 +84,7 @@ theme light
 wait Sql.EditorPaint 5 theme light
 # A model arriving: the right half of the third bar.
 shell echo download> {back}\load-scene.txt
-wait Sql.Load.transfer 10 writing 1\d MB/s\. Model downloads: receiving 1\d MB/s, sending 0 KB/s$
+wait Sql.Load.transfer 10 writing 1\d MB/s\. Network: receiving 1\d MB/s, sending 0 KB/s$
 shot load-download-light
 # Under Ask's input: the same bars, with the same flyout.
 shell echo busy> {back}\load-scene.txt
