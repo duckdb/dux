@@ -245,6 +245,13 @@ $scenes += @{ steps = '67-remote-consent.txt'; arguments = @(); server = $true; 
 # (A copy of the shop as it was made: scenes before this one change its tables.)
 Copy-Item -Force -LiteralPath (Join-Path $data 'shop.duckdb') -Destination (Join-Path $data 'spread.duckdb')
 $scenes += @{ steps = '68-summary-distribution.txt'; arguments = @((Join-Path $data 'spread.duckdb')); environment = @{ DUX_WINDOW_STATE = (Join-Path $data 'state-distribution') } }
+# (How many files a view made for a dropped folder reads: its summary says so. The scene makes the views of Ask's
+# own database, `files` in memory, with the statements Ask uses.)
+New-Item -ItemType Directory -Force -Path (Join-Path $data 'sales') | Out-Null
+foreach ($month in 1..4) {
+  [IO.File]::WriteAllText((Join-Path $data "sales\sales_2023-0$month.csv"), "sale_id,day,city,amount`n$month-1,2023-0$month-01,Amsterdam,10`n$month-2,2023-0$month-02,Utrecht,20`n", $utf8)
+}
+$scenes += @{ steps = '69-summary-files.txt'; arguments = @(); environment = @{ DUX_WINDOW_STATE = (Join-Path $data 'state-summary-files') } }
 if ($Associations) { $scenes += @{ steps = '45-association.txt'; arguments = @(); environment = $files } }
 if ($Ask) {
   $scenes += @{ steps = '5-ask.txt'; arguments = @((Join-Path $data 'shop.duckdb')); environment = @{ DUX_WINDOW_STATE = $state }; crash = $true }

@@ -254,6 +254,7 @@ public struct ColumnSpread: Equatable {
 public enum SummaryOutline {
     public static func facts(_ model: TableSummaryModel, target: TableSummaryTarget) -> String {
         var facts = [target.kind == .view ? "View" : "Table"]
+        if let files = model.fileCount { facts.append(Words.files(files)) }
         switch model.rowCount {
         case .exact(let count): facts.append(Words.rows(count))
         case .estimate(let count), .counting(let count?): facts.append("about " + Words.rows(count))

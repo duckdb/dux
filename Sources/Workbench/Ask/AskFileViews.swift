@@ -305,12 +305,17 @@ public enum AskFileViews {
 
     // MARK: the database
 
+    /// Whether a database of this name holds the views of dropped files: `files`, or `files_2`, `files_3` … where that
+    /// name was taken.
+    public static func isViewsDatabase(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name == baseName || name.range(of: "^\(baseName)_[0-9]+$", options: .regularExpression) != nil
+    }
+
     /// Whether a database is the one the views are in: attached, in memory, and of the name. (A database in memory that
     /// the person attached under this very name counts as it.)
     public static func holdsViews(_ database: CatalogDatabase) -> Bool {
-        guard !database.isMain, database.path == nil else { return false }
-        let name = database.name.lowercased()
-        return name == baseName || name.range(of: "^\(baseName)_[0-9]+$", options: .regularExpression) != nil
+        !database.isMain && database.path == nil && isViewsDatabase(database.name)
     }
 
     /// The database's name in this catalog, and whether it is there. A name that a database of the person's has, or a
