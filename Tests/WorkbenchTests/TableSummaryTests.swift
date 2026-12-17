@@ -258,4 +258,39 @@ private func eventually(_ what: String, timeout: TimeInterval = TestTiming.patie
         #expect(model.summaryTab == nil && summary.target == nil)
         await model.close()
     }
+
+    /// A view that DUX made for a dropped file or folder (Ask's `files` database) says how many files it reads: its
+    /// comment is the pattern, and the files counted are those the pattern finds now.
+    @Test func aViewOfDroppedFilesSaysHowManyFilesItReads() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("summary-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["sales-01.csv", "sales-02.csv", "sales-03.csv"] { try "a\n1\n".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        let pattern = folder.path + "/sales-*.csv"
+        let column = CatalogColumn(name: "a", typeName: "BIGINT", typeClass: .number)
+        func target(_ kind: CatalogTable.Kind, _ path: [String], main: Bool = false, file: Bool = false, comment: String?) -> TableSummaryTarget {
+            TableSummaryTarget(path: path, kind: kind, columns: [column], isMainDatabase: main, databasePath: file ? "/tmp/other.duckdb" : nil, comment: comment)
+        }
+        // The view and what its summary says: the kind, the files, the columns, and that the database is in memory.
+        let sales = target(.view, ["files", "main", "sales"], comment: pattern)
+        #expect(TableSummaryModel.files(of: sales) == 3)
+        let model = TableSummaryModel()
+        model.show(sales)
+        #expect(model.fileCount == 3 && SummaryOutline.facts(model, target: sales) == "View · 3 files · 1 column · in memory")
+        // `files_2` is Ask's too, when `files` was taken.
+        #expect(TableSummaryModel.files(of: target(.view, ["files_2", "main", "sales"], comment: pattern)) == 3)
+        // Not a file count: a table, the window's own database, a database in a file, one file only (its comment names
+        // it), no comment, a pattern that finds nothing or one file now.
+        #expect(TableSummaryModel.files(of: target(.table, ["files", "main", "sales"], comment: pattern)) == nil)
+        #expect(TableSummaryModel.files(of: target(.view, ["main", "main", "sales"], main: true, comment: pattern)) == nil)
+        #expect(TableSummaryModel.files(of: target(.view, ["files", "main", "sales"], file: true, comment: pattern)) == nil)
+        #expect(TableSummaryModel.files(of: target(.view, ["files", "main", "one"], comment: folder.path + "/sales-01.csv")) == nil)
+        #expect(TableSummaryModel.files(of: target(.view, ["files", "main", "nothing"], comment: nil)) == nil)
+        #expect(TableSummaryModel.files(of: target(.view, ["files", "main", "gone"], comment: folder.path + "/gone-*.csv")) == nil)
+        // A pattern into the folders below is left out: the count would not be the files the view reads.
+        #expect(TableSummaryModel.files(of: target(.view, ["files", "main", "below"], comment: folder.path + "/**/*.csv")) == nil)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("sales-02.csv"))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("sales-03.csv"))
+        #expect(TableSummaryModel.files(of: sales) == nil)
+    }
 }

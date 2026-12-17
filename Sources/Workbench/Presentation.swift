@@ -39,6 +39,10 @@ public enum Words {
         count == 1 ? "1 column" : "\(Words.count(count)) columns"
     }
 
+    public static func files(_ count: Int) -> String {
+        count == 1 ? "1 file" : "\(Words.count(count)) files"
+    }
+
     /// "0.4 ms", "12 ms", "2.3 s", "1 min 12 s".
     public static func elapsed(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "" }

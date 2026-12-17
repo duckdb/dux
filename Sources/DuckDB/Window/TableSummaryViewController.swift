@@ -214,6 +214,7 @@ final class TableSummaryViewController: NSViewController, ResultGridDelegate {
         icon.image = WorkbenchTheme.symbol(isView ? "eye" : "tablecells", isView ? "View" : "Table", size: 17, weight: .medium)
         nameLabel.stringValue = target.qualifiedName
         var facts = [isView ? "View" : "Table"]
+        if let files = model.fileCount { facts.append(Words.files(files)) }
         switch model.rowCount {
         case .exact(let count): facts.append(Words.rows(count))
         case .estimate(let count), .counting(let count?): facts.append("about " + Words.rows(count))

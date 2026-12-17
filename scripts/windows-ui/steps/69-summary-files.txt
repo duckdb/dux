@@ -1,0 +1,24 @@
+# How many files a view reads, in its summary: a view that DUX made for a dropped folder (Ask's `files` database, in
+# memory) holds the pattern in its comment, and its summary counts the files the pattern finds now. A view of one
+# file, and a table, say no number.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+set Sql.Editor ATTACH ':memory:' AS files;\nCREATE VIEW files.main.sales AS SELECT * FROM read_csv('{data}/sales/sales_*-*.csv', union_by_name = true);\nCOMMENT ON VIEW files.main.sales IS '{data}/sales/sales_*-*.csv';\nCREATE VIEW files.main.one AS SELECT * FROM read_csv('{data}/sales/sales_2023-01.csv');\nCOMMENT ON VIEW files.main.one IS '{data}/sales/sales_2023-01.csv';\nCREATE TABLE plain AS SELECT 1 AS one;
+click Sql.RunAll
+wait Sidebar.Item.files.main.sales 20 ^View sales
+clickat Sidebar.Item.files.main.sales
+wait Summary.Title 10 ^files\.main\.sales$
+wait Summary.Facts 10 ^View . 4 files . 8 rows . 4 columns . in memory$
+shot summary-files-light
+theme dark
+shot summary-files-dark
+theme light
+# One file: its comment names it, and there is no number to give.
+clickat Sidebar.Item.files.main.one
+wait Summary.Title 10 ^files\.main\.one$
+wait Summary.Facts 10 ^View . 2 rows . 4 columns . in memory$
+# A table: no files at all.
+clickat Sidebar.Item.memory.main.plain
+wait Summary.Title 10 ^main\.plain$
+wait Summary.Facts 10 ^Table . 1 row . 1 column$

@@ -370,7 +370,7 @@ import DuckDBEngineMock
         // A mean beyond what a whole number holds (a column of hashes) is still a number to show.
         #expect(Words.number(1e20) == "1e+20" && Words.number(-9.3e18) == "-9.3e+18" && Words.number(123456.7) == "123,457" && Words.number(2.5) == "2.5")
         #expect(Words.compact(950) == "950" && Words.compact(12_340) == "12.3K" && Words.compact(60_000_000) == "60M" && Words.compact(1_200_000) == "1.2M")
-        #expect(Words.rows(1) == "1 row" && Words.columns(30) == "30 columns")
+        #expect(Words.rows(1) == "1 row" && Words.columns(30) == "30 columns" && Words.files(1) == "1 file" && Words.files(36) == "36 files")
         #expect(Words.elapsed(0.0004) == "0.4 ms" && Words.elapsed(0.012) == "12 ms" && Words.elapsed(2.345) == "2.35 s" && Words.elapsed(72) == "1 min 12 s")
         #expect(Words.percent(0) == "0%" && Words.percent(0.0004) == "<0.1%" && Words.percent(0.032) == "3.2%" && Words.percent(0.5) == "50%")
         // Nearly all is not all: 100% is said of the whole only.

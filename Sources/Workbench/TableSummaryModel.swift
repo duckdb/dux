@@ -105,6 +105,10 @@ public final class TableSummaryModel {
     /// "all 900 rows", "sample of 100,000 of 22,000,000 rows", "first 100 rows".
     public private(set) var profileBasis = ""
     public private(set) var rowCount = RowCount.unknown
+    /// How many files a view reads, when the view is one DUX made for a dropped file or folder: the views of Ask's
+    /// own database (`files`, `files_2`, … in memory; AskFileViews), whose comment is the path or pattern they were
+    /// made from. `nil` for anything else, and for a view of one file only (its comment names that file itself).
+    public private(set) var fileCount: Int?
     public private(set) var definition: String?
     /// False when the definition is only the columns as the catalog lists them.
     public private(set) var definitionIsDuckDBs = false
@@ -159,6 +163,7 @@ public final class TableSummaryModel {
         func shape(_ target: TableSummaryTarget) -> [String] { target.path + [target.kind.rawValue] + target.columns.flatMap { [$0.name, $0.typeName] } }
         guard shape(old) == shape(new) else { show(new); return }
         target = new
+        fileCount = Self.files(of: new)
         onChange?()
     }
 
@@ -196,6 +201,7 @@ public final class TableSummaryModel {
         definitionState = .idle
         profileBasis = ""
         rowCount = .unknown
+        fileCount = nil
         definition = nil
         definitionIsDuckDBs = false
         exactDistinct = [:]
@@ -237,10 +243,23 @@ public final class TableSummaryModel {
         Words.refusal(refusal).replacingOccurrences(of: " ⌘↩ to run", with: "")
     }
 
+    /// How many files a view made by DUX for a dropped file or folder reads. Only the views of Ask's own database
+    /// count (`files`, `files_2`, … in memory): their comment is the file or pattern they were made from, and the
+    /// files are those the pattern finds now (a file dropped into the folder later is counted too). A single file
+    /// has no number to give: `nil`. A pattern that goes into the folders below (`**`, a folder of subfolders) is
+    /// left out too: `AskPattern.expand` goes one folder deep, and a number that is wrong is worse than none.
+    static func files(of target: TableSummaryTarget) -> Int? {
+        guard target.kind == .view, !target.isMainDatabase, target.databasePath == nil, let database = target.path.first,
+              AskFileViews.isViewsDatabase(database), let source = target.comment, !source.isEmpty, !source.contains("**") else { return nil }
+        let count = AskPattern.expand(AskPath.slashed(source)).count
+        return count > 1 ? count : nil
+    }
+
     private func load(_ target: TableSummaryTarget, explicit: Bool) {
         loads += 1
         let generation = self.generation
         rowCount = target.estimatedRowCount.map { .estimate($0) } ?? .unknown
+        fileCount = Self.files(of: target)
         guard let instance else {
             onChange?()
             return
