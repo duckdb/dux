@@ -41,6 +41,10 @@ gone Models.Bar.slow
 clickat Models.Primary.quick
 wait Models.Status.quick 20 ^In use · will run on\b
 wait Models.Secondary.quick 5 ^Delete$
+# (The list is longer than the dialog: the wheel brings the two lines below the fold into sight.)
+wheel Models.Title -12
+inside Models.Primary.breaks
+inside Models.Primary.damaged
 # One that breaks off half way says so, keeps what arrived, and goes on from there.
 clickat Models.Primary.breaks
 wait Models.Status.breaks 20 ^The download stopped: .* are kept\.$
@@ -61,15 +65,21 @@ clickat Models.Primary.breaks
 wait Models.Status.breaks 10 ^In use · will run on\b
 wait Models.Status.quick 10 ^Ready$
 # Delete removes a model's file.
+wheel Models.Row.breaks 12
 clickat Models.Secondary.quick
 wait Models.Primary.quick 10 ^Download$
 # A model file of one's own: the system's chooser, and the file is in the list. One that is no model is refused.
+# (The list is longer than the dialog, and scrolls: the wheel brings the Import button at its end into sight.)
+wheel Models.Title -12
+inside Models.Import
 clickat Models.Import
 choose 15 {data}/my-own-model.gguf
 sleep 1500
 ids Models.Row.
 count Models.Row. 5
-# (The list is longer than the dialog now: the keyboard brings the button into sight.)
+# (The list has grown again: the wheel brings the button at its end back into sight.)
+wheel Models.Row.damaged -12
+inside Models.Import
 focus Models.Import
 key Enter
 choose 15 {data}/not-a-model.gguf

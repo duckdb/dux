@@ -394,8 +394,16 @@ public sealed partial class MainWindow
     private async void ShowModels()
     {
         if (page is SettingsPage) return;
-        var list = new ModelsList(handle, this, inDialog: true);
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Ui.Theme, Content = list, CloseButtonText = "Done", DefaultButton = ContentDialogButton.Close };
+        // (The list can be longer than the window is tall: it scrolls inside the dialog, as the words of About do.
+        // The content dialog itself does not scroll its content.)
+        var list = new ModelsList(handle, this, inDialog: true) { Margin = new Thickness(0, 0, 18, 0) };
+        var scroll = new ScrollViewer
+        {
+            Content = list, MaxHeight = 520,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Disabled,
+        };
+        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Ui.Theme, Content = scroll, CloseButtonText = "Done", DefaultButton = ContentDialogButton.Close };
         dialog.Resources["ContentDialogMaxWidth"] = 720.0;
         AutomationProperties.SetAutomationId(dialog, "Models.Dialog");
         list.HelpRequested += () => { dialog.Hide(); };
