@@ -175,8 +175,10 @@ public struct WindowChrome: Equatable, Sendable {
     /// mode with a symbol only, the mode's name as its tool tip and for VoiceOver.
     public static func switchSymbol(for mode: WindowMode) -> String {
         switch mode {
-        case .editor: return "tablecells"
+        case .editor: return "chevron.left.forwardslash.chevron.right"
         case .terminal: return "terminal"
         }
     }
+    /// The same for the editor's side showing a table as a spreadsheet.
+    public static let sheetSymbol = "tablecells"
 }

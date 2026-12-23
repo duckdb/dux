@@ -34,6 +34,11 @@ public struct TableSummaryTarget: Equatable, Sendable {
         self.databasePath = databasePath
     }
 
+    private init(path: [String], _ table: CatalogTable, in database: CatalogDatabase) {
+        self.init(path: path, kind: table.kind, columns: table.columns, estimatedRowCount: table.estimatedRowCount,
+                  isMainDatabase: database.isMain, databasePath: database.path, comment: table.comment)
+    }
+
     public var name: String { path.last ?? "" }
     /// "schema.table" in the window's own database, "database.schema.table" in an attached one.
     public var qualifiedName: String { (isMainDatabase ? Array(path.dropFirst()) : path).joined(separator: ".") }
@@ -51,8 +56,22 @@ public struct TableSummaryTarget: Equatable, Sendable {
     public static func find(_ path: [String], in snapshot: CatalogSnapshot) -> TableSummaryTarget? {
         guard path.count == 3, let database = snapshot.databases.first(where: { $0.name == path[0] }),
               let table = database.schemas.first(where: { $0.name == path[1] })?.tables.first(where: { $0.name == path[2] }) else { return nil }
-        return TableSummaryTarget(path: path, kind: table.kind, columns: table.columns, estimatedRowCount: table.estimatedRowCount,
-                                  isMainDatabase: database.isMain, databasePath: database.path, comment: table.comment)
+        return TableSummaryTarget(path: path, table, in: database)
+    }
+
+    /// The tables and views of every database, in the catalog's order; no more than `limit`. (In one walk: a `find`
+    /// for each is a search through all of them for each, a fifth of a second with 5,000 tables.)
+    public static func all(in snapshot: CatalogSnapshot, limit: Int = .max) -> [TableSummaryTarget] {
+        var all: [TableSummaryTarget] = []
+        for database in snapshot.databases {
+            for schema in database.schemas {
+                for table in schema.tables {
+                    guard all.count < limit else { return all }
+                    all.append(TableSummaryTarget(path: [database.name, schema.name, table.name], table, in: database))
+                }
+            }
+        }
+        return all
     }
 }
 

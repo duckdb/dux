@@ -62,7 +62,7 @@ enum SwitchStress {
             // Results on both sides: an answer with its rows, and a run in the SQL editor.
             _ = conversation.ask("What is our revenue by country?")
             await conversation.waitUntilIdle()
-            controller.chooseSegmentForChecks(1)
+            controller.chooseSegmentForChecks(.sql)
             controller.queryArea.editor?.text = "SELECT * FROM orders LIMIT 500;"
             controller.runStatement(nil)
             await controller.model.selectedTab?.waitForRun()
@@ -70,12 +70,12 @@ enum SwitchStress {
 
             for running in [false, true] {
                 if running {
-                    controller.chooseSegmentForChecks(0)
+                    controller.chooseSegmentForChecks(.ask)
                     _ = conversation.ask("How many pairs of numbers share a remainder?")
                     try await Shots.wait("the question to be worked on") { conversation.isRunning }
                 }
                 for round in 0..<200 {
-                    controller.chooseSegmentForChecks(round % 2 == 0 ? 1 : 0)
+                    controller.chooseSegmentForChecks(round % 2 == 0 ? .sql : .ask)
                     switches += 1
                     // Mostly at once, as fast clicks are; now and then the run loop turns (layout, drawing, the model's events).
                     if round % 7 == 0 { await Shots.pause(0.02) } else if round % 3 == 0 { await Task.yield() }
@@ -91,14 +91,14 @@ enum SwitchStress {
             // The round of three. The terminal's client is started and ended each time; in some
             // rounds it is killed under the window, and typed to before and after that.
             for round in 0..<24 {
-                for segment in [1, 2, 0, 2, 1, 0] {
+                for segment in [DatabaseWindowController.Segment.sql, .terminal, .ask, .sheet, .terminal, .sheet, .sql, .ask] {
                     print("switch stress: round \(round + 1), segment \(segment)")
                     controller.chooseSegmentForChecks(segment)
                     switches += 1
-                    let mode: WindowMode = segment == 2 ? .terminal : .editor
+                    let mode: WindowMode = segment == .terminal ? .terminal : .editor
                     // (Every other time without waiting for the switch to end: the click that comes too early is refused, not queued.)
-                    if round % 2 == 0 || segment == 2 { try await settle(controller, mode) } else { await Shots.pause(0.03); try await Shots.wait("the switch to end", timeout: 30) { !controller.machine.isSwitching } }
-                    if segment == 2, controller.machine.mode == .terminal, let terminal = controller.terminal {
+                    if round % 2 == 0 || segment == .terminal { try await settle(controller, mode) } else { await Shots.pause(0.03); try await Shots.wait("the switch to end", timeout: 30) { !controller.machine.isSwitching } }
+                    if segment == .terminal, controller.machine.mode == .terminal, let terminal = controller.terminal {
                         terminal.writeForChecks("SELECT 42;\n")
                         if round % 3 == 0, let child = terminal.childForChecks {
                             kill(child, SIGKILL)

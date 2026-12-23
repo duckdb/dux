@@ -95,13 +95,13 @@ extension CoreTests {
     @Test func theHelpIsReadWithTheCoresOwnFigures() async throws {
         let core = try Fixture.started()
         let pages = core.helpDocuments()
-        for topic in HelpTopic.allCases {
+        for topic in HelpTopic.onWindows {
             #expect(pages[topic]?.problems.isEmpty == true, "\(topic.rawValue): \(pages[topic]?.problems ?? [])")
         }
         for (name, value) in WindowsHelp.figures(home: core.home, environment: core.environment, duckdb: core.engine.libraryVersion) { #expect(!value.isEmpty, "\(name) is empty") }
         #expect(WindowsHelp.figures(home: "C:\\Users\\someone", environment: ["LOCALAPPDATA": "C:\\Users\\someone\\AppData\\Local"], duckdb: "2.0.1")["model.folder"] == "%LOCALAPPDATA%\\DuckDB\\Models")
         let help = core.call(["cmd": "help", "topic": "privacy"])
-        #expect((help["topics"] as? [[String: Any]])?.count == HelpTopic.allCases.count && help["title"] as? String == "dux Help")
+        #expect((help["topics"] as? [[String: Any]])?.count == HelpTopic.onWindows.count && help["title"] as? String == "dux Help")
         #expect((help["page"] as? [String: Any])?["title"] as? String == "Privacy and security")
         // A place: the page and the piece of its heading.
         let place = core.call(["cmd": "help", "link": "help:settings#data"])

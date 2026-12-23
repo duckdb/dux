@@ -91,7 +91,8 @@ shell's startup file, after asking; deleting them undoes it.
 
 ## First steps
 
-A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
+A window has a switch in its toolbar: **Ask**, **SQL**, **Sheet** and **Terminal**. (Sheet
+is in the app for the Mac only so far.)
 
 ### Ask
 
@@ -151,6 +152,23 @@ A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
   opens a DuckDB database file in a window of its own; Attach Database… adds one to the
   current window.
 - Extensions… in the menu with the DuckDB mark lists DuckDB's extensions and installs them.
+
+### Sheet
+
+A table as a spreadsheet: View > Sheet (⌘3), or right-click a table in the sidebar and choose
+Open in Sheet.
+
+- Double-click a cell, or select it and type, to change its value. The app writes it to the
+  table with an UPDATE as soon as you enter it; there is no Save. Undo (⌘Z) takes it back.
+- Text that starts with `=` is a formula: `=E2*F2`, `=SUM(E:E)`, `=IF([@price]>10, "many", "few")`,
+  with about a hundred functions of the usual spreadsheets. While you type one, a click on a
+  cell puts its name in. When a value changes, the formulas that use it are calculated again.
+- Drag the small square at the corner of the selection to fill a formula or a series down, or
+  double-click it to fill to the last row. A filled column is one SQL statement.
+- Type below the last row, or click the + there, to add a row; right-click a header or a row number for the rest.
+- The table holds the results as plain values. The formulas are kept by the app, with the
+  window. Views can be looked at but not changed.
+- The list button at the lower right shows the SQL that was run and opens it in the editor.
 
 ### Terminal
 

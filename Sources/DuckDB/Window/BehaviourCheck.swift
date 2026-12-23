@@ -278,7 +278,7 @@ extension Shots {
 
         // MARK: keys alone
         step("keys: the results and the conversation with keys alone")
-        window.chooseSegmentForChecks(1)
+        window.chooseSegmentForChecks(.sql)
         await pause(0.3)
         expect(window.window.firstResponder === window.queryArea.editor?.textView, "the SQL editor does not open with the keyboard in it")
         setText(window, "SELECT range AS id, range * 2 AS twice, 'duck ' || range AS name FROM range(200);\n")
@@ -335,10 +335,10 @@ extension Shots {
             await pause(0.4)
             expect(host.firstResponder === editor.textView, "after a sheet the keyboard is in \(named(host.firstResponder)), not in the editor")
             // To the Terminal and back.
-            window.chooseSegmentForChecks(2)
+            window.chooseSegmentForChecks(.terminal)
             await pause(1.0)
             let inTerminal = named(host.firstResponder)
-            window.chooseSegmentForChecks(1)
+            window.chooseSegmentForChecks(.sql)
             await pause(1.0)
             print("behaviours: keys: in the Terminal the keyboard is in \(inTerminal); back in the editor in \(named(host.firstResponder))")
             expect(inTerminal.contains("Terminal"), "in the Terminal the keyboard is in \(inTerminal)")
@@ -382,7 +382,7 @@ extension Shots {
         expect(grid.hasTheKeyboard, "the results lost the keyboard to \(named(host.firstResponder))")
 
         // The conversation: the question is typed, Shift-Return is a line of it, Return asks, and the next one can be typed at once.
-        window.chooseSegmentForChecks(0)
+        window.chooseSegmentForChecks(.ask)
         await pause(0.4)
         if let asking = window.surfaces.askArea?.shown {
             conversation.clear()
@@ -598,7 +598,7 @@ extension Shots {
         guard coordinator.openFirstWindow(testInput: []) else { throw Failure(description: "no first window") }
         try await settle(coordinator)
         let window = coordinator.windows[0]
-        if window.surfaces.surface != .ask { window.chooseSegmentForChecks(0) }
+        if window.surfaces.surface != .ask { window.chooseSegmentForChecks(.ask) }
         await pause(0.5)
         guard let asking = window.surfaces.askArea?.shown else { throw Failure(description: "no conversation shows") }
         let conversation = window.model.ask
@@ -959,7 +959,7 @@ extension Shots {
         print("locked-results: the first window says \((first.noticeBar.isHidden ? "nothing" : first.noticeBar.text).debugDescription)")
         expect(first.model.instance != nil, "the window has no database")
         expect(!first.noticeBar.isHidden && first.noticeBar.text.contains("held in memory"), "the first window does not say that results are held in memory")
-        if first.surfaces.surface != .sql { first.chooseSegmentForChecks(1) }
+        if first.surfaces.surface != .sql { first.chooseSegmentForChecks(.sql) }
         await pause(0.3)
         setText(first, "SELECT range AS id FROM range(1234);\n")
         try await runAndWait(first, all: true)

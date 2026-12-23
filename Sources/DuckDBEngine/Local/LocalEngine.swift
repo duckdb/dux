@@ -853,6 +853,9 @@ final class LocalInstance: Instance, @unchecked Sendable {
         }
         guard let open else { return }
         let workers = [meta, storeMeta, reader, analysis, janitor, sorter] + lock.withLock { extraWorkers }
+        // (Held for good: a session its owner lets go of in this moment would otherwise be freed at the end of this
+        // function, with its queue held, and the system ends a process that frees a queue that is held.)
+        for session in open { _ = Unmanaged.passRetained(session) }
         for session in open { session.haltForExit() }
         for worker in workers { worker.connection.interrupt() }
         for queue in open.map(\.worker.queue) + workers.map(\.queue) {
@@ -1196,6 +1199,8 @@ final class ExitGuard: @unchecked Sendable {
         while working > 0, gate.wait(until: until) {}
         gate.unlock()
         let (open, parsers) = lock.withLock { (instances.values.compactMap { $0() }, syntaxes.compactMap { $0() }) }
+        // (Held for good, like their sessions: freed at the end of this function, with its queue held, one would end the process.)
+        for instance in open { _ = Unmanaged.passRetained(instance) }
         for instance in open { instance.closeForExit(deadline: deadline) }
         for syntax in parsers { syntax.holdForExit(deadline: deadline) }
     }

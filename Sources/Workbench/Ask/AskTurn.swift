@@ -412,14 +412,14 @@ public struct PersistedConversation: Codable, Equatable, Sendable {
     public var isEmpty: Bool { turns.isEmpty && (subjects ?? []).isEmpty && (draft ?? "").isEmpty && (queued ?? []).isEmpty }
 }
 
-/// Which of the two surfaces of a database window is up: asking, or the SQL editor.
+/// Which of the surfaces of a database window is up: asking, the SQL editor, or a table as a sheet.
 public enum WorkSurface: String, Codable, Sendable, CaseIterable {
-    case ask, sql
+    case ask, sql, sheet
 
     /// What a window shows: what it showed last; a new window asks when a model is ready
     /// and is the SQL editor when none is (with a quiet offer to get one).
     public static func initial(saved: String?, modelReady: Bool, assistantAvailable: Bool = true) -> WorkSurface {
-        guard assistantAvailable else { return .sql }
+        guard assistantAvailable else { return saved == WorkSurface.sheet.rawValue ? .sheet : .sql }
         if let saved, let surface = WorkSurface(rawValue: saved) { return surface }
         return modelReady ? .ask : .sql
     }

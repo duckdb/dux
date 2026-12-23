@@ -365,7 +365,7 @@ extension Shots {
         let file = options.home.appendingPathComponent("penguins.parquet")
         try? FileManager.default.removeItem(at: file)
         try FileManager.default.copyItem(at: sample, to: file)
-        scratch.chooseSegmentForChecks(0)
+        scratch.chooseSegmentForChecks(.ask)
         await pause(0.6)
         let conversation = scratch.model.ask
         guard scratch.surfaces.ask?.dropped([file]) == true else { throw Failure(description: "upgrade: the conversation did not take a dropped file") }
@@ -380,7 +380,7 @@ extension Shots {
         guard conversation.turns.count == 3, conversation.turns.allSatisfy({ $0.state == .finished }) else {
             throw Failure(description: "upgrade: the conversation ended as \(conversation.turns.map(\.state)): \(conversation.turns.last?.failure ?? "")")
         }
-        scratch.chooseSegmentForChecks(1)
+        scratch.chooseSegmentForChecks(.sql)
         await pause(0.8)
         await scratch.model.waitForCatalog()
         // A filter in its sidebar.
@@ -395,7 +395,7 @@ extension Shots {
         try await settle(coordinator)
         let second = coordinator.windows[1]
         second.model.forEveryConversation { $0.usesToolSession = true }
-        second.chooseSegmentForChecks(1)
+        second.chooseSegmentForChecks(.sql)
         await pause(0.8)
         setText(second, "CREATE OR REPLACE TABLE orders AS SELECT range AS id, range * 3 AS total FROM range(1000);\n\nSELECT * FROM orders WHERE total > 2000;\n", cursor: 5)
         try await runAndWait(second, all: true)
@@ -412,7 +412,7 @@ extension Shots {
         coordinator.newDatabaseWindow(nil)
         try await wait("the second scratch window") { coordinator.windows.count == 3 }
         try await settle(coordinator)
-        coordinator.windows[2].chooseSegmentForChecks(1)
+        coordinator.windows[2].chooseSegmentForChecks(.sql)
         await pause(0.8)
         setText(coordinator.windows[2], "-- thoughts for later\nSELECT 1;", cursor: 3)
         await pause(1.5)

@@ -98,6 +98,8 @@ extension Shots {
         if phase == "locked-results" { return try await lockedResultsCheck(options) }
         if phase == "terminal" { return try await terminalCheck(options) }
         if phase == "many-views" { return try await manyViewsCheck(options) }
+        if phase == "sheet" { return try await sheetCheck(options) }
+        if phase.hasPrefix("sheet-at-random") { return try await sheetAtRandom(seed: UInt64(phase.split(separator: ":").dropFirst().first ?? "") ?? 1, options) }
         if phase.hasPrefix("first-minutes") { return try await firstMinutesCheck(phase, options) }
         if phase.hasPrefix("upgrade-") { return try await upgradeCheck(phase, options) }
         if phase.hasPrefix("long-conversation") { return try await longConversationCheck(Int(phase.split(separator: ":").dropFirst().first ?? "") ?? 300, options) }

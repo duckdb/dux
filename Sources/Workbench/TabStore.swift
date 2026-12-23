@@ -108,6 +108,9 @@ public struct PersistedTabs: Codable, Equatable, Sendable {
     /// Conversations whose tabs were closed, newest last (without their rows).
     public var askClosed: [PersistedConversation]?
 
+    /// The table that was open as a sheet, and the formulas of the tables (Sheet/SheetKeeping.swift).
+    public var sheets: PersistedSheets?
+
     /// The conversations as tabs, whichever way they were written.
     public var conversations: [PersistedConversation] {
         if let askTabs, !askTabs.isEmpty { return askTabs }
@@ -150,6 +153,7 @@ public struct PersistedTabs: Codable, Equatable, Sendable {
         askTabs = ReadLosses.lenient(decoder) { try values.decodeIfPresent([Readable].self, forKey: .askTabs) }?.compactMap(\.conversation)
         askSelected = ReadLosses.lenient(decoder) { try values.decodeIfPresent(Int.self, forKey: .askSelected) }
         askClosed = ReadLosses.lenient(decoder) { try values.decodeIfPresent([Readable].self, forKey: .askClosed) }?.compactMap(\.conversation)
+        sheets = try? values.decodeIfPresent(PersistedSheets.self, forKey: .sheets)
         if let count = askTabs?.count, let chosen = askSelected, !(0..<max(count, 1)).contains(chosen) { askSelected = 0 }
     }
 }

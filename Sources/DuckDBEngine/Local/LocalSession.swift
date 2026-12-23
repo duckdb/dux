@@ -146,12 +146,12 @@ final class LocalSession: Session, @unchecked Sendable {
         // Behind whatever is running or waiting on this session.
         // (Not once the process is leaving: nothing is closed then, see `ExitGuard`.)
         // (The instance waits for it before it counts as closed: while a connection is open the database is, and its file.)
+        // (Said now and not when its turn comes: until then a statement may still be running that nobody else knows of.)
+        guard ExitGuard.shared.begin() else { return }
         let closing = instance.sessionsClosing
         closing.enter()
         worker.queue.async { [worker, store] in
-            defer { closing.leave() }
-            guard ExitGuard.shared.begin() else { return }
-            defer { ExitGuard.shared.end() }
+            defer { closing.leave(); ExitGuard.shared.end() }
             worker.connection.close(); store.close()
         }
     }
@@ -462,6 +462,20 @@ final class LocalSession: Session, @unchecked Sendable {
             if result.catalogMayHaveChanged { instance.catalogMayHaveChanged() }
             return result
         }
+    }
+
+    func read(_ sql: String, maxRows: Int) async throws -> TextRows {
+        if let nul = LocalSession.nulError(in: sql) { throw EngineError.sql(nul) }
+        let answer: Result<TextRows, EngineError> = await enqueue(sql) { [self] _ in
+            guard !isClosed else { return .failure(.closed) }
+            do {
+                let rows = try worker.connection.execute(sql, maxRows: maxRows) { [self] in !wasInterrupted }
+                return .success(TextRows(columnNames: rows.names, cells: rows.cells, isComplete: rows.complete))
+            } catch let error as NativeError {
+                return .failure(.sql(SQLErrorParser.parse(error.text, sql: sql).withLineContext(in: sql)))
+            } catch { return .failure(.closed) }
+        }
+        return try answer.get()
     }
 
     /// A query: its rows go to the result store. `limit` for a preview: that many rows at most.

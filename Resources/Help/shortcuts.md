@@ -31,6 +31,19 @@ Some commands change their name with the window in front: with a conversation in
 | ⌘C | Copy the selection |
 | Esc | Go back to the latest result |
 
+## In the sheet {#sheet}
+
+| Keys | What they do |
+|---|---|
+| Arrow keys | Move; with ⇧ select; with ⌘ go to the edge |
+| Return | Change what is in the cell; while typing, enter it and go down |
+| Tab ⇧Tab | Enter it and go to the right or to the left |
+| Esc | Leave the cell as it was |
+| Delete | Empty the selected cells |
+| ⌘D ⌘R | Fill the selection from its first row, or from its first column |
+| ⌘Z ⇧⌘Z | Take back the last change, or do it again |
+| ⌘C ⌘X ⌘V | Copy, cut and paste, also from and to other spreadsheets |
+
 ## In Ask {#ask}
 
 | Keys | What they do |

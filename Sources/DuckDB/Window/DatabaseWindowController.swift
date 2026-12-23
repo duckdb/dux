@@ -523,6 +523,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             self.showCatalog()
             self.applySidebarRule()
             self.queryArea.catalogChanged()
+            self.surfaces.sheet.catalogChanged()
         }
         model.reattachesDatabases = environment.settings.reattachDatabases
         model.onRestoreChange = { [weak self] in
@@ -780,7 +781,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
     /// The items of the mode the window is in (or is switching to); see `ToolbarItems`.
     private var wantedToolbarItems: [NSToolbarItem.Identifier] {
-        ToolbarItems.identifiers(for: .editor, asking: surfaces.hasAsk && surfaces.surface == .ask).map(Self.identifier)
+        ToolbarItems.identifiers(for: .editor, asking: surfaces.surface != .sql).map(Self.identifier)
     }
 
     /// For checks and pictures: where the mode switch is in the window, and whether Run, Live Preview and the Column Explorer can be used.
@@ -1133,6 +1134,8 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// window's one transient tab. `section`: the part to bring into view (Preview Data, Show Definition).
     func sidebar(_ sidebar: SidebarViewController, summarize path: [String], section: TableSummaryViewController.Section?, debounced: Bool) {
         guard machine.mode == .editor, !machine.isSwitching else { return }
+        // (Where a table is worked on as a sheet, a click opens another one there.)
+        if isSheet { if let target = TableSummaryTarget.find(path, in: model.catalog) { surfaces.sheet.open(target) }; return }
         if debounced {
             model.showSummary(of: path, after: 0.15)
         } else if model.showSummary(of: path), let section {
@@ -1143,6 +1146,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// A double click or Return on a table or view: a query tab on it (its transient tab, kept).
     func sidebar(_ sidebar: SidebarViewController, query path: [String]) {
         guard machine.mode == .editor, !machine.isSwitching else { NSSound.beep(); return }
+        if isSheet { openInSheet(path); return }
         guard model.openQuery(onObject: path) != nil else { return }
         window.makeKeyAndOrderFront(nil)
         queryArea.editor?.focus()
@@ -1258,9 +1262,19 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         if chosen.mode == machine.mode { surfaces.focus() }
     }
 
-    /// For checks: a click on a segment of the mode switch (0 Ask, 1 SQL, 2 Terminal with an assistant).
-    func chooseSegmentForChecks(_ index: Int) {
+    /// The segments of the switch by name: which index each has depends on whether there is an assistant.
+    enum Segment { case ask, sql, sheet, terminal }
+
+    /// For checks: a click on a segment of the mode switch.
+    func chooseSegmentForChecks(_ segment: Segment) {
         guard modeControl.isEnabled else { return }
+        let index: Int
+        switch segment {
+        case .ask: index = surfaces.segment(of: .ask)
+        case .sql: index = surfaces.segment(of: .sql)
+        case .sheet: index = surfaces.segment(of: .sheet)
+        case .terminal: index = surfaces.segment(for: .terminal)
+        }
         modeControl.selectedSegment = index
         // As `modeChosen`, with the question about a running client answered "End It".
         let chosen = surfaces.choice(forSegment: index)
@@ -1269,7 +1283,18 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         if chosen.mode == machine.mode { surfaces.focus() }
     }
 
-    @objc func showEditorMode(_ sender: Any?) { setMode(.editor) }
+    func sidebar(_ sidebar: SidebarViewController, openInSheet path: [String]) { openInSheet(path) }
+
+    /// View > Editor: the SQL editor when the sheet is up, else back from the terminal to what was there.
+    @objc func showEditorMode(_ sender: Any?) {
+        if surfaces.surface == .sheet { surfaces.show(.sql); queryArea.editor?.focus() }
+        setMode(.editor)
+    }
+    @objc func showSheetMode(_ sender: Any?) {
+        surfaces.show(.sheet)
+        setMode(.editor)
+        surfaces.focus()
+    }
     @objc func showTerminalMode(_ sender: Any?) { setMode(.terminal) }
 
     /// Switches the window's mode, after asking when something would be ended by it.
@@ -1433,7 +1458,10 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             // (⌘S is for a scratch window only: a database file is saved as it goes.)
             return inEditor && isOpen && (menuItem.tag == 0 || reference.isScratch)
         case #selector(showEditorMode(_:)):
-            menuItem.state = machine.mode == .editor ? .on : .off
+            menuItem.state = machine.mode == .editor && surfaces.surface != .sheet ? .on : .off
+            return !machine.isSwitching
+        case #selector(showSheetMode(_:)):
+            menuItem.state = machine.mode == .editor && surfaces.surface == .sheet ? .on : .off
             return !machine.isSwitching
         case #selector(showTerminalMode(_:)):
             menuItem.state = machine.mode == .terminal ? .on : .off
@@ -1542,6 +1570,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// Back in front: whatever changed underneath meanwhile (an attached file, the terminal of another window) shows.
     func windowDidBecomeKey(_ notification: Notification) {
         if machine.mode == .editor { model.refreshCatalogQuietly() }
+        if isSheet { model.sheet.refresh() }
     }
 
     func windowDidResize(_ notification: Notification) { rememberFrame(); stateChanged() }

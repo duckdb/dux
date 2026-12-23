@@ -31,7 +31,7 @@ public enum HelpOutline {
 
     /// The topics in the list's order: `{id, title}`.
     public static func topics() -> [[String: Any]] {
-        HelpTopic.allCases.map { ["id": $0.rawValue, "title": $0.title] }
+        HelpTopic.onWindows.map { ["id": $0.rawValue, "title": $0.title] }
     }
 
     /// A page: `{id, title, pieces}`; a piece is `{kind: p|h|list|code|table, …}`, a heading with its `anchor`. What

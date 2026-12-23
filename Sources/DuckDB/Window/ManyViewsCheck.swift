@@ -61,7 +61,7 @@ extension Shots {
         guard coordinator.openFirstWindow(testInput: []) else { throw Failure(description: "no first window") }
         try await settle(coordinator)
         let window = coordinator.windows[0]
-        window.chooseSegmentForChecks(1)
+        window.chooseSegmentForChecks(.sql)
         await pause(0.5)
         let watch = MainThreadWatch()
         defer { watch.stop() }
@@ -88,7 +88,7 @@ extension Shots {
 
         // MARK: log
         if wants("log") {
-            window.chooseSegmentForChecks(0)
+            window.chooseSegmentForChecks(.ask)
             await pause(0.5)
             guard let asking = window.surfaces.askArea?.shown else { throw Failure(description: "no conversation shows") }
             let conversation = window.model.ask
@@ -115,7 +115,7 @@ extension Shots {
                 frame.size.width -= 160
                 window.window.setFrame(frame, display: true)
             }
-            window.chooseSegmentForChecks(1)
+            window.chooseSegmentForChecks(.sql)
             await pause(0.3)
         }
 
@@ -194,9 +194,26 @@ extension Shots {
             }
             setText(window, "SELECT name FROM ducks_0042 WHERE id = 1;\n")
             try await measure("sidebar: a statement is typed and run with that catalog") { try await runAndWait(window) }
+            // One of them as a sheet: opening it, a new row, the list of the tables under the grid.
+            let sheet = window.surfaces.sheet, sheetModel = window.model.sheet
+            if let target = TableSummaryTarget.find([name, "main", "ducks_0042"], in: window.model.catalog) {
+                try await measure("sidebar: the sheet is chosen with that catalog") { window.chooseSegmentForChecks(.sheet) }
+                try await measure("sidebar: a table is opened as a sheet") { sheet.open(target); await sheetModel.waitUntilIdle() }
+                try await measure("sidebar: a new row is typed into it") {
+                    if let error = await sheetModel.enter("7", row: 0, column: 0) { expect(false, "a new row was not taken: \(error.message)") }
+                    await sheetModel.waitUntilIdle()
+                    await window.model.waitForCatalog()
+                }
+                expect(sheetModel.rowCount == 1, "the sheet has \(sheetModel.rowCount) rows after the first was typed")
+                var list: (count: Int, chosen: String?) = (0, nil)
+                try await measure("sidebar: the sheet's list of tables is opened") { list = sheet.tableListForChecks() }
+                expect(list.count > tables && list.chosen == "ducks_0042", "the sheet's list has \(list.count) tables, chosen is \(list.chosen ?? "none")")
+                window.chooseSegmentForChecks(.sql)
+                await pause(0.3)
+            } else { expect(false, "ducks_0042 is not in the catalog") }
             try await measure("sidebar: the window's state is written") { for each in coordinator.windows { each.model.saveNow() } }
             // A question with that catalog: what the model is given about the tables fits its context.
-            window.chooseSegmentForChecks(0)
+            window.chooseSegmentForChecks(.ask)
             await pause(0.5)
             window.surfaces.askArea?.newConversation()
             await pause(0.3)
@@ -209,7 +226,7 @@ extension Shots {
             }
             if let turn = conversation.turns.last { print("many-views: sidebar: the question ended \(turn.state)\(turn.failure.map { " (\($0.prefix(200)))" } ?? "")") }
             expect(conversation.turns.last?.failureKind != "contextFull", "the question was too long for the model with that catalog")
-            window.chooseSegmentForChecks(1)
+            window.chooseSegmentForChecks(.sql)
             await pause(0.3)
         }
 

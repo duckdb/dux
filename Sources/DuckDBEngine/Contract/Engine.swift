@@ -498,6 +498,18 @@ public protocol Session: AnyObject, Sendable {
     /// (`InstanceOptions.autoinstallExtensions`).
     func run(_ sql: String, options: RunOptions, onProgress: (@Sendable (QueryProgress) -> Void)?) async -> RunOutcome
 
+    /// Runs one statement whose rows are few and wanted at once, and gives them as text, in
+    /// memory: what a grid over a LIVE table asks for as it scrolls (`SheetModel`), again and
+    /// again as the table changes. Nothing of it reaches the result store: there is no
+    /// `ResultHandle`, nothing is kept and nothing has to be disposed of. It takes its turn on
+    /// the session like a run, sees the session's temporary tables and its open transaction,
+    /// and is no read-only run: it is for statements the app writes itself.
+    ///
+    /// At most `maxRows` rows are read (`TextRows.isComplete` says whether that was all).
+    /// Throws `EngineError.sql` for an error of DuckDB's, an interrupt among them, and
+    /// `EngineError.closed`.
+    func read(_ sql: String, maxRows: Int) async throws -> TextRows
+
     /// Runs a statement for the live preview, if `policy` allows it: only the first
     /// `policy.rowLimit` rows, and only for `policy.timeBudget` seconds, after which the engine
     /// interrupts it itself and returns `.paused`. Nothing that could change anything, reach the
@@ -595,6 +607,7 @@ public extension Session {
     func runReadOnly(_ sql: String, onProgress: (@Sendable (QueryProgress) -> Void)? = nil) async -> RunOutcome {
         await run(sql, options: .readOnly, onProgress: onProgress)
     }
+    func read(_ sql: String, maxRows: Int) async throws -> TextRows { throw EngineError.unavailable("Reading rows") }
     func lastRunStatistics() async -> RunStatistics? { nil }
     func explain(_ statement: String, policy: PreviewPolicy) async -> OperatorProfile? { nil }
     var currentDatabase: String { "" }
@@ -605,6 +618,25 @@ public extension Session {
     func preview(_ statement: String, target: PreviewTarget, policy: PreviewPolicy) async -> PreviewOutcome {
         target.kind == .statement ? await preview(statement, policy: policy) : .notPreviewable(.empty)
     }
+}
+
+/// The rows of `Session.read`: every value as DuckDB casts it to VARCHAR, `nil` for NULL.
+public struct TextRows: Sendable, Equatable {
+    public var columnNames: [String]
+    /// Row after row.
+    public var cells: [String?]
+    /// False when there were more rows than were asked for.
+    public var isComplete: Bool
+    public var columnCount: Int { columnNames.count }
+    public var rowCount: Int { columnNames.isEmpty ? 0 : cells.count / columnNames.count }
+
+    public init(columnNames: [String], cells: [String?], isComplete: Bool = true) {
+        self.columnNames = columnNames
+        self.cells = cells
+        self.isComplete = isComplete
+    }
+
+    public subscript(row: Int, column: Int) -> String? { cells[row * columnNames.count + column] }
 }
 
 /// Progress of a running statement.

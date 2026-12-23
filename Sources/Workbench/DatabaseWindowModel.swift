@@ -114,6 +114,8 @@ public final class DatabaseWindowModel {
 
     // The summary of a table or view in the window's one transient tab (TableSummaryModel.swift).
     public let summary = TableSummaryModel()
+    /// The table that is open as a sheet (Sheet/SheetModel.swift).
+    public let sheet = SheetModel()
     /// The object the transient tab is about; `nil`: there is no such tab. Never written with the tabs.
     public internal(set) var summaryTab: TableSummaryTarget?
     /// The transient tab is in front (`selectedTab` stays the query tab that was, and is again when it goes).
@@ -182,6 +184,7 @@ public final class DatabaseWindowModel {
             storeKey = nil
         }
         restoreTabs()
+        sheet.onKeep = { [weak self] in self?.scheduleSave() }
     }
 
     /// Where the engine keeps this window's results between launches (before `open`).
@@ -248,6 +251,7 @@ public final class DatabaseWindowModel {
             openEnded()
             self.instance = instance
             summary.attach(instance, syntax: engine.syntax)
+            sheet.attach(instance, syntax: engine.syntax)
             for tab in tabs { tab.attach(try instance.newSession()) }
             if let makeResultPersistence { resultPersistence = makeResultPersistence(instance) }
             for conversation in conversations { conversation.attach(instance, syntax: engine.syntax, persistence: resultPersistence) }
@@ -438,6 +442,9 @@ public final class DatabaseWindowModel {
         // The summary is of the instance that goes: its tab goes with it.
         if summaryTab != nil { summaryTab = nil; isSummarySelected = false; onTabsChange?() }
         summary.attach(nil, syntax: nil)
+        // (What was typed a moment ago is written first.)
+        await sheet.waitUntilIdle()
+        sheet.attach(nil, syntax: nil)
         if let instance {
             self.instance = nil
             // What the store was told about kept results (an order set a moment ago) is in it before it closes.
@@ -576,6 +583,7 @@ public final class DatabaseWindowModel {
             sidebarExpanded = saved.sidebarExpanded
             sidebarSelection = saved.sidebarSelection
             fileViewsReveal = FileViewsReveal(restoring: saved.sidebarFilesOpened)
+            if let sheets = saved.sheets { sheet.restore(sheets) }
             restoreConversations(saved)
         } else {
             tabs = [QueryTabModel(number: 1)]
@@ -690,6 +698,7 @@ public final class DatabaseWindowModel {
         state.sidebarExpanded = sidebarExpanded
         state.sidebarSelection = sidebarSelection
         state.sidebarFilesOpened = fileViewsReveal.kept
+        state.sheets = sheet.persisted
         persistConversations(into: &state)
         return state
     }

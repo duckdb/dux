@@ -1,7 +1,7 @@
 // How asking sits in a database window. The window's two MODES stay what they are (the
 // editor's side, which holds the database, and the terminal, which is handed the file); the
-// editor's side now has two SURFACES, Ask and SQL, on the same open database. The switch in
-// the toolbar shows all three: Ask | SQL | Terminal.
+// editor's side has three SURFACES, Ask, SQL and Sheet, on the same open database. The switch
+// in the toolbar shows all of them: Ask | SQL | Sheet | Terminal.
 import AppKit
 import Assistant
 import DuckDBEngine
@@ -16,6 +16,8 @@ final class SurfaceContainerViewController: NSViewController {
     /// The conversations as tabs (AskAreaViewController.swift), and the view of the one in front.
     let askArea: AskAreaViewController?
     var ask: AskViewController? { askArea?.shown }
+    /// A table as a spreadsheet (Sheet/SheetViewController.swift).
+    let sheet: SheetViewController
     let services: AskServices
     private(set) var surface = WorkSurface.sql
     /// The person (or a saved state) has said which surface: a model that becomes ready later does not move the window.
@@ -30,6 +32,7 @@ final class SurfaceContainerViewController: NSViewController {
     init(editor: NSViewController, model: DatabaseWindowModel, services: AskServices, syntax: SQLSyntax) {
         self.editor = editor
         self.services = services
+        sheet = SheetViewController(model: model)
         askArea = services.isAvailable ? AskAreaViewController(model: model, services: services, syntax: syntax) : nil
         super.init(nibName: nil, bundle: nil)
     }
@@ -79,6 +82,11 @@ final class SurfaceContainerViewController: NSViewController {
             askArea.view.isHidden = true
             askArea.onShowModels = { [weak self] in self?.onShowModels() }
         }
+        addChild(sheet)
+        sheet.view.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sheet.view)
+        sheet.view.pin(to: root)
+        sheet.view.isHidden = true
         view = root
         token = services.setup?.observe { [weak self] in self?.modelsChanged() }
     }
@@ -89,7 +97,7 @@ final class SurfaceContainerViewController: NSViewController {
     /// (found out a moment after launch: until then a new window is the SQL editor).
     func showInitial(saved: String?) {
         _ = view
-        guard hasAsk else { return }
+        guard hasAsk else { apply(WorkSurface.initial(saved: saved, modelReady: false, assistantAvailable: false)); return }
         decided = saved != nil || services.setup?.isLoaded == true
         apply(WorkSurface.initial(saved: saved, modelReady: services.opensNewWindowsAsking && services.setup?.activeModel != nil))
     }
@@ -102,9 +110,12 @@ final class SurfaceContainerViewController: NSViewController {
 
     private func apply(_ new: WorkSurface) {
         _ = view
-        surface = hasAsk ? new : .sql
+        let isNew = new != surface
+        surface = hasAsk || new != .ask ? new : .sql
         askArea?.view.isHidden = surface != .ask
-        editor.view.isHidden = surface == .ask
+        editor.view.isHidden = surface != .sql
+        sheet.view.isHidden = surface != .sheet
+        if isNew, surface == .sheet { sheet.comesToFront() }
         reviewOffer()
         onChange()
     }
@@ -112,7 +123,7 @@ final class SurfaceContainerViewController: NSViewController {
     private func modelsChanged() {
         if !decided, services.setup?.isLoaded == true {
             decided = true
-            if services.opensNewWindowsAsking, services.setup?.activeModel != nil, surface != .ask { apply(.ask) }
+            if services.opensNewWindowsAsking, services.setup?.activeModel != nil, surface == .sql { apply(.ask) }
         }
         reviewOffer()
     }
@@ -132,20 +143,30 @@ final class SurfaceContainerViewController: NSViewController {
     @objc private func getModel(_ sender: Any?) { onShowModels() }
     @objc private func dismissOffer(_ sender: Any?) { services.setup?.dismissOffer() }
 
-    func focus() { if surface == .ask { askArea?.focus() } }
+    func focus() {
+        switch surface {
+        case .ask: askArea?.focus()
+        case .sheet: sheet.focus()
+        case .sql: break
+        }
+    }
 
-    // MARK: the switch: Ask | SQL | Terminal
+    // MARK: the switch: Ask | SQL | Sheet | Terminal
 
-    /// Makes a mode switch one of three segments (it was made with the two modes).
+    /// The surfaces there are, in the order of the switch; the terminal comes after them.
+    private var surfaces: [WorkSurface] { hasAsk ? [.ask, .sql, .sheet] : [.sql, .sheet] }
+
+    /// Makes a mode switch one with a segment for each surface (it was made with the two modes).
     func configure(_ control: NSSegmentedControl) {
-        guard hasAsk else { return }
         let small = control.controlSize == .small
-        control.segmentCount = 3
-        let segments: [(String, String, String)] = [
-            ("bubble.left.and.text.bubble.right", "Ask", "Ask: questions about your data in plain language"),
-            (WindowChrome.switchSymbol(for: .editor), "SQL", "SQL: the editor, queries with their results"),
-            (WindowChrome.switchSymbol(for: .terminal), "Terminal", "Terminal: the DuckDB command line client"),
-        ]
+        let segments: [(String, String, String)] = surfaces.map { surface in
+            switch surface {
+            case .ask: return ("bubble.left.and.text.bubble.right", "Ask", "Ask: questions about your data in plain language")
+            case .sql: return (WindowChrome.switchSymbol(for: .editor), "SQL", "SQL: the editor, queries with their results")
+            case .sheet: return (WindowChrome.sheetSymbol, "Sheet", "Sheet: a table as a spreadsheet, with formulas")
+            }
+        } + [(WindowChrome.switchSymbol(for: .terminal), "Terminal", "Terminal: the DuckDB command line client")]
+        control.segmentCount = segments.count
         for (index, segment) in segments.enumerated() {
             control.setImage(WorkbenchTheme.symbol(segment.0, segment.1, size: small ? 11 : 13), forSegment: index)
             control.setToolTip(segment.2, forSegment: index)
@@ -155,18 +176,13 @@ final class SurfaceContainerViewController: NSViewController {
 
     /// The segment for where the window is (or is going).
     func segment(for mode: WindowMode) -> Int {
-        guard hasAsk else { return WindowMode.allCases.firstIndex(of: mode) ?? 0 }
-        return mode == .terminal ? 2 : (surface == .ask ? 0 : 1)
+        mode == .terminal ? surfaces.count : segment(of: surface)
     }
+    func segment(of surface: WorkSurface) -> Int { surfaces.firstIndex(of: surface) ?? 0 }
 
     /// What a click on a segment asks for: the mode, and the surface when it is the editor's side.
     func choice(forSegment index: Int) -> (mode: WindowMode, surface: WorkSurface?) {
-        guard hasAsk else { return (WindowMode.allCases[min(max(0, index), WindowMode.allCases.count - 1)], nil) }
-        switch index {
-        case 0: return (.editor, .ask)
-        case 1: return (.editor, .sql)
-        default: return (.terminal, nil)
-        }
+        surfaces.indices.contains(index) ? (.editor, surfaces[index]) : (.terminal, nil)
     }
 }
 
@@ -177,12 +193,25 @@ extension DatabaseWindowController {
         model.forEveryConversation { $0.basePolicy = policy }
         surfaces.onShowModels = { [weak self] in self?.showModels() }
         surfaces.askArea?.onOpenInEditor = { [weak self] sql in self?.openInSQLEditor(sql) }
+        surfaces.sheet.onOpenInEditor = { [weak self] sql in self?.openInSQLEditor(sql) }
+        model.sheet.onCatalogChange = { [weak self] in self?.model.refreshCatalog() }
         surfaces.askArea?.onOpen = { [weak self] in self?.onOpenFiles?() }
     }
 
     /// The Ask surface is what the window shows: ⌘T, ⌘W, ⌃⇥ and the tab commands of the
     /// menus are about its conversations, not about the query tabs.
     var isAsking: Bool { machine.mode == .editor && !machine.isSwitching && surfaces.hasAsk && surfaces.surface == .ask }
+
+    /// The Sheet surface is what the window shows.
+    var isSheet: Bool { machine.mode == .editor && !machine.isSwitching && surfaces.surface == .sheet }
+
+    /// A table or view of the sidebar as a sheet.
+    func openInSheet(_ path: [String]) {
+        guard machine.mode == .editor, !machine.isSwitching, let target = TableSummaryTarget.find(path, in: model.catalog) else { NSSound.beep(); return }
+        surfaces.show(.sheet)
+        surfaces.sheet.open(target)
+        surfaces.focus()
+    }
 
     /// There are models to list (an assistant is plugged in), the window is not in the
     /// terminal's hands and has no sheet up.

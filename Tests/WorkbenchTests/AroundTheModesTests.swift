@@ -241,8 +241,8 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         let directory = HelpContent.windowsDirectory(besideProgram: nil)
         #expect(directory != nil)
         // Every file in the folder is a topic, and every topic has its file.
-        #expect(Set((try? FileManager.default.contentsOfDirectory(atPath: directory?.path ?? "")) ?? []) == Set(HelpTopic.allCases.map { $0.rawValue + ".md" }))
-        for topic in HelpTopic.allCases {
+        #expect(Set((try? FileManager.default.contentsOfDirectory(atPath: directory?.path ?? "")) ?? []) == Set(HelpTopic.onWindows.map { $0.rawValue + ".md" }))
+        for topic in HelpTopic.onWindows {
             let page = windowsPages[topic] ?? HelpDocument()
             #expect(page.problems.isEmpty, "windows/\(topic.rawValue).md: \(page.problems)")
             #expect(page.title == topic.title)
@@ -261,7 +261,7 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
             }
         }
         var buttons = 0, settings = 0, commands = 0
-        for topic in HelpTopic.allCases {
+        for topic in HelpTopic.onWindows {
             for mention in windowsPages[topic]?.mentions ?? [] {
                 switch mention {
                 case .menu, .key: commands += 1
@@ -297,7 +297,7 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         let address = try NSRegularExpression(pattern: #"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s)>\]|"'`]+"#)
         let figure = try NSRegularExpression(pattern: #"\d[\d,.]*\s?(GB|MB|KB|ms\b|seconds?\b|minutes?\b|hours?\b|days?\b|rows\b|files\b|views\b|steps\b|statements\b|points\b|tokens\b)"#)
         let directory = HelpContent.windowsDirectory(besideProgram: nil)
-        for topic in HelpTopic.allCases {
+        for topic in HelpTopic.onWindows {
             let file = HelpContent.file(topic, in: directory) ?? ""
             let whole = NSRange(file.startIndex..., in: file)
             #expect(address.firstMatch(in: file, range: whole) == nil, "windows/\(topic.rawValue).md has a web address typed into it")
@@ -333,7 +333,7 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         let first = try #require((list["items"] as? [[String: Any]])?.first)
         #expect((first["runs"] as? [[String: Any]])?.first?["s"] as? String == "Appearance")
         #expect((first["marks"] as? [Int])?.prefix(2) == [0, 10])
-        #expect(HelpOutline.topics().count == HelpTopic.allCases.count && HelpOutline.topics().first?["title"] as? String == HelpTopic.gettingStarted.title)
+        #expect(HelpOutline.topics().count == HelpTopic.onWindows.count && HelpOutline.topics().first?["title"] as? String == HelpTopic.gettingStarted.title)
         // A search finds the part, and says the words to mark.
         let found = HelpOutline.search("unpacked archives", in: windowsPages)
         let hits = try #require(found["hits"] as? [[String: Any]])

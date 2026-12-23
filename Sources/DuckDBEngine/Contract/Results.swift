@@ -15,6 +15,9 @@ public enum ColumnClass: String, Sendable, CaseIterable {
     case binary
     /// UUID, ENUM and whatever else.
     case other
+
+    /// The kind of values a type of DuckDB's holds, by the type's name as DuckDB writes it.
+    public init(typeName: String) { self = columnClass(ofTypeNamed: typeName) }
 }
 
 public enum ColumnAlignment: String, Sendable {

@@ -9,6 +9,7 @@ public enum HelpTopic: String, CaseIterable, Sendable {
     case asking
     case files
     case editor
+    case sheet
     case charts
     case terminal
     case model
@@ -25,6 +26,7 @@ public enum HelpTopic: String, CaseIterable, Sendable {
         case .asking: return "Asking questions"
         case .files: return "Your files"
         case .editor: return "The SQL editor"
+        case .sheet: return "The sheet"
         case .charts: return "Charts"
         case .terminal: return "The terminal"
         case .model: return "The local model"
@@ -43,6 +45,7 @@ public enum HelpTopic: String, CaseIterable, Sendable {
         case .asking: return "sparkles"
         case .files: return "doc.on.doc"
         case .editor: return "chevron.left.forwardslash.chevron.right"
+        case .sheet: return "tablecells"
         case .charts: return "chart.bar"
         case .terminal: return "terminal"
         case .model: return "cpu"
@@ -53,6 +56,9 @@ public enum HelpTopic: String, CaseIterable, Sendable {
         case .troubleshooting: return "wrench.and.screwdriver"
         }
     }
+
+    /// The topics of the help for Windows: the sheet is in the app for the Mac only so far.
+    public static let onWindows = allCases.filter { $0 != .sheet }
 }
 
 /// A place in the help: a topic, or a heading of it that has an anchor. Written

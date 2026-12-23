@@ -91,7 +91,7 @@ private let values = HelpValues(menu: menu, values: ["size": "5.7 GB"])
                     "help:editor#" + String(repeating: "a", count: 41), ""] {
             #expect(HelpLink(bad) == nil, "\(bad) was taken")
         }
-        #expect(HelpTopic.allCases.count == 12 && Set(HelpTopic.allCases.map(\.title)).count == 12)
+        #expect(HelpTopic.allCases.count == 13 && Set(HelpTopic.allCases.map(\.title)).count == 13)
         #expect(Set(SettingsPane.allCases.map { HelpPlace($0) }).count == SettingsPane.allCases.count)
     }
 

@@ -1014,9 +1014,9 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
             }
         }
 
-        if let edit = menu("Edit"), !edit.items.contains(where: { $0.action == Selector(("undo:")) }) {
-            edit.insertItem(item("Undo", Selector(("undo:")), "z"), at: 0)
-            edit.insertItem(item("Redo", Selector(("redo:")), "Z"), at: 1)
+        if let edit = menu("Edit"), !edit.items.contains(where: { $0.action == #selector(UndoActions.undo(_:)) }) {
+            edit.insertItem(item("Undo", #selector(UndoActions.undo(_:)), "z"), at: 0)
+            edit.insertItem(item("Redo", #selector(UndoActions.redo(_:)), "Z"), at: 1)
             edit.insertItem(.separator(), at: 2)
             edit.insertItem(item("Cut", #selector(NSText.cut(_:)), "x"), at: 3)
             if let paste = edit.items.firstIndex(where: { $0.action == #selector(NSText.paste(_:)) }) {
@@ -1063,6 +1063,7 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
             func insert(_ new: NSMenuItem) { view.insertItem(new, at: index); index += 1 }
             insert(item("Editor", #selector(DatabaseWindowController.showEditorMode(_:)), "1"))
             insert(item("Terminal", #selector(DatabaseWindowController.showTerminalMode(_:)), "2"))
+            insert(item("Sheet", #selector(DatabaseWindowController.showSheetMode(_:)), "3"))
             insert(.separator())
             insert(item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
             insert(item("Show Column Explorer", #selector(DatabaseWindowController.toggleColumnExplorer(_:)), "i"))

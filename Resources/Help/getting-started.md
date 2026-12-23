@@ -2,15 +2,16 @@
 
 With {{app}} for the Mac you can ask questions about your data in plain language, write SQL in an editor that shows results as you type, and use the DuckDB command line client in a window. Everything runs on this Mac. This help is part of the app and describes {{version}}; it works offline, and nothing in it is fetched from anywhere.
 
-## Three ways to work {#modes}
+## Four ways to work {#modes}
 
-A database window shows one of three things. The switch at the right end of the toolbar changes between them.
+A database window shows one of four things. The switch at the right end of the toolbar changes between them.
 
 - **Ask**: you type a question, and a model that runs on this Mac answers it with DuckDB. See [Asking questions](help:asking).
 - **SQL**: the editor, with the results under it. See [The SQL editor](help:editor).
+- **Sheet**: a table as a spreadsheet, with values you can change and formulas. See [The sheet](help:sheet).
 - **Terminal**: the DuckDB command line client. See [The terminal](help:terminal).
 
-{{menu:View > Editor}} and {{menu:View > Terminal}} change between the editor and the terminal from the keyboard. Coming back from the terminal, the window shows whichever of Ask and SQL it showed before. Between Ask and SQL you change with the switch.
+{{menu:View > Editor}}, {{menu:View > Sheet}} and {{menu:View > Terminal}} change between the editor, the sheet and the terminal from the keyboard. Coming back from the terminal, the window shows whichever of Ask, SQL and Sheet it showed before. To Ask you change with the switch.
 
 Ask needs a model, which is a download you start yourself ([The local model](help:model)). Until a model is ready, a new window shows the SQL editor, with a line that offers {{ui:Get a Model…}}. Once a model is ready, a new window shows Ask.
 

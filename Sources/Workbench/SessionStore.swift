@@ -73,7 +73,7 @@ public struct WindowState: Codable, Equatable, Sendable, Identifiable {
     public var workspace: String
     /// "editor" or "terminal" (`WindowMode`).
     public var mode: String?
-    /// "ask" or "sql" (`WorkSurface`): which side of the editor's mode was up; `nil` in a state from before there were two.
+    /// "ask", "sql" or "sheet" (`WorkSurface`): which side of the editor's mode was up; `nil` in a state from before there were two.
     public var surface: String?
     public var frame: StoredRect?
     /// The name of the screen it was on, for whoever reads the file.

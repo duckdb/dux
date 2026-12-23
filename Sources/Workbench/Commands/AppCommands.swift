@@ -149,6 +149,7 @@ public enum AppCommands {
             AppCommand("view.ask", nil, nil, own("Ctrl+1"), as: ["View", "Ask"]),
             AppCommand("view.editor", ["View", "Editor"], "⌘1", own("Ctrl+2"), as: ["View", "SQL"]),
             AppCommand("view.terminal", ["View", "Terminal"], "⌘2", own("Ctrl+3")),
+            AppCommand("view.sheet", ["View", "Sheet"], "⌘3", .notYet("The sheet is a view of the Mac's; its model is shared already.")),
             AppCommand("view.sidebar", ["View", "Show Sidebar"], "⌃⌘S", own("Ctrl+B"), group: true),
             AppCommand("view.columnExplorer", ["View", "Show Column Explorer"], "⌘I", keys("Ctrl+I")),
             AppCommand("view.hideQueryLog", ["View", "Hide Query Log in Ask"], nil, plain),

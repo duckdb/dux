@@ -274,7 +274,7 @@ extension Shots {
             // The sidebar as it was left: the row of the files open, the file's view in it.
             await pause(0.5)
             expect(window.sidebar.rowsForShots.contains { $0.hasSuffix(" penguins") }, "the sidebar came back without the file's view in sight (it was open at the quit): \(window.sidebar.rowsForShots)")
-            window.chooseSegmentForChecks(0)
+            window.chooseSegmentForChecks(.ask)
             await pause(0.6)
             window.surfaces.ask?.scrollToEndForShots()
             await pause(0.3)
@@ -301,7 +301,7 @@ extension Shots {
         print("first minutes: offered for this Mac: \(offered.entry.name) (\(setup.memoryLine))")
 
         // 2. The conversation without a model.
-        window.chooseSegmentForChecks(0)
+        window.chooseSegmentForChecks(.ask)
         await pause(0.5)
         try picture(window.window, "ask-without-a-model")
         expect(window.surfaces.surface == .ask, "the switch's first segment did not show the conversation")
@@ -385,7 +385,7 @@ extension Shots {
         expect(chartShows(window, conversation.turns.last { $0.question.contains("bar chart") }), "the answer with a chart shows no chart")
 
         // 7. The SQL editor: what is there for somebody who has only asked so far; a statement of their own.
-        window.chooseSegmentForChecks(1)
+        window.chooseSegmentForChecks(.sql)
         await pause(0.8)
         await window.model.waitForCatalog()
         try picture(window.window, "sql-first-look")
@@ -405,13 +405,13 @@ extension Shots {
         try await waitForRows(window)
         try picture(window.window, "sql-first-result")
         // 8. The terminal, and back (the question about the client that runs is answered "End Session and Switch").
-        window.chooseSegmentForChecks(2)
+        window.chooseSegmentForChecks(.terminal)
         try await wait("the terminal's client", timeout: 30) { window.terminalIsRunning }
         await pause(1.5)
         try picture(window.window, "terminal")
         let question = ModeSwitch.question(from: .terminal, to: .editor, runningQueries: 0, terminalIsRunning: true, confirmClose: appSettings.confirmClose)
         print("first minutes: going back from the terminal asks: \(question.title) — \(question.text) [\(question.confirmButton)] [Cancel]")
-        window.chooseSegmentForChecks(1)
+        window.chooseSegmentForChecks(.sql)
         try await wait("the editor to be back") { window.machine.mode == .editor && !window.machine.isSwitching }
         await window.model.waitForCatalog()
         await pause(0.6)

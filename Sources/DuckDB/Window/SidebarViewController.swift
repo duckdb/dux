@@ -21,6 +21,8 @@ protocol SidebarDelegate: AnyObject {
     func sidebar(_ sidebar: SidebarViewController, summarize path: [String], section: TableSummaryViewController.Section?, debounced: Bool)
     /// A query tab on a table or view (a double click, Return).
     func sidebar(_ sidebar: SidebarViewController, query path: [String])
+    /// "Open in Sheet": the table as a spreadsheet.
+    func sidebar(_ sidebar: SidebarViewController, openInSheet path: [String])
     /// "Locate…" and "Remove" on the notice about a database of the last session that could not be attached again.
     func sidebar(_ sidebar: SidebarViewController, locate notice: AttachmentNotice)
     func sidebar(_ sidebar: SidebarViewController, remove notice: AttachmentNotice)
@@ -529,6 +531,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if let node = clickedNode, outline.clickedRow >= 0 {
             if node.isTableOrView {
                 add("Query in New Tab", #selector(queryInNewTab(_:)))
+                add("Open in Sheet", #selector(openInSheet(_:)))
                 add("Preview Data", #selector(previewData(_:)))
                 add("Summarize", #selector(summarize(_:)))
                 menu.addItem(.separator())
@@ -553,6 +556,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func queryInNewTab(_ sender: Any?) {
         guard let node = clickedNode, node.isTableOrView else { return }
         delegate?.sidebar(self, query: node.path)
+    }
+
+    @objc private func openInSheet(_ sender: Any?) {
+        guard let node = clickedNode, node.isTableOrView else { return }
+        delegate?.sidebar(self, openInSheet: node.path)
     }
 
     /// "Preview Data": the summary, with its first rows in view.

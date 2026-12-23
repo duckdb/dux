@@ -461,6 +461,81 @@ and the sidebar's tooltips), the definition from `Catalog.definition`. When the 
 the whole table the distinct values are counted (`count(DISTINCT ...)` per column, by the
 preview); an estimate is marked with "≈", in the Column Explorer too.
 
+## A table as a sheet
+
+The Sheet surface shows one table as a spreadsheet and writes what is typed to it. `SheetModel`
+(`Sources/Workbench/Sheet`, no views) has a session of its own; `SheetViewController` and
+`SheetCanvasView` (`Sources/DuckDB/Sheet`) draw it. Not in the app for Windows.
+
+**Which row is where.** A row is found by its rowid. The sheet's rows are the table's in the order
+of their rowids: a plain range when there are no gaps (`SheetRows.dense`), else a temporary table
+of positions and rowids (`.listed`). A row number belongs to its row: sorting is a second
+temporary table over the first and changes what is seen, not what `B3` means.
+
+DuckDB gives a row a new rowid, at the end, when an UPDATE sets an indexed or unique column or one
+of a nested type. The sheet keeps such a row in its place. Until the COMMIT the row has a temporary
+rowid, above all others and in the order of writing: the edit follows it by that, which is why
+these rows are written one by one (up to 5,000), and puts the final rowids in their place when it
+is committed (`placeWrittenRows`). Opened again, the table is in its own order.
+
+**An edit is one transaction** (`SheetModel.edit`, `SheetEdit`), whatever it consists of: the look
+whether the table is still the one the sheet knows (the number of rows and the highest rowid; when
+they differ nothing is written and the rows are read again), the old values for Undo, the
+statements, and every formula that follows from them. When anything is refused all of it is rolled
+back, and the sheet, its formulas and its Undo are put back as they were. What is written is never half
+of an edit.
+
+An edit's body can run more than once, each time from the beginning, because a statement that fails
+ends DuckDB's transaction:
+
+- a formula could not be calculated: the next time each of its cells is on its own (`TRY`), and when
+  the table still refuses one, the cells that are written together are empty and say why
+  (`FormulaRegion.isEmptied`). A formula that was only just typed is refused instead;
+- a key was taken: perhaps only by a row that is about to get another one. The next time the keys are
+  emptied first (`emptiesKeys`);
+- the rows were numbered anew by a checkpoint: they are followed once.
+
+**Formulas.** `FormulaParser` makes a tree whose references are relative, so that a filled column is
+one tree with the rows it is in (`FormulaRegion`), and `FormulaCompiler` makes one statement of it:
+
+- about its own row only: `UPDATE t SET total = price * qty WHERE rowid BETWEEN …`;
+- about rows at a distance or ranges: window functions over the rows, joined back (`UPDATE … FROM`);
+- about the cell above in the same column (a running balance): a recursive query;
+- what none of these can say is calculated row by row.
+
+`FormulaBook` orders what has to be calculated after a change (strongly connected columns, and the
+direction in which rows need each other) and finds circles. A result that does not fit its column
+leaves its own cell empty, not the others.
+
+When rows are deleted (`FormulaBook.delete`), a formula that many rows share and that looks only at
+its neighbours stays one: the row above stays the row above, so a balance goes on. When it looks
+farther each row keeps the cells it had, and the region falls into parts with different distances.
+
+The table gets the results; the
+formulas are kept with the window's tabs (`PersistedTabs.sheets`, `SheetKeeping.swift`) and come
+back when the table has the same columns and as many rows as it had, or more at its end.
+
+An empty cell is NULL, and stays NULL through a calculation; a division by zero is NULL.
+
+**Undo.** A step keeps the cells' old values in temporary tables and the formulas as a value. A column
+that was deleted is not kept: the app asks first.
+
+**One after the other.** Edits wait for each other, and each is about the places that were on screen when it was
+asked for: when rows or columns have moved by its turn (`SheetModel.layout`) it is refused. Opening
+another table waits its turn as well, so that what was typed is written to the table it was typed into
+(`generation`). A
+checkpoint that closes the gaps of deleted rows gives the rows other rowids; the sheet follows
+that when the number of rows is the same (`followRenumbering`), and then keeps the formulas that
+give what the table has.
+
+`DuckDB --render-shots <dir> --home <dir> --session-check sheet` uses the surface with keys and
+clicks, off every screen, looks into the table after each step and draws it.
+`--session-check sheet-at-random:<seed>` does 400 things in an order nobody would choose, and then
+compares the sheet with the table and every result with its formula. The model alone is tried in the
+same way by `SheetWholeEditTests.atRandom`, in a table with a key, a CHECK, a NOT NULL and a list:
+what is refused has to leave nothing behind, and Undo, Redo, calculating again and opening again have
+to give what was there (`DUX_SHEET_SEEDS=1-200` for more than the few that always run).
+
 ## Filtering a result
 
 The rows of a result are filtered by the engine over all of them (`ResultHandle.filtered(by:)`),
@@ -796,8 +871,9 @@ queues: it waits for each turn before the next.
 ### The window
 
 The window's modes stay Editor and Terminal (`ModeMachine`: who has the database file). The
-editor's side has two surfaces, `WorkSurface.ask` and `.sql`, on the same instance
-(`SurfaceContainerViewController`); the switch shows Ask | SQL | Terminal. A new window asks
+editor's side has three surfaces, `WorkSurface.ask`, `.sql` and `.sheet` (see "A table as a
+sheet"), on the same instance (`SurfaceContainerViewController`); the switch shows Ask | SQL |
+Sheet | Terminal, and without an assistant SQL | Sheet | Terminal. A new window asks
 when a model is ready and is the SQL editor when none is, with one quiet line that offers
 the model for this Mac. The Ask surface: the turns, and one input ("Ask about your data";
 Return or ⌘↩ sends, ⇧↩ a new line, Esc cancels). A turn shows the question, the SQL in the
@@ -940,7 +1016,7 @@ The list of models (`ModelsViewController`) is in two places: a sheet on a datab
 and scrolling when it is taller than the tab allows). Both show the one `ModelSetupModel`
 of the process, so a download started in one is seen in the other.
 
-Not built: menu commands and ⌘1/⌘2/⌘3 for the three segments, voice. Charts: the next section.
+Not built: a menu command for Ask (the other segments have ⌘1, ⌘2 and ⌘3), voice. Charts: the next section.
 
 ## Charts
 
