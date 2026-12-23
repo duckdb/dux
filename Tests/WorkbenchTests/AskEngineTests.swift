@@ -442,7 +442,8 @@ private func call(_ name: String, _ arguments: [String: String] = [:]) -> ToolCa
         ask.model = { MockModelLibrary.catalogue[1] }
         ask.reask(turn.id, "never mind")
         await ask.waitUntilIdle()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        // (Taken out of the store behind the scenes: waited for, not given a fixed time.)
+        for _ in 0..<Int(TestTiming.patience * 50) where try await #require(window.instance).persistedResults().isEmpty == false { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(try await #require(window.instance).persistedResults().isEmpty)
         await window.close()
     }
@@ -600,7 +601,7 @@ private func call(_ name: String, _ arguments: [String: String] = [:]) -> ToolCa
         holdNumbers(try await cards(ask, try #require(second.dataBlocks.first).id), "the second turn's result")
         holdNumbers(try await cards(ask, "r1"), "an earlier turn's step")
         holdNumbers(try await cards(ask, "r2"), "an earlier turn's result")
-        try await Task.sleep(nanoseconds: 300_000_000)
+        for _ in 0..<Int(TestTiming.patience * 50) where !ask.turns.flatMap(\.dataBlocks).allSatisfy({ $0.keptID != nil }) { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(ask.turns.flatMap(\.dataBlocks).allSatisfy { $0.keptID != nil })
         await window.close()
 

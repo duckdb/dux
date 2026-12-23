@@ -68,8 +68,34 @@ final class Editing {
                 }
                 tab.previewChanged(state)
             }
+            // What the preview is of (a statement, or a part of one that was chosen): the tab's pane names it, and it
+            // is kept with the tab. A part chosen while the pane shows a run's result brings the preview back.
+            assistant.onTargetChange = { [weak self, weak tab, weak core, weak assistant] target in
+                guard let self, let tab, let core else { return }
+                tab.previewTarget = target
+                guard !self.restoringTarget else { return }
+                let kept = target.map(PersistedPreviewTarget.init)
+                if tab.savedPreviewTarget != kept {
+                    tab.savedPreviewTarget = kept
+                    core.model.scheduleSave()
+                }
+                if let assistant, !assistant.resultPaneShowsPreview, !tab.isRunning {
+                    tab.showPreview()
+                    assistant.resultPaneShowsPreview = tab.paneShowsPreview
+                }
+            }
+            // (The part of a statement the preview was of when the tab was left: chosen again. A whole statement
+            // needs no choosing: the preview follows the cursor.)
+            if let kept = tab.savedPreviewTarget, kept.kind != PreviewTargetInfo.Kind.wholeStatement.rawValue,
+               let info = kept.info(statementAt: { session.snapshot.statement(at: $0)?.index }) {
+                restoringTarget = true
+                assistant.selectPreviewTarget(info)
+                restoringTarget = false
+            }
         }
-        let policy = settings.previewPolicy
+        assistant.resultPaneShowsPreview = tab.paneShowsPreview
+        // (Remote files are previewed in this window once "Allow" was answered to the bar that asks.)
+        let policy = settings.previewPolicy.allowingRemotePreviews(remotePreviewsAllowed)
         if assistant.liveQuery.policy != policy { assistant.liveQuery.policy = policy }
         if tab.previewPolicy != policy { tab.previewPolicy = policy }
         if assistant.isLivePreviewEnabled != settings.livePreview { assistant.isLivePreviewEnabled = settings.livePreview }
@@ -116,6 +142,36 @@ final class Editing {
         }
     }
     private var running = Set<UUID>()
+    private var restoringTarget = false
+    /// "Allow" was answered to the question whether a remote file is previewed: for this window from now on
+    /// (the setting stays what it is).
+    var remotePreviewsAllowed = false
+
+    /// What the line of crumbs under the editor says: "Preview of", then the whole query and the parts of it that
+    /// hold the cursor (or the one that was chosen), the one that is previewed marked; `nil` while the statement
+    /// has no parts and nothing is chosen. `part` is the chosen part's place in the text.
+    func preview(of tab: QueryTabModel) -> [String: Any]? {
+        guard let assistant = assistants[tab.id], assistant.hasPreviewParts else { return nil }
+        let crumbs = assistant.crumbs
+        guard !crumbs.isEmpty else { return nil }
+        let label = PreviewCrumbLabel(isLive: assistant.isLivePreviewEnabled, paneShowsPreview: tab.paneShowsPreview)
+        let current = assistant.liveQuery.target
+        var out: [String: Any] = ["lead": label.leadIn, "narrowed": assistant.targeting.isNarrowed]
+        out["crumbs"] = !label.showsCrumbs ? [] : crumbs.map { crumb -> [String: Any] in
+            let isCurrent = current?.range == crumb.range && current?.kind == crumb.kind
+            var entry: [String: Any] = ["title": crumb.title, "current": isCurrent, "strong": isCurrent && label.emphasisesCurrent, "enabled": crumb.unavailable == nil,
+                                        "help": Editing.windowsKeys(label.help(for: crumb, isCurrent: isCurrent))]
+            if let reason = crumb.unavailable { entry["unavailable"] = reason }
+            return entry
+        }
+        if let part = assistant.targetedPart { out["part"] = [part.location, part.length] }
+        return out
+    }
+
+    /// The Mac's keys for stepping into and out of a part, as this keyboard has them.
+    static func windowsKeys(_ text: String) -> String {
+        text.replacingOccurrences(of: "⌃⌘↓", with: "Ctrl+Shift+Down").replacingOccurrences(of: "⌃⌘↑", with: "Ctrl+Shift+Up")
+    }
 
     func state(hasFormatter: Bool) -> [String: Any] {
         ["autoFormat": settings.autoFormat.rawValue, "formatOnPaste": settings.formatOnPaste, "autoClose": settings.autoClosePairs,
@@ -214,6 +270,18 @@ extension Core {
             for run in view.runs { runs.append(run.range.location); runs.append(run.range.length); runs.append(Int(run.role.rawValue)) }
             return ["runs": runs]
         }
+        if name == "remoteConsent" {
+            // The bar that asks before a remote file is previewed: "Allow" previews remote files in this window from
+            // now on; "Not Now" leaves this statement alone until it is edited.
+            if flag("allow") {
+                editing.remotePreviewsAllowed = true
+                editorSettingsChanged()
+            } else {
+                model.selectedTab?.consentDeclined = true
+            }
+            changed()
+            return [:]
+        }
         if name == "editorSet" {
             editing.set(command)
             editorSettingsChanged()
@@ -223,7 +291,7 @@ extension Core {
         guard ["edit", "caret", "editorKey", "pair", "format", "runScope", "cancel", "editorView", "statementStart",
                "editorAssist", "completionKey", "completionToggle", "completionSelect", "completionAccept", "commit", "signatureCycle",
                "hoverSubject", "hover", "hoverHide", "escape", "blur", "bracket", "expand", "renameName", "rename", "definition", "fix", "drop",
-               "runPending"].contains(name) else { return nil }
+               "runPending", "previewStep", "previewAt", "previewCrumb"].contains(name) else { return nil }
         guard let tab = model.selectedTab else { return [:] }
         let assistant = editing.assistant(of: tab, core: self)
         let session = assistant.session
@@ -299,7 +367,12 @@ extension Core {
             return Core.json(after)
         case "caret":
             tab.selection = selection.location..<(selection.location + selection.length)
-            return Core.json(assistant.cursorMoved(to: selection))
+            // (The crumbs under the text lead to where the cursor is: the window hears when they are others.)
+            func crumbs() -> [String] { assistant.hasPreviewParts ? assistant.crumbs.map { "\($0.title) \($0.range)" } : [] }
+            let before = crumbs()
+            let moved = Core.json(assistant.cursorMoved(to: selection))
+            if crumbs() != before { changed() }
+            return moved
         case "editorKey":
             guard let key = EditorSession.Key(rawValue: text("key")) else { return [:] }
             return Core.json(session.key(key, selection: selection))
@@ -334,6 +407,8 @@ extension Core {
             for run in view.runs { runs.append(run.range.location); runs.append(run.range.length); runs.append(Int(run.role.rawValue)) }
             answer["runs"] = runs
             answer["marks"] = view.marks.flatMap { [$0.location, $0.isDone ? 1 : 0, $0.isNeeded ? 1 : 0] }
+            // (The part of a statement that is previewed alone: tinted.)
+            if let part = assistant.targetedPart { answer["part"] = [part.location, part.length] }
             // (A run's error first, then what the live preview says about the statement that is being written.)
             let errors: [[String: Any]] = [view.error, view.liveError].compactMap { $0 }.map {
                 ["start": $0.range.location, "length": $0.range.length, "message": $0.message, "beside": $0.beside, "fix": session.fixTitle(for: $0) ?? ""]
@@ -376,6 +451,15 @@ extension Core {
             return [:]
         case "escape":
             return ["handled": assistant.cancel()]
+        case "previewStep":
+            // One step into the statement, towards the cursor (a CTE, a subquery, a branch is previewed alone), or out.
+            return ["handled": assistant.narrowPreview(inwards: flag("inwards"))]
+        case "previewAt":
+            // A click with Ctrl: the innermost part there is previewed.
+            return ["handled": assistant.choosePreview(at: max(0, min(number("at"), session.length)))]
+        case "previewCrumb":
+            assistant.chooseCrumb(number("index"))
+            return [:]
         case "blur":
             assistant.resigned()
             return [:]
@@ -393,8 +477,12 @@ extension Core {
             if edit != nil { assistant.completion.dismiss() }
             return Core.json(edit)
         case "definition":
-            guard let range = session.definition(at: selection.location) else { return [:] }
-            return Core.json(range)
+            // (A name the statement defines: that place. A table or a view of the catalog: the sidebar shows it.)
+            switch assistant.definition(at: selection.location) {
+            case .place(let range)?: return Core.json(NSRange(range))
+            case .table(let path)?: return revealInSidebar(path) ? ["sidebar": path] : [:]
+            case nil: return [:]
+            }
         case "fix":
             guard let fix = session.errorFix(at: selection.location) else { return [:] }
             var answer = flag("apply") ? Core.json(fix.edit) : [:]

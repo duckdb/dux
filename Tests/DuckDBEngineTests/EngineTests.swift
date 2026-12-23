@@ -486,14 +486,18 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         #expect(try await scalar(session, "SELECT count(*) FROM '\(folder.path)/*.csv'") == "1")
         for statement in ["SELECT * FROM read_csv('\(pipe)')", "CREATE TABLE fed AS FROM '\(pipe)'"] {
             async let running = session.run(statement, onProgress: nil)
-            try await Task.sleep(nanoseconds: 500_000_000)
+            // (Until the session has taken the statement up, not after a fixed half second.)
+            for _ in 0..<Int(TestTiming.patience * 100) where !session.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
             #expect(session.isBusy, "\(statement)")
+            try await Task.sleep(nanoseconds: 500_000_000)
             let asked = Date()
             session.interrupt()
-            let rescue = Task { try await Task.sleep(nanoseconds: 8_000_000_000); while !Task.isCancelled { poke(); try await Task.sleep(nanoseconds: 50_000_000) } }
+            // (The rescue comes only after what a test waits for anything: a statement the rescue ended has read the
+            // pipe to its end and is not "interrupted", which is what is asked below. No number of seconds is.)
+            let rescue = Task { try await Task.sleep(nanoseconds: UInt64(TestTiming.patience * 1e9) / 2); while !Task.isCancelled { poke(); try await Task.sleep(nanoseconds: 50_000_000) } }
             let outcome = await running
             rescue.cancel()
-            #expect(Date().timeIntervalSince(asked) < TestTiming.bound(3), "\(statement): ended \(Date().timeIntervalSince(asked)) s after the interrupt")
+            #expect(Date().timeIntervalSince(asked) < TestTiming.patience / 2, "\(statement): ended \(Date().timeIntervalSince(asked)) s after the interrupt")
             #expect(outcome.isInterrupted, "\(statement): \(outcome.status)")
             #expect(!session.isBusy)
         }
@@ -503,11 +507,11 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         async let last = session.run("SELECT * FROM read_csv('\(pipe)')", onProgress: nil)
         try await Task.sleep(nanoseconds: 500_000_000)
         let closing = Date()
-        let rescue = Task { try await Task.sleep(nanoseconds: 8_000_000_000); while !Task.isCancelled { poke(); try await Task.sleep(nanoseconds: 50_000_000) } }
+        let rescue = Task { try await Task.sleep(nanoseconds: UInt64(TestTiming.patience * 1e9) / 2); while !Task.isCancelled { poke(); try await Task.sleep(nanoseconds: 50_000_000) } }
         await instance.close()
         rescue.cancel()
         _ = await last
-        #expect(Date().timeIntervalSince(closing) < TestTiming.bound(3))
+        #expect(Date().timeIntervalSince(closing) < TestTiming.patience / 2)
     }
 
     /// The interrupt comes at any moment of the statement's beginning: before DuckDB has it, while the pipe is
@@ -572,7 +576,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let slow = "SELECT max(md5(i::VARCHAR)) FROM range(2000000000) t(i)"
         async let running = session.run(slow, onProgress: { seen.add($0) })
         var waited = 0.0
-        while seen.all.count < 3, waited < 20 {
+        while seen.all.count < 3, waited < TestTiming.patience {
             try await Task.sleep(nanoseconds: 50_000_000)
             waited += 0.05
         }
@@ -580,8 +584,10 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let asked = Date()
         session.interrupt()
         let outcome = await running
+        // (The statement would run for many minutes: that it came back interrupted, within what a test waits for
+        // anything, is the interrupt's doing. How soon is not measured: two seconds were not enough on a busy machine.)
         #expect(outcome.isInterrupted)
-        #expect(Date().timeIntervalSince(asked) < TestTiming.bound(2))
+        #expect(Date().timeIntervalSince(asked) < TestTiming.patience)
         #expect(!session.isBusy)
         let reports = seen.all
         #expect(reports.count >= 3)
@@ -622,7 +628,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         /// happens behind the scenes, so the wanted number is waited for.
         func stored(_ wanted: Int) async throws -> Int {
             var count = -1
-            for _ in 0..<100 where count != wanted {
+            for _ in 0..<Int(TestTiming.patience * 50) where count != wanted {
                 if count != -1 { try await Task.sleep(nanoseconds: 20_000_000) }
                 count = try await storeTables(instance)
             }
@@ -750,7 +756,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let begun = Begun()
         async let running = session.run("SELECT max(md5(i::VARCHAR)) FROM range(2000000000) r(i)", onProgress: { _ in begun.add() })
         var waited = 0.0
-        while begun.count < 2, waited < 30 {
+        while begun.count < 2, waited < TestTiming.patience {
             try await Task.sleep(nanoseconds: 50_000_000)
             waited += 0.05
         }

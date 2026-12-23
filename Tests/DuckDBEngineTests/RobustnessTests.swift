@@ -56,7 +56,7 @@ import DuckDBEngineMock
     static func afterRelease(_ engine: Engine, options: InstanceOptions) async throws {
         var instance: Instance? = try await engine.open(.memory, options: options)
         let catalog = instance!.catalog, completion = instance!.completion, extensions = instance!.extensions
-        weak var gone: AnyObject? = instance as AnyObject?
+        weak let gone: AnyObject? = instance as AnyObject?
         instance = nil
         #expect(gone == nil)
         #expect(await completion.suggestions(for: "SELECT c", cursor: 8, limit: 5).isEmpty)
@@ -221,7 +221,7 @@ import DuckDBEngineMock
         let owner = Owner()
         let file = scratch.directory.appendingPathComponent("open.duckdb")
         owner.instance = try await scratch.engine.open(.file(file), options: scratch.options())
-        weak var gone: AnyObject? = owner.instance as AnyObject?
+        weak let gone: AnyObject? = owner.instance as AnyObject?
         // (Another file that is there: the engine then asks every open instance whether it has that file under another name.)
         let other = scratch.directory.appendingPathComponent("other.duckdb")
         try Data("not a database".utf8).write(to: other)
@@ -275,3 +275,41 @@ import DuckDBEngineMock
         await instance.close()
     }
 }
+
+@Suite struct TheFileIsFreeWhenTheCloseHasReturned {
+    /// A window that is closed in the moment after it was opened: what its session had set up is being put back,
+    /// on a connection of its own that is being made just then. The close closed the connections it knew, said
+    /// that it was done, and the new one had the database, and its file, for some milliseconds more: on Windows
+    /// the file could not be opened again in that time ("used by another process").
+    @Test func aConnectionThatIsBeingMadeWhileTheInstanceClosesIsWaitedFor() async throws {
+        let scratch = try Scratch()
+        let file = scratch.file("free.duckdb")
+        for round in 0..<40 {
+            let instance = try #require(try await scratch.engine.open(.file(file), options: scratch.options()) as? LocalInstance)
+            let making = Task.detached { for _ in 0..<8 { _ = try? instance.makeWorker(label: "late") } }
+            // (At another moment of the making each time.)
+            if round % 4 != 0 { await Task.yield() }
+            await instance.close()
+            #if canImport(Darwin)
+            #expect(openDescriptors(on: file) == 0, "round \(round)")
+            #endif
+            // (Where a file that is open cannot be opened again, this says the same.)
+            let again = try await scratch.engine.open(.file(file), options: scratch.options())
+            await again.close()
+            await making.value
+        }
+    }
+}
+
+#if canImport(Darwin)
+/// How many descriptors of this process are open on the file.
+private func openDescriptors(on file: URL) -> Int {
+    let wanted = file.resolvingSymlinksInPath().path
+    var count = 0
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    for descriptor in Int32(0)..<4096 where fcntl(descriptor, F_GETPATH, &buffer) == 0 {
+        if URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path == wanted { count += 1 }
+    }
+    return count
+}
+#endif

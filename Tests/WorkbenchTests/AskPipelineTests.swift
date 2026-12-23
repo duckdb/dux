@@ -144,7 +144,7 @@ private func shop(_ scratch: QAScratch, _ location: DatabaseLocation = .memory, 
         #expect(ask.turns.last?.model == "Abacus 4B" && ask.turns.last?.state != .failed, "\(ask.turns.last?.failure ?? "")")
         // The last model goes while nothing runs: the next question says that there is none, and is not sent.
         await setup.delete("abacus-4b")
-        for _ in 0..<200 where setup.activeModel != nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        for _ in 0..<Int(TestTiming.patience * 200) where setup.activeModel != nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let sent = assistant.requests.count
         _ = try #require(ask.ask("And by year?"))
         await ask.waitUntilIdle()
@@ -293,6 +293,34 @@ private func shop(_ scratch: QAScratch, _ location: DatabaseLocation = .memory, 
         #expect(await tools.schemaDigest(maxCharacters: 50).contains("More tables (ask about them by name): orders"))
     }
 
+    @Test func aConversationIsToldTheSameOfATableInEveryQuestion() async throws {
+        let scratch = try QAScratch()
+        let window = try await shop(scratch)
+        let instance = try #require(window.instance)
+        func digest(seconds: Double, _ memory: AskSampleMemory?) async throws -> String {
+            let tools = AskTools(instance: instance, session: try instance.newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil, subjects: [])
+            tools.sampleSeconds = seconds
+            tools.sampleMemory = memory
+            return await tools.schemaDigest()
+        }
+        // The read of the tables' first rows ran out of time (a busy computer): the first question is told no values.
+        let memory = AskSampleMemory()
+        let first = try await digest(seconds: 1e-9, memory)
+        #expect(first.contains("  country VARCHAR") && !first.contains("e.g."), "\(first)")
+        // The next question has the time and is told the same: the head of the prompt is as the model read it.
+        #expect(try await digest(seconds: 600, memory) == first)
+        // Another conversation reads for itself, and so does this one after "New Conversation".
+        let other = try await digest(seconds: 600, AskSampleMemory())
+        #expect(other.contains("  country VARCHAR  e.g. Netherlands, France, Japan"))
+        #expect(try await digest(seconds: 600, nil) == other)
+        memory.forget()
+        #expect(try await digest(seconds: 1e-9, memory) == first)
+        memory.forget()
+        #expect(try await digest(seconds: 600, memory) == other)
+        #expect(try await digest(seconds: 1e-9, memory) == other)
+        await window.close()
+    }
+
     @Test func aColumnTheModelMadeUpIsRepairedFromDuckDBsOwnErrorAndTheResultIsARealRun() async throws {
         let scratch = try QAScratch()
         let file = scratch.file("shop.duckdb")
@@ -399,7 +427,7 @@ private func shop(_ scratch: QAScratch, _ location: DatabaseLocation = .memory, 
         let window = try await shop(scratch)
         let (ask, _) = asking(window, DemoSQL.longRunning)
         ask.ask("count the pairs")
-        for _ in 0..<300 where ask.progressText?.hasPrefix("Running") != true { try await Task.sleep(nanoseconds: 10_000_000) }
+        for _ in 0..<Int(TestTiming.patience * 100) where ask.progressText?.hasPrefix("Running") != true { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect(ask.progressText?.hasPrefix("Running the query") == true)
         ask.cancel()
         await ask.waitUntilIdle()

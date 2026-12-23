@@ -61,9 +61,33 @@ public enum LlamaAgentPrompt {
         Charts: only when the person asks for a chart, plot or graph, or names one (bar chart, line, scatter, histogram), call plot instead of run_query: the statement (grouped in SQL, one row for each bar or point) and the chart as a Vega-Lite spec without data. "Revenue by region as a bar chart": sql FROM orders SELECT region, sum(amount) AS revenue GROUP BY ALL ORDER BY revenue DESC, chart {"mark": "bar", "encoding": {"x": {"field": "region", "type": "nominal"}, "y": {"field": "revenue", "type": "quantitative"}}}. Over time: mark line, x temporal. Scatter: mark point, two quantitative fields, color for a group. Cite the result as usual; the chart stands there. Never chart unasked.
         """
 
-    public static func system(cheatSheet: String?, context: String) -> String {
-        var parts = [method]
-        if let cheatSheet, !cheatSheet.isEmpty { parts.append(cheatSheet.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    /// The paragraph about the map tool: part of the working method when the app offers that tool.
+    public static let maps = """
+        Maps: when the question is about where things are (where, places, a route, areas, "on a map"), call map instead of run_query: one row for each place, with a GEOMETRY column or with the longitude and the latitude as two number columns (no extension needed), and label for the column that names the places. "Where are our stores?": sql SELECT name, lon, lat FROM stores, lon lon, lat lat, label name. Cite the result as usual; the map stands there. Data without positions has no map: answer with its rows and say so.
+        """
+
+    /// The sections of the cheat-sheet a conversation begins with, by how their `## ` headings begin. Left out are
+    /// the ones about text and regular expressions, joins and reshaping, geometry and output: reference, which the
+    /// model looks up with search_documentation when it needs it. That makes the prompt some 640 tokens shorter,
+    /// which on a computer whose processor computes the model is 8 to 16 seconds before the first word.
+    /// (Measured, with the 9B and the 4B model: answers are as good as with the whole sheet. Without the sections
+    /// about dates and about lists as well they are not: questions the wording was never tried on lost about one
+    /// answer in ten, each of the two sections about half of that. So those stay, although they are the longest.)
+    /// The fixed pipeline, `LlamaPrompt`, has no tool to look anything up with and keeps the whole sheet.
+    public static let sheetSections = ["Changed in 2.0", "Friendly SQL", "Dates and times", "Lists, structs, maps", "Files are tables"]
+
+    /// The cheat-sheet as a conversation gets it: its introduction and `sheetSections`. A text that has none of
+    /// those sections is not this sheet and is taken whole.
+    public static func sheet(_ text: String) -> String {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n## ")
+        let kept = parts.dropFirst().filter { part in sheetSections.contains { part.hasPrefix($0) } }
+        guard !kept.isEmpty else { return parts.joined(separator: "\n## ") }
+        return ([parts[0]] + kept.map { "## " + $0 }).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n\n")
+    }
+
+    public static func system(cheatSheet: String?, context: String, maps: Bool = false) -> String {
+        var parts = [maps ? method + "\n" + self.maps : method]
+        if let cheatSheet, !cheatSheet.isEmpty { parts.append(sheet(cheatSheet)) }
         if !context.isEmpty { parts.append("## What there is\n" + context) }
         return parts.joined(separator: "\n\n")
     }
@@ -139,6 +163,41 @@ public enum LlamaAgentPrompt {
     static let nothingChanged = "(Nothing has been changed: I can only read. A statement that changes something is shown with a Run button, for you to run.)"
 
     /// A tool call the model wrote as text when it had no tools left ("<tool_call>...") is not part of an answer.
+    /// The statement in the arguments of a call that is still being written (`{"sql":"SELECT count(*) FROM ord`): what
+    /// there is of the value of `sql`, with its escapes read; `nil` before the value has begun or when there is none.
+    static func statementSoFar(inArguments written: String) -> String? {
+        guard let key = written.range(of: "\"sql\"") else { return nil }
+        var rest = written[key.upperBound...].drop { $0 == " " || $0 == "\n" || $0 == "\t" }
+        guard rest.first == ":" else { return nil }
+        rest = rest.dropFirst().drop { $0 == " " || $0 == "\n" || $0 == "\t" }
+        guard rest.first == "\"" else { return nil }
+        var out = ""
+        var index = rest.index(after: rest.startIndex)
+        while index < rest.endIndex {
+            let character = rest[index]
+            if character == "\"" { break }
+            guard character == "\\" else { out.append(character); index = rest.index(after: index); continue }
+            // An escape; one that is not whole yet waits for the next piece.
+            let next = rest.index(after: index)
+            guard next < rest.endIndex else { break }
+            switch rest[next] {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "r": break
+            case "u":
+                let digits = rest[rest.index(after: next)...].prefix(4)
+                guard digits.count == 4, let value = UInt32(digits, radix: 16) else { return out }
+                // (Half of a pair, an emoji in a string: left out of what is shown meanwhile.)
+                if let scalar = Unicode.Scalar(value) { out.unicodeScalars.append(scalar) }
+                index = rest.index(next, offsetBy: 5)
+                continue
+            default: out.append(rest[next])
+            }
+            index = rest.index(after: next)
+        }
+        return out
+    }
+
     static func withoutCallText(_ text: String) -> String {
         guard let start = text.range(of: "<tool_call>") else { return text }
         return String(text[..<start.lowerBound])
@@ -260,7 +319,7 @@ extension LlamaAssistant {
     /// them (more tools make a small model's loop worse, and the schema is in the prompt).
     static func offered(_ tools: [ToolSpec]) -> [ToolSpec] {
         guard tools.contains(where: { $0.name == ToolName.runQuery }) else { return tools }
-        return tools.filter { $0.name == ToolName.runQuery || $0.name == ToolName.plot || $0.name == ToolName.proposeStatement || $0.name == ToolName.searchDocumentation || $0.name == ToolName.unpackArchive }
+        return tools.filter { $0.name == ToolName.runQuery || $0.name == ToolName.plot || $0.name == ToolName.map || $0.name == ToolName.proposeStatement || $0.name == ToolName.searchDocumentation || $0.name == ToolName.unpackArchive }
     }
 
     public func ask(_ request: AskRequest, tools: ToolExecutor) -> AsyncStream<AssistantEvent> {
@@ -285,28 +344,60 @@ extension LlamaAssistant {
     }
 
     /// One generation of the loop. A helper that died is started again once.
-    private func generate(_ chat: LlamaChat, model: LlamaModelFile, yield: @escaping @Sendable (AssistantEvent) -> Void) async throws -> Generation {
+    /// What the model writes is passed on while it writes, for the screen (`.answering`, `.drafting`): on a slow
+    /// computer a statement takes seconds to write and an answer many. `answers`: the words of this generation may be
+    /// the answer (not the statement that is written under a grammar).
+    private func generate(_ chat: LlamaChat, model: LlamaModelFile, answers: Bool = true, yield: @escaping @Sendable (AssistantEvent) -> Void) async throws -> Generation {
         for attempt in 0..<2 {
             let endpoint: LlamaEndpoint
             do {
-                endpoint = try await helper.ready(model: model.file, context: model.contextTokens, holding: true) { yield(.status("Loading \(model.name)…")) }
+                let words = LlamaLoading.words(for: model.file, name: model.name)
+                let loading = LlamaFlag()
+                endpoint = try await helper.ready(model: model.file, context: model.contextTokens, holding: true) { seconds in
+                    loading.set()
+                    if let text = words(seconds) { yield(.status(text)) }
+                }
+                // (What was said while the model was loaded is over.)
+                if loading.isSet { yield(.status("Thinking…")) }
             } catch {
                 throw AgentFailure.ended(Task.isCancelled ? .cancelled : .failed((error as? AssistantError) ?? .runtime(error.localizedDescription)))
             }
             if Task.isCancelled { throw AgentFailure.ended(.cancelled) }
             var out = Generation()
             var pieces: [Int: LlamaToolCall] = [:]
+            // (What was said while the model read the prompt is over when it writes.)
+            var reading = false
+            var shownWords = "", shownStatement: String?
             do {
                 for try await piece in LlamaClient.chat(chat, at: endpoint) {
+                    if case .reading(let done, let total, let seconds) = piece {
+                        if let words = LlamaReading.words(done: done, of: total, seconds: seconds) { yield(.status(words)); reading = true }
+                        continue
+                    }
+                    if reading { yield(.status("Thinking…")); reading = false }
                     switch piece {
+                    case .reading: break
                     case .reasoning(let text): yield(.thinking(text))
-                    case .content(let text): out.text += text
+                    case .content(let text):
+                        out.text += text
+                        if pieces.isEmpty {
+                            let words = LlamaAgentPrompt.withoutCallText(out.text).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !words.isEmpty, words != shownWords {
+                                shownWords = words
+                                yield(answers ? .answering(words) : .drafting(tool: ToolName.proposeStatement, sql: words))
+                            }
+                        }
                     case .toolCall(let index, let id, let name, let arguments):
                         var call = pieces[index] ?? LlamaToolCall(id: "", name: "", arguments: "")
                         if let id, !id.isEmpty { call.id = id }
                         if let name { call.name += name }
                         call.arguments += arguments
                         pieces[index] = call
+                        // (One call a step: the first is the one that is carried out.)
+                        if index == pieces.keys.min(), !call.name.isEmpty {
+                            let statement = LlamaAgentPrompt.statementSoFar(inArguments: call.arguments) ?? ""
+                            if shownStatement != statement { shownStatement = statement; yield(.drafting(tool: call.name, sql: statement)) }
+                        }
                     case .done(let usage): out.usage = usage
                     }
                 }
@@ -339,7 +430,7 @@ extension LlamaAssistant {
         // (The cap counts time the Mac was awake: this clock stands still in sleep. A turn that slept was "Stopped after 180 seconds".)
         let awakeAtStart = DispatchTime.now().uptimeNanoseconds
         let specs = Self.offered(tools.tools)
-        let system = LlamaAgentPrompt.system(cheatSheet: cheatSheet, context: request.context)
+        let system = LlamaAgentPrompt.system(cheatSheet: cheatSheet, context: request.context, maps: specs.contains { $0.name == ToolName.map })
         let maxTokens = 1024
         // Room for this question's own steps is kept free.
         let budget = model.contextTokens - maxTokens - min(3_000, model.contextTokens / 4)
@@ -400,7 +491,7 @@ extension LlamaAssistant {
                 mustCall = false
                 var generation: Generation
                 do {
-                    generation = try await generate(chat, model: model, yield: yield)
+                    generation = try await generate(chat, model: model, answers: !forced, yield: yield)
                 } catch AgentFailure.ended(.failed(.contextFull)) where !compactedAll && !request.history.isEmpty && compacted < request.history.count {
                     // The helper counted more than the estimate: everything earlier goes to its summary, this turn's steps stay.
                     compactedAll = true

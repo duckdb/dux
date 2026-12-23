@@ -37,7 +37,7 @@ import Workbench
         }
         let rows = try #require(table(in: grid.view))
         let clip = try #require(rows.superview)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + TestTiming.patience
         while grid.cache?.isLoaded(row: 0) != true && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(rows.numberOfRows == rowCount && rows.visibleRect.height > 100)
         window.displayIfNeeded()

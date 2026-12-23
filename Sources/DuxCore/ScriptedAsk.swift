@@ -5,7 +5,8 @@
 //    "rules": [{"words": ["heaviest"], "steps": [{"call": "run_query", "arguments": {"sql": "…"}}, {"say": "… {{result:$last}} …"}]}],
 //    "fallback": [{"say": "…"}]}
 //
-// A step is one of: {"call": tool, "arguments": {…}}, {"say": text}, {"status": text}, {"think": text},
+// A step is one of: {"call": tool, "arguments": {…}}, {"write": tool, "arguments": {…}} (a call whose statement is seen
+// while it is written), {"say": text}, {"status": text}, {"think": text},
 // {"wait": seconds}, {"repair": sql, "thought": text}, {"fail": "outOfMemory" | "noModel" | "contextFull" | words}, {"hang": true}. The statements
 // are run by the engine and the tables and charts are their results; only the sentences come from the file.
 // Nothing of this is reached without the variable.
@@ -35,6 +36,7 @@ struct ScriptedAsk {
     private static func script(_ value: Any?) -> MockScript {
         MockScript((value as? [[String: Any]] ?? []).compactMap { step -> MockStep? in
             if let tool = step["call"] as? String { return .call(tool, step["arguments"] as? [String: String] ?? [:]) }
+            if let tool = step["write"] as? String { return .write(tool, step["arguments"] as? [String: String] ?? [:]) }
             if let text = step["say"] as? String { return .say(text) }
             if let text = step["status"] as? String { return .status(text) }
             if let text = step["think"] as? String { return .think(text) }

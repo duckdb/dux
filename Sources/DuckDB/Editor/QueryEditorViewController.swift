@@ -184,7 +184,7 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
             range = NSRange(first.range.lowerBound..<last.range.upperBound)
         }
         let original = source.substring(with: range)
-        var options = formatOptions
+        let options = formatOptions
         let result = commandFormatter.format(original, options: options)
         let note = result.untouched == 0 ? nil
             : (result.statements == 1 ? "Not formatted: the statement does not parse" : "\(result.untouched) of \(result.statements) statements were not formatted: they do not parse")
@@ -329,7 +329,7 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
         }
         guard upper - lower <= QueryEditorViewController.typingFormatLimit, !isFormattingOff(for: statement) else { return false }
         let text = source.substring(with: NSRange(location: lower, length: upper - lower))
-        var options = formatOptions
+        let options = formatOptions
         noteUnfinishedWord(at: caret)
         guard let live = liveFormat(text, caret: caret - lower, options: options) else { return false }
         if let word = unfinishedWord { unfinishedWord = lower + formatter.position(of: word - lower, in: text, after: live.text) }
@@ -343,7 +343,7 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
     @discardableResult private func formatFinished(endingAt caret: Int, quietly: Bool) -> Bool {
         guard let statement = snapshot.statement(at: caret), statement.range.count <= QueryEditorViewController.liveFormatLimit,
               !isFormattingOff(for: statement), !leftAlone.contains(canon.key(statement.text)), !(quietly && pausedStatement == statement.index) else { return false }
-        var options = formatOptions
+        let options = formatOptions
         var formatted: String?
         if quietly {
             formatted = settledFormat(statement.text, options: options)
@@ -371,7 +371,7 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
         guard let first, let last, last.range.upperBound - first.range.lowerBound <= 10 * QueryEditorViewController.liveFormatLimit else { return false }
         let range = NSRange(first.range.lowerBound..<last.range.upperBound)
         let text = source.substring(with: range)
-        var options = formatOptions
+        let options = formatOptions
         let result = commandFormatter.format(text, options: options)
         guard result.text != text else { return false }
         replace(range, text, with: result.text, quietly: true)
@@ -388,7 +388,7 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
         guard !textView.hasMarkedText(), textView.selectedRanges.count == 1, textView.undoManager?.isUndoing != true, textView.undoManager?.isRedoing != true,
               let statement = snapshot.statement(at: word), statement.range.contains(word), pausedStatement != statement.index, statement.range.count <= QueryEditorViewController.liveFormatLimit,
               !isFormattingOff(for: statement), !leftAlone.contains(canon.key(statement.text)) else { return }
-        var options = formatOptions
+        let options = formatOptions
         guard let formatted = settledFormat(statement.text, options: options) else { return }
         replace(NSRange(statement.range), statement.text, with: formatted, quietly: true)
         lastAutomatic = (textGeneration, canon.key(formatted))
@@ -1394,15 +1394,8 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
     /// a subquery's parenthesis or first word), the whole query on a statement's first word;
     /// with ⌘ held, the innermost part that holds the place, or the query.
     private func choice(at character: Int, anywhereInside: Bool) -> PreviewChoice? {
-        guard let (statement, nodes) = parts(at: character) else { return nil }
-        if let node = nodes.last(where: { node in node.handles.contains { $0.contains(character) } }) { return PreviewChoice(statement: statement, node: node) }
-        guard targeting.isQuery(statement) else { return nil }
-        if let first = snapshot.tokenIndex(at: statement.range.lowerBound), snapshot.tokens[first].range.contains(character) {
-            return PreviewChoice(statement: statement, node: nil)
-        }
-        guard anywhereInside else { return nil }
-        // The innermost thing there: an item of a select list, else the part, else the query.
-        return PreviewChoice(statement: statement, node: targeting.innermost(holding: character..<character, of: statement, in: snapshot))
+        guard snapshotIsCurrent, let found = targeting.choice(at: character, anywhereInside: anywhereInside, in: snapshot) else { return nil }
+        return PreviewChoice(statement: found.statement, node: found.node)
     }
 
     /// Whether this is what was chosen already (not merely what the cursor happens to show).
@@ -1880,15 +1873,16 @@ final class QueryEditorViewController: NSViewController, QueryEditing, NSTextVie
 
     @discardableResult func goToDefinition() -> Bool {
         guard snapshotIsCurrent else { return false }
-        let caret = textView.selectedRange().location
-        if let symbol = QueryNavigation.symbol(at: caret, in: snapshot) {
-            textView.setSelectedRange(NSRange(symbol.definition))
-            textView.scrollRangeToVisible(NSRange(symbol.definition))
-            return true
+        switch QueryNavigation.definition(at: textView.selectedRange().location, in: snapshot, catalog: completionController.catalog) {
+        case .place(let range)?:
+            textView.setSelectedRange(NSRange(range))
+            textView.scrollRangeToVisible(NSRange(range))
+        case .table(let path)?:
+            // A table or a view: the window shows it.
+            delegate?.queryEditor(self, requestsRevealOfTable: path[2], schema: path[1], database: path[0])
+        case nil:
+            return false
         }
-        // A table or a view: the window shows it.
-        guard let found = NameLookup.table(at: caret, in: snapshot, catalog: completionController.catalog) else { return false }
-        delegate?.queryEditor(self, requestsRevealOfTable: found.table.name, schema: found.schema, database: found.database)
         return true
     }
 

@@ -52,7 +52,7 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
     process.standardError = FileHandle.nullDevice
     // (A tool that is not there: on Linux asking a process that never ran for its status is a trap.)
     do { try process.run() } catch { return -1 }
-    process.waitUntilExit()
+    process.waitForExit()
     return process.terminationStatus
 }
 
@@ -122,11 +122,11 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
         let slow = try endless()
         var began = Date()
         #expect(throws: AskArchive.Failure.failed("it takes too long to look through")) { try AskArchive.list(tar, seconds: 0.3, tool: slow) }
-        #expect(Date().timeIntervalSince(began) < 10)
+        #expect(Date().timeIntervalSince(began) < TestTiming.patience)     // (the tool would go on for ten minutes)
         // Stopped by the person: at once, and nothing is left of an unpacking that was stopped.
         began = Date()
         #expect(throws: AskArchive.Failure.stopped) { try AskArchive.unpack(tar, root: root, limits: .init(), isCancelled: { true }, tool: slow) }
-        #expect(Date().timeIntervalSince(began) < 10)
+        #expect(Date().timeIntervalSince(began) < TestTiming.patience)     // (the tool would go on for ten minutes)
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).isEmpty)
     }
 
@@ -135,13 +135,13 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
         #expect(tool("/usr/bin/tar", ["-czf", tar, "."], in: directory.appendingPathComponent("in")) == 0)
         let slow = try endless(), running = AskArchive.Running()
         let listing = Task.detached { () -> Bool in (try? AskArchive.list(tar, tool: slow, running: running)) == nil }
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(TestTiming.patience)
         while running.count == 0, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect(running.count == 1)
         let began = Date()
         running.endAll()
         #expect(await listing.value)
-        #expect(Date().timeIntervalSince(began) < 10 && running.count == 0)
+        #expect(Date().timeIntervalSince(began) < TestTiming.patience && running.count == 0)
     }
 
     @Test func anOrdinaryZipAndTarAreUnpackedOncePlainAndWithoutLinks() throws {
@@ -245,7 +245,7 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
         #expect(asked.contains("the app has unpacked it. Its 3 files are in the folder \(unpacked)") && asked.contains("ducks.csv") && asked.contains("ponds.parquet") && asked.contains("notes.json"), "\(asked)")
         #expect(ask.subjects.first?.chipDetail == "zip · 3 files · unpacked" && ask.subjects.first?.path == zip)
         // What is inside is read where it was unpacked; the archive is as it was, with nothing beside it.
-        let tools = AskTools(instance: try #require(window.instance), session: session, syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
+        let tools = AskTools(instance: window.instance, session: session, syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
         let rows = await tools.call(ToolCall(id: "c1", name: ToolName.runQuery, arguments: ["sql": "SELECT count(*) AS n FROM '\(unpacked)/ducks.csv'"]))
         #expect(!rows.isError && rows.text.hasSuffix("50"), "\(rows.text)")
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: scratch.file("x").deletingLastPathComponent().path)).isSuperset(of: ["in", "pond data.zip", "Unpacked"]))

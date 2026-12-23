@@ -291,7 +291,7 @@ func checkProgram() -> URL? {
         let output = Pipe()
         holder.standardOutput = output
         try holder.run()
-        defer { holder.terminate(); holder.waitUntilExit() }
+        defer { holder.terminate(); holder.waitForExit() }
         // (It says "holding" when it has the file.)
         let said = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
         try #require(said.contains("holding"), "the other process did not open the file: \(said)")
@@ -301,7 +301,7 @@ func checkProgram() -> URL? {
         #expect(Date().timeIntervalSince(started) < 2)
         #expect(DatabasePreviewError.inUse.sentence.contains("open in another program"))
         holder.terminate()
-        holder.waitUntilExit()
+        holder.waitForExit()
         #expect(try files.read(file).get().summary.tableCount == 1)
         #expect(files.leftovers.isEmpty)
     }

@@ -574,26 +574,28 @@ final class SummaryColumnsView: NSView, NSViewToolTipOwner {
             text(Self.valuesText(card), Self.smallFont, .secondaryLabelColor, in: cells.values)
 
             let area = cells.histogram.insetBy(dx: 0, dy: 6)
-            if let histogram = card.histogram, !histogram.bins.isEmpty {
-                let most = max(1, histogram.bins.map(\.count).max() ?? 1)
-                let step = area.width / CGFloat(histogram.bins.count)
+            switch ColumnSpread(card)?.kind {
+            case .bars(let bars):
+                let step = area.width / CGFloat(bars.count)
                 NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
-                for (bin, value) in histogram.bins.enumerated() where value.count > 0 {
-                    let height = max(1.5, area.height * CGFloat(value.count) / CGFloat(most))
+                for (bin, share) in bars.enumerated() where share > 0 {
+                    let height = max(1.5, area.height * CGFloat(share))
                     NSRect(x: area.minX + CGFloat(bin) * step, y: area.maxY - height, width: max(1, step - 1), height: height).fill()
                 }
-            } else if card.column.typeClass != .number, card.column.typeClass != .temporal, let top = card.topValues, ColumnCardOutline.isTelling(top), summary.rowCount > 0 {
+            case .shares(let shares):
                 // The most frequent values as shares of one bar; what is left of it is everything else.
                 var x = area.minX
                 let bar = NSRect(x: area.minX, y: area.midY - 4, width: area.width, height: 8)
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: bar, xRadius: 2, yRadius: 2).fill()
-                for (place, entry) in top.entries.prefix(5).enumerated() {
-                    let width = bar.width * CGFloat(entry.count) / CGFloat(summary.rowCount)
+                for (place, share) in shares.enumerated() {
+                    let width = bar.width * CGFloat(share)
                     NSColor.controlAccentColor.withAlphaComponent(max(0.25, 0.85 - 0.15 * CGFloat(place))).setFill()
                     NSRect(x: x, y: bar.minY, width: max(0, width - 1), height: bar.height).fill()
                     x += width
                 }
+            case nil:
+                break
             }
         }
     }

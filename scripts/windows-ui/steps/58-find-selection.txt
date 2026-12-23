@@ -1,0 +1,84 @@
+# Edit > Find > Use Selection for Find (Ctrl+F3), as on the Mac: what is selected in the editor becomes what is
+# looked for, and nothing else happens: no bar opens, the keyboard and the selection stay where they are. F3 and
+# Shift+F3 then go to the next place and the one before, with the keyboard still in the text; the find bar comes
+# with the first of them, to say which place of how many it is.
+size 800 540
+mode SQL
+wait Sql.Editor 30 .*
+set Sql.Editor SELECT 1 AS towns;\nSELECT 2 AS towns;\nSELECT 3 AS towns;
+clickat Sql.Editor
+focused Sql.Editor
+select Sql.Editor 12 5
+selection Sql.Editor ^12:5 towns$
+shot find-selection-before-light
+key Ctrl+F3
+sleep 300
+absent Sql.Find
+focused Sql.Editor
+selection Sql.Editor ^12:5 towns$
+key F3
+selection Sql.Editor ^31:5 towns$
+wait Sql.Find 5 ^towns$
+wait Sql.FindCount 5 ^2 of 3$
+focused Sql.Editor
+key F3
+selection Sql.Editor ^50:5 towns$
+wait Sql.FindCount 5 ^3 of 3$
+key Shift+F3
+selection Sql.Editor ^31:5 towns$
+focused Sql.Editor
+shot find-selection-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot find-selection-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# With the bar open, another selection goes into its field and is counted; nothing moves.
+select Sql.Editor 0 6
+key Ctrl+F3
+wait Sql.Find 5 ^SELECT$
+wait Sql.FindCount 5 ^3 found$
+selection Sql.Editor ^0:6 SELECT$
+focused Sql.Editor
+key Escape
+gone Sql.Find
+focused Sql.Editor
+# From the menu, where Find is. A selection over several lines is not taken (the field has one line), and
+# without a selection the command rests.
+select Sql.Editor 9 2
+key F10
+clickat Menu.Edit
+clickat Menu.Find
+wait Menu.edit.useSelection 5 ^Use Selection for Find$
+enabled Menu.edit.useSelection yes
+screenshot find-selection-menu-light
+clickat Menu.edit.useSelection
+gone Menu.Edit
+absent Sql.Find
+focused Sql.Editor
+selection Sql.Editor ^9:2 AS$
+key F3
+selection Sql.Editor ^28:2 AS$
+wait Sql.Find 5 ^AS$
+wait Sql.FindCount 5 ^2 of 3$
+key Escape
+gone Sql.Find
+select Sql.Editor 9 0
+key F10
+clickat Menu.Edit
+clickat Menu.Find
+enabled Menu.edit.useSelection no
+key Escape
+key Escape
+key Escape
+gone Menu.Edit
+select Sql.Editor 0 30
+key F10
+clickat Menu.Edit
+clickat Menu.Find
+enabled Menu.edit.useSelection no
+key Escape
+key Escape
+key Escape
+gone Menu.Edit
+focused Sql.Editor

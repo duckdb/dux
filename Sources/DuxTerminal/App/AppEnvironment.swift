@@ -23,7 +23,7 @@ public final class AppEnvironment {
     /// What the program calls itself on screen: the name it is started by, in lower case.
     public static let name = "dux"
     /// The version of the Mac app whose windows these are.
-    public nonisolated static let version = "0.3.0"
+    public nonisolated static let version = "0.4.1"
 
     public let home: String
     public let engine: Engine

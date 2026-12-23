@@ -1,5 +1,5 @@
 // The load indicator's detail panel: what the three bars stand for, in numbers, with the last minute of each.
-// Four rows (processor, memory, storage, network), each with its value at the last reading, a line that says
+// Three rows (processor, memory, storage), each with its value at the last reading, a line that says
 // what is measured, and a small history. Shown in a popover over the bars (LoadBarsView.swift).
 import AppKit
 import SystemLoad
@@ -65,11 +65,11 @@ final class LoadHistoryView: NSView {
 
 @MainActor
 public final class LoadDetailViewController: NSViewController {
-    public static let size = NSSize(width: 396, height: 365)
+    public static let size = NSSize(width: 396, height: 292)
     static let inset: CGFloat = 16
     static let rowHeight: CGFloat = 73
 
-    private struct Row {
+    @MainActor private struct Row {
         let title: String
         let value = NSTextField(labelWithString: "")
         let note = NSTextField(labelWithString: "")
@@ -79,7 +79,6 @@ public final class LoadDetailViewController: NSViewController {
         Row(title: "Processor", history: LoadHistoryView(name: "Processor, last 60 seconds")),
         Row(title: "Memory", history: LoadHistoryView(name: "Memory, last 60 seconds")),
         Row(title: "Disk", history: LoadHistoryView(name: "Disk transfer, last 60 seconds")),
-        Row(title: "Network", history: LoadHistoryView(name: "Network transfer, last 60 seconds")),
     ]
 
     private static func label(_ text: String, size: CGFloat, colour: NSColor = .labelColor, weight: NSFont.Weight = .regular) -> NSTextField {
@@ -172,8 +171,8 @@ public final class LoadDetailViewController: NSViewController {
 
     public func show(_ reading: LoadReading, history: LoadHistory) {
         _ = view
-        let values = [LoadWords.cpuValue(reading), LoadWords.memoryValue(reading), LoadWords.diskValue(reading), LoadWords.networkValue(reading)]
-        let notes = [LoadWords.cpuNote, LoadWords.memoryNote(reading), LoadWords.diskNote, LoadWords.networkNote]
+        let values = [LoadWords.cpuValue(reading), LoadWords.memoryValue(reading), LoadWords.diskValue(reading)]
+        let notes = [LoadWords.cpuNote, LoadWords.memoryNote(reading), LoadWords.diskNote]
         for (index, row) in rows.enumerated() {
             row.value.stringValue = values[index]
             row.note.stringValue = notes[index]
@@ -184,10 +183,8 @@ public final class LoadDetailViewController: NSViewController {
         let capacity = history.cpuShare.capacity
         rows[0].history.show([history.cpuShare.elements], scale: 1, capacity: capacity)
         rows[1].history.show([history.memoryShare.elements], scale: 1, capacity: capacity)
-        // Transfers are drawn against the minute's own peak (and at least 1 MB/s, so that nothing looks like much).
-        func peak(_ series: [[Double]]) -> Double { max(series.joined().max() ?? 0, 1_000_000) }
-        let disk = [history.diskRead.elements, history.diskWrite.elements], network = [history.networkReceive.elements, history.networkSend.elements]
-        rows[2].history.show(disk, scale: peak(disk), capacity: capacity)
-        rows[3].history.show(network, scale: peak(network), capacity: capacity)
+        // The transfer is drawn against the minute's own peak (and at least 1 MB/s, so that nothing looks like much).
+        let disk = [history.diskRead.elements, history.diskWrite.elements]
+        rows[2].history.show(disk, scale: max(disk.joined().max() ?? 0, 1_000_000), capacity: capacity)
     }
 }

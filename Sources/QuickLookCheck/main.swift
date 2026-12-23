@@ -276,8 +276,17 @@ case "--guard":
     guard arguments.count == 5, let megabytes = Int(arguments[1]), megabytes > 0, let seconds = Double(arguments[2]), seconds > 0, let linger = Double(arguments[3]), linger >= 0 else { usage() }
     let file = URL(fileURLWithPath: arguments[4])
     let began = Date()
+    // (Signalled when the reading's caller has printed what it was given.)
+    let told = DispatchSemaphore(value: 0)
     PreviewGuard.install(.init(footprintBytes: megabytes << 20, lingerSeconds: linger) { reason in
-        print("guard: the process is ended for its \(reason.rawValue), with \(PreviewGuard.footprint() >> 20) MB after \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+        let line = "guard: the process is ended for its \(reason.rawValue), with \(PreviewGuard.footprint() >> 20) MB after \(Int(Date().timeIntervalSince(began) * 1000)) ms"
+        // A reading is ended for its time only after its caller's wait is over, so the caller has its sentence by
+        // then, and in the extension it has the time the reading is left (two seconds) to show it. Here that time
+        // can be a hundredth of a second, less than a thread may have to wait for a processor: the caller is given
+        // a second to print its line, so that what this prints does not depend on which thread ran first. A caller
+        // that is still waiting for the reading prints nothing in that second, and the process ends without it.
+        if reason == .time { _ = told.wait(timeout: .now() + 1) }
+        print(line)
         fflush(stdout)
         _exit(reason == .memory ? 75 : 76)
     })
@@ -309,6 +318,7 @@ case "--guard":
     }
     // (A reading whose caller gave up may still be running: the process stays for the time it is left, as the extension's does.)
     fflush(stdout)
+    told.signal()
     let latest = Date().addingTimeInterval(seconds * 2 + linger + 0.5)
     while PreviewGuard.isReading, Date() < latest { Thread.sleep(forTimeInterval: 0.02) }
     print("guard: the process was left alone, with \(PreviewGuard.footprint() >> 20) MB")

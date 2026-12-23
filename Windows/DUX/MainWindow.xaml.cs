@@ -35,10 +35,14 @@ public sealed partial class MainWindow : Window
     private readonly Splitter splitter = new();
     private double editorHeight = 240;
     private readonly IntPtr handle;
+    private readonly WindowIcon windowIcon;
     private bool rendering, closed, reallyClosing;
     private string mode = "", tabsShown = "";
     private string sqlKey = "", sqlChartFor = "", textId = "";
     private readonly List<KeyboardAccelerator> editorKeys = new();
+    // The load of dux itself: the bars at the status line's end and under Ask's input (LoadBars.cs).
+    private readonly LoadMonitor loadMonitor;
+    private readonly LoadBars sqlLoad, askLoad;
 
     public MainWindow(string[] arguments)
     {
@@ -57,6 +61,11 @@ public sealed partial class MainWindow : Window
         // (What the status line could not show in its two lines is under the pointer.)
         SqlStatus.IsTextTrimmedChanged += (line, _) => ToolTipService.SetToolTip(line, line.IsTextTrimmed ? line.Text : null);
         SqlView.SizeChanged += (_, _) => FitEditor();
+        loadMonitor = new LoadMonitor(this);
+        sqlLoad = loadMonitor.Bars("Sql.Load");
+        askLoad = loadMonitor.Bars("Ask.Load");
+        SqlLoadHost.Content = sqlLoad.View;
+        askPane.SetLoad(askLoad.View);
         AskView.Children.Add(askPane);
         askPane.OpenRequested += ChooseFile;
         SummaryHost.Children.Add(summaryPane);
@@ -65,16 +74,16 @@ public sealed partial class MainWindow : Window
         AddSidebar();
         TerminalHost.Content = terminal;
         Placement.Restore(this, handle);
-        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "DUX.ico");
-        if (File.Exists(icon)) AppWindow.SetIcon(icon);
-        var picture = Path.Combine(AppContext.BaseDirectory, "Assets", "DUX.png");
-        if (File.Exists(picture)) TitleIcon.Source = new BitmapImage(new Uri(picture)); else TitleIcon.Visibility = Visibility.Collapsed;
+        // (The icons follow the surfaces they are on, and a change of them: WindowIcon.cs.)
+        windowIcon = new WindowIcon(handle, Root, TitleIcon);
+        windowIcon.Update();
+        Placement.Message += message => { if (IconChoice.MayChangeTheIcon(message)) windowIcon.Changed(); };
         AddKeys();
         AddAround();
         AddExplorer();
-        Root.Loaded += (_, _) => { PassModesThrough(); CaptionButtons(); Render(); };
+        Root.Loaded += (_, _) => { PassModesThrough(); CaptionButtons(); windowIcon.Update(); Root.XamlRoot.Changed += (_, _) => windowIcon.Changed(); Render(); };
         Root.SizeChanged += (_, _) => PassModesThrough();
-        Root.ActualThemeChanged += (_, _) => { sqlChartFor = ""; askPane.ThemeChanged(); summaryPane.Forget(); terminal.Changed(); CaptionButtons(); MapWindow.ThemeChanged(); Render(); };
+        Root.ActualThemeChanged += (_, _) => { windowIcon.Update(); sqlChartFor = ""; askPane.ThemeChanged(); summaryPane.Forget(); terminal.Changed(); CaptionButtons(); MapWindow.ThemeChanged(); Render(); };
         CaptionButtons();
         AppWindow.Closing += OnClosing;
         // (For the editor's log of what was typed: a key struck while another window is in front never arrives.)
@@ -92,6 +101,7 @@ public sealed partial class MainWindow : Window
             closed = true;
             return;
         }
+        AddFiles();
         RestoreSidebar();
         timer.Interval = TimeSpan.FromMilliseconds(15);
         timer.Tick += (_, _) => { Core.Pump(); terminal.Paint(); };
@@ -111,7 +121,11 @@ public sealed partial class MainWindow : Window
             case "editor": editor.Assist(); break;
             case "explorer": ExplorerHeard(e); break;
             case "chart": if (e.Text("target").StartsWith("ask:")) askPane.Chart(e); else ShowChart(e); break;
+            case "askMapPanel": case "askMap": askPane.Map(e); break;
+            case "askSource": askPane.Passage(e); break;
             case "alert": Alert(e.Text("title"), e.Text("text")); break;
+            // (Saved from the question before closing: the closing goes on. The database is a file now.)
+            case "saved": Render(); if (e.Flag("close")) CloseAsThePersonDoes(); break;
             case "terminal": terminal.Changed(); break;
             case "closed": reallyClosing = true; Close(); break;
         }
@@ -132,13 +146,21 @@ public sealed partial class MainWindow : Window
             ShowMode(state.Text("mode"));
             RenderTabs(state);
             RenderSql(state.Part("sql")!.Value);
+            // (Before Ask is shown: the line under its input is there for the bars alone, too.)
+            var showsLoad = state.Part("around")?.Flag("showsLoad") ?? false;
+            askPane.ShowsLoad = showsLoad;
             askPane.Show(state.Part("ask")!.Value);
             RenderSidebar(state);
             RenderAround(state);
+            RenderFiles(state);
             RenderExplorer(state);
             var banner = state.Part("terminal")!.Value.Text("banner");
             TerminalBanner.Message = banner;
             TerminalBanner.IsOpen = banner.Length > 0;
+            // The bars are read for while their place is in sight: the SQL view's status line, Ask's foot.
+            sqlLoad.Sight(mode == "sql" && !summaryShown);
+            askLoad.Sight(mode == "ask");
+            loadMonitor.Setting(showsLoad);
         }
         finally { rendering = false; }
     }
@@ -206,6 +228,11 @@ public sealed partial class MainWindow : Window
         RunIcon.Glyph = running ? "\uE71A" : "\uE768";
         AutomationProperties.SetName(RunButton, running ? "Cancel" : "Run");
         SqlStatus.Text = sql.Text("status");
+        editor.Preview(sql.Part("preview"));
+        // A query reads a remote file, and remote previews ask first: the bar that asks.
+        var asks = running ? "" : sql.Text("consent");
+        SqlConsentText.Text = asks;
+        SqlConsentBar.Visibility = asks.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         // Statements above the one that is previewed have not been run: a button runs them.
         var pending = running ? "" : sql.Text("pendingRun");
         RunPendingButton.Content = pending;
@@ -288,6 +315,8 @@ public sealed partial class MainWindow : Window
     private void OnRun(object sender, RoutedEventArgs e) { if (RunText.Text == "Cancel") Core.Call("cancel"); else editor.Run(false); editor.FocusBox(); }
     private void OnRunAll(object sender, RoutedEventArgs e) { editor.Run(true); editor.FocusBox(); }
     private void OnRunPending(object sender, RoutedEventArgs e) { Core.Call("runPending"); editor.FocusBox(); }
+    private void OnConsentAllow(object sender, RoutedEventArgs e) { Core.Call("remoteConsent", ("allow", true)); editor.FocusBox(); }
+    private void OnConsentNotNow(object sender, RoutedEventArgs e) { Core.Call("remoteConsent", ("allow", false)); editor.FocusBox(); }
     private void OnLivePreview(object sender, RoutedEventArgs e) { Core.Call("editorSet", ("livePreview", LiveToggle.IsChecked == true)); editor.FocusBox(); }
     private void OnFormat(object sender, RoutedEventArgs e) { editor.Format(false); editor.FocusBox(); }
     private void OnFormatAll(object sender, RoutedEventArgs e) { editor.Format(true); editor.FocusBox(); }
@@ -454,9 +483,11 @@ public sealed partial class MainWindow : Window
         // The database is closed and the model's helper stopped first; the core says when that is done.
         args.Cancel = true;
         closed = true;
+        loadMonitor.End();
         Placement.Save(this, handle);
         foreach (var map in System.Linq.Enumerable.ToList(MapWindow.Open)) map.Close();
         SidebarPane.Save(sidebarWidth, sidebarDecided, !sidebarShown);
+        TellPlace(true);
         AppWindow.Hide();
         Core.Call("close");
     }

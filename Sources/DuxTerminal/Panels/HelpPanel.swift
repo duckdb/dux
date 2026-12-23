@@ -54,7 +54,7 @@ enum HelpFacts {
         let home = environment.home
         let entries = LlamaCatalogue.models.map(\.entry)
         let memory = UInt64(ModelChoice.minimumTier.rawValue) << 30
-        let model = ModelChoice.recommended(among: entries, physicalMemory: memory)
+        let model = ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: memory))
         let small = entries.first { ModelChoice.isBelowMinimum($0) }
         let archive = AskArchive.Limits()
         let support = environment.supportDirectory
@@ -75,6 +75,7 @@ enum HelpFacts {
             "ask.seconds": String(Int(LlamaAssistant.defaultAgentSeconds)),
             "ask.statement-seconds": String(Int(AskPolicy.timeBudget)),
             "chart.rows": Words.count(AskCharts.maxRows),
+            "map.rows": Words.count(AskMaps.maxRows),
             "archive.files": Words.count(archive.files),
             "archive.size": ByteText.size(archive.bytes),
             "recent.count": String(RecentList.limit),
@@ -89,7 +90,6 @@ enum HelpFacts {
             "map.cells": Words.count(5_000),
             // The load bars, which this window does not draw: the page's figures are the Mac's.
             "load.disk-rate": LoadWords.rate(load.diskReferenceRate),
-            "load.network-rate": LoadWords.rate(load.networkReferenceRate),
             "load.minute": "\(Int((Double(load.historyCapacity) * load.sampleInterval).rounded())) seconds",
             "load.per-second": Words.count(Int((1 / load.sampleInterval).rounded())),
             "load.warning": "\(Int((load.warningShare * 100).rounded()))%",
@@ -101,7 +101,7 @@ enum HelpFacts {
         var larger: [String] = []
         var offeredBefore = model?.id
         for tier in MemoryTier.allCases where tier > ModelChoice.minimumTier {
-            guard let offered = ModelChoice.recommended(among: entries, physicalMemory: UInt64(tier.rawValue) << 30), offered.id != offeredBefore else { continue }
+            guard let offered = ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: UInt64(tier.rawValue) << 30)), offered.id != offeredBefore else { continue }
             offeredBefore = offered.id
             larger.append("\(offered.name) from \(tier.title) (a download of \(ByteText.size(offered.downloadBytes)), about \(ByteText.size(offered.memoryBytes)) of memory)")
         }

@@ -87,6 +87,51 @@ private let counted = MockScript([query("SELECT count(*) AS n FROM orders"), .sa
         #expect(read.askClosed?.isEmpty != false)
     }
 
+    /// A window that lists its conversations (dux for Windows) names each, says which is in front, and offers for
+    /// that one a name, a place up or down, and closing; the one that is moved stays in front.
+    @Test func theListOfConversationsRenamesAndMovesTheOneInFront() async throws {
+        let (_, window) = try await mockWindow()
+        _ = asking(window)
+        func list() -> [[String: Any]] { AskOutline.conversations(of: window)["list"] as? [[String: Any]] ?? [] }
+        func offered() -> [String] {
+            (AskOutline.conversations(of: window)["menu"] as? [[String: Any]] ?? []).filter { $0["enabled"] as? Bool == true }.compactMap { $0["id"] as? String }
+        }
+        func titles() -> [String] { list().compactMap { $0["title"] as? String } }
+        func front() -> [Bool] { list().compactMap { $0["current"] as? Bool } }
+        // One conversation: it can be named, and nothing else.
+        #expect(titles() == ["New Conversation"] && front() == [true] && offered() == ["rename"])
+        #expect((AskOutline.conversations(of: window)["menu"] as? [[String: Any]])?.compactMap { $0["title"] as? String } == ["Rename…", "Move Up", "Move Down", "Close This Conversation"])
+        #expect(!window.moveConversationInFront(by: -1) && !window.moveConversationInFront(by: 1) && !window.moveConversationInFront(by: 0))
+        let first = window.ask
+        first.ask("How many orders?")
+        await first.waitUntilIdle()
+        let second = window.newConversation()
+        second.ask("And the customers?")
+        await second.waitUntilIdle()
+        let third = window.newConversation()
+        #expect(titles() == ["How many orders?", "And the customers?", "New Conversation"] && front() == [false, false, true])
+        #expect(offered() == ["rename", "moveUp", "close"])
+        var changes = 0
+        window.onConversationsChange = { changes += 1 }
+        // Up twice: to the beginning, still in front; further up there is nothing.
+        #expect(window.moveConversationInFront(by: -1) && window.moveConversationInFront(by: -1) && changes == 2)
+        #expect(titles() == ["New Conversation", "How many orders?", "And the customers?"] && front() == [true, false, false] && window.ask === third)
+        #expect(offered() == ["rename", "moveDown", "close"] && !window.moveConversationInFront(by: -1) && changes == 2)
+        #expect(window.moveConversationInFront(by: 1) && offered() == ["rename", "moveUp", "moveDown", "close"])
+        #expect(window.conversations.map(\.id) == [first.id, third.id, second.id] && window.selectedConversation == 1)
+        // A name of its own is said to be one; an empty name gives the first question back.
+        window.selectConversation(2)
+        window.rename(window.ask, to: " Customers  ")
+        #expect(titles() == ["How many orders?", "New Conversation", "Customers"] && list().map { $0["named"] as? Bool } == [false, false, true])
+        window.rename(window.ask, to: "")
+        #expect(titles().last == "And the customers?" && list().last?["named"] as? Bool == false)
+        // The order and the name are what is kept with the window.
+        window.rename(window.ask, to: "Customers")
+        var kept = PersistedTabs(tabs: [], selected: 0, nextNumber: 1)
+        window.persistConversations(into: &kept)
+        #expect(kept.askTabs?.map(\.title) == [nil, nil, "Customers"] && kept.askSelected == 2)
+    }
+
     @Test func aNewConversationIsATabOfItsOwnAfterTheSelectedOne() async throws {
         let (_, window) = try await mockWindow()
         let assistant = asking(window, counted)

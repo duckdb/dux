@@ -139,6 +139,42 @@ private func many(_ count: Int) -> [String] {
         #expect(turn.failureKind != "contextFull", "\(turn.failure ?? "")")
     }
 
+    /// A program whose model computes on the processor alone holds what the prompt tells of the tables to fewer
+    /// characters (every 1,000 tokens of prompt are read for a quarter of a minute there): fewer tables with their
+    /// columns, the others by name, the one the question names in full all the same. Without that the prompt is as it was.
+    @Test func aProgramCanHoldTheTablesOfThePromptToFewerCharacters() async throws {
+        #expect(AskTools.schemaCharacters(for: .processor) == 4_000 && AskTools.schemaCharacters(for: .graphics(.init(layers: .none))) == 4_000)
+        #expect(AskTools.schemaCharacters(for: .sharedGraphics) == nil && AskTools.schemaCharacters(for: .graphics(.init(layers: .some))) == nil)
+        let scratch = try QAScratch()
+        let window = try await window(scratch, many(150))
+        let assistant = MockAssistant.demo()
+        let ask = window.ask
+        ask.assistant = assistant
+        ask.knowledge = InMemoryKnowledgeSource()
+        ask.usesToolSession = true
+        ask.model = { MockModelLibrary.catalogue[1] }
+        func context(_ question: String) async throws -> String {
+            _ = try #require(ask.ask(question))
+            await ask.waitUntilIdle()
+            return try #require(assistant.requests.last?.context)
+        }
+        func told(_ context: String) -> Int { context.components(separatedBy: " (table, about 0 rows)\n  parcel BIGINT").count - 1 }
+        // As always: as many characters as the model's context has tokens (16,384), which is all 150 tables here.
+        let whole = try await context("How many parcels are in shipment_ledger_archive_0149?")
+        #expect(told(whole) == 150 && !whole.contains("More tables"), "\(told(whole))")
+        ask.schemaCharacters = AskTools.schemaCharacters(for: .processor)
+        let short = try await context("How many parcels are in shipment_ledger_archive_0149?")
+        #expect(told(short) > 30 && told(short) < 70, "\(told(short))")
+        #expect(short.contains("More tables (ask about them by name): ") && short.contains("Named in the question:\nshipment_ledger_archive_0149 (table, about 0 rows)\n  parcel BIGINT\n  weight_149 DOUBLE"), "\(short.suffix(400))")
+        #expect(short.count < whole.count / 2 + 2_000, "\(short.count) of \(whole.count)")
+        // A cap larger than the model's context does not make the prompt longer than it was, and none is under 2,000 characters.
+        ask.schemaCharacters = 1_000_000
+        #expect(try await context("How many parcels are in shipment_ledger_archive_0149?") == whole)
+        ask.schemaCharacters = 10
+        let least = try await context("How many parcels are there?")
+        #expect(told(least) > 20 && told(least) < told(short), "\(told(least))")
+    }
+
     /// One table of very long column types and comments (a nested type of 400 fields, a comment of 5,000 characters)
     /// took as much as it was long, whatever the model's context: it is cut to its share where it does not fit, and
     /// told to the byte as it was where it does.

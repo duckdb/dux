@@ -173,6 +173,27 @@ private final class FixedCompletion: Completion, @unchecked Sendable {
         #expect(NameLookup.adding(definition: "CREATE VIEW v AS SELECT 1;\n", to: view!.card).text?.hasSuffix("\n\nCREATE VIEW v AS SELECT 1;") == true)
     }
 
+    /// Go to Definition: a name the statement defines goes to that place; a table or a view of the catalog is one
+    /// for the sidebar (by its name or by an alias that the statement cannot be asked about); a column goes nowhere.
+    @Test func goToDefinitionLeadsIntoTheStatementOrToATableOfTheCatalog() async throws {
+        let catalog = try await catalog()
+        func target(_ marked: String) -> DefinitionTarget? {
+            let offset = (marked as NSString).range(of: "|").location
+            return QueryNavigation.definition(at: offset, in: SyntaxSnapshot(text: marked.replacingOccurrences(of: "|", with: ""), syntax: editorSyntax), catalog: catalog)
+        }
+        #expect(target("SELECT * FROM custo|mers") == .table(["memory", "main", "customers"]))
+        #expect(target("SELECT * FROM sales.ord|ers") == .table(["memory", "sales", "orders"]))
+        #expect(target("FROM active_custo|mers") == .table(["memory", "main", "active_customers"]))
+        // An alias the statement defines once: its place in the statement, not its table.
+        #expect(target("SELECT c|.customer_id FROM customers c") == .place(36..<37))
+        // A CTE called like a table of the catalog is the CTE.
+        #expect(target("WITH customers AS (SELECT 1 AS n) FROM custo|mers") == .place(5..<14))
+        // A column, a function, a name nobody knows: nowhere.
+        #expect(target("SELECT lifetime|_value FROM customers") == nil)
+        #expect(target("SELECT coun|t(*) FROM customers") == nil)
+        #expect(target("SELECT * FROM nothi|ng") == nil)
+    }
+
     @Test func nothingIsSaidAboutWhatIsNotKnown() async throws {
         let catalog = try await catalog()
         #expect(card("SELECT nothi|ng FROM customers", catalog) == nil)

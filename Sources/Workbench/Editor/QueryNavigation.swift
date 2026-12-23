@@ -179,3 +179,22 @@ public enum ErrorFix {
         return ("Change to \(replacement)", TextEdit(range: range, replacement: replacement, selection: NSRange(location: range.location + (replacement as NSString).length, length: 0)))
     }
 }
+
+/// Where "Go to Definition" leads from a name in the text.
+public enum DefinitionTarget: Equatable, Sendable {
+    /// A CTE or an alias: the place in its statement where it is defined.
+    case place(UTF16Range)
+    /// A table or a view of the catalog, as database, schema and name: the sidebar shows it.
+    case table([String])
+}
+
+extension QueryNavigation {
+    /// Go to Definition at `offset`: a name the statement defines itself goes to that place; a table or a view of
+    /// the catalog (by its name, or by its alias where the alias is not one the statement can be asked about) is
+    /// one for the sidebar. `nil`: a column, a function, a name nobody knows.
+    public static func definition(at offset: Int, in snapshot: SyntaxSnapshot, catalog: CatalogIndex) -> DefinitionTarget? {
+        if let symbol = symbol(at: offset, in: snapshot) { return .place(symbol.definition) }
+        guard let found = NameLookup.table(at: offset, in: snapshot, catalog: catalog) else { return nil }
+        return .table([found.database, found.schema, found.table.name])
+    }
+}

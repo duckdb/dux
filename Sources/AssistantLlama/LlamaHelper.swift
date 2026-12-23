@@ -115,34 +115,124 @@ private func runUnmasked(_ process: Process) throws {
 }
 #endif
 
+/// How many threads the helper computes with, where the app says so (Windows).
+public struct LlamaThreads: Sendable, Equatable {
+    public var count: Int
+    public var words: String
+
+    /// From the cores' efficiency classes, one a core (Windows gives a higher number to a faster kind): the cores
+    /// of the fastest kind when there are at least four of them, else every core. One thread a core, never two
+    /// for the two halves of one core. `nil`: nothing is known.
+    public static func choose(classes: [UInt8]) -> LlamaThreads? {
+        guard let top = classes.max() else { return nil }
+        let fast = classes.filter { $0 == top }.count
+        if fast == classes.count { return LlamaThreads(count: fast, words: "\(fast), one for each of the \(fast) cores") }
+        if fast >= 4 { return LlamaThreads(count: fast, words: "\(fast), one for each fast core (\(classes.count - fast) efficient cores are left out)") }
+        return LlamaThreads(count: classes.count, words: "\(classes.count), one for each core (\(fast) fast and \(classes.count - fast) efficient: too few fast ones to leave the others out)")
+    }
+
+    public static func forThisComputer() -> LlamaThreads? {
+        #if os(Windows)
+        // GetLogicalProcessorInformationEx, RelationProcessorCore (0): one record a core, of a size it names; the
+        // core's efficiency class is the second byte of what follows the record's two numbers.
+        var length: DWORD = 0
+        GetLogicalProcessorInformationEx(RelationProcessorCore, nil, &length)
+        guard length > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: Int(length))
+        let read = bytes.withUnsafeMutableBytes { GetLogicalProcessorInformationEx(RelationProcessorCore, $0.baseAddress?.assumingMemoryBound(to: SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX.self), &length) }
+        guard read else { return nil }
+        var classes: [UInt8] = [], at = 0
+        while at + 10 <= Int(length) {
+            let size = Int(bytes[at + 4]) | Int(bytes[at + 5]) << 8 | Int(bytes[at + 6]) << 16 | Int(bytes[at + 7]) << 24
+            guard size >= 10, at + size <= Int(length) else { break }
+            classes.append(bytes[at + 9])
+            at += size
+        }
+        return choose(classes: classes)
+        #else
+        return nil
+        #endif
+    }
+}
+
 public struct LlamaHelperConfiguration: Sendable {
     /// The `llama-server` executable.
     public var executable: URL
     /// Stop the helper (and free the model's memory) after this long without a question.
     public var idleSeconds: Double
-    /// How long loading a model may take before it is given up.
+    /// The same for a model that the computer's memory has room for three times over (`nil`: no difference is
+    /// made). Without a graphics card a model that was let go costs minutes at the next question: it is loaded
+    /// again and reads its first prompt again. Kept, it costs memory and nothing else.
+    public var roomyIdleSeconds: Double?
+    /// The helper that computes on the processor alone, where `executable` is one that also uses a graphics card:
+    /// when that one does not come up (a driver it cannot work with), this one is started in its place, and is
+    /// the helper until the app ends.
+    public var plainExecutable: URL?
+    /// How long a helper that is starting may give no sign of itself before it is given up: it neither says that
+    /// it is loading the model (its /health) nor writes anything. A helper that says it is loading is waited for,
+    /// however long the file takes to come off the disk, up to `loadCeiling`.
     public var startTimeout: Double
-    /// Where the pid file is kept; `nil`: none.
+    /// The longest a model may take to load, whatever the helper says meanwhile.
+    public var loadCeiling: Double
+    /// Where the pid file and the helper's log (`llama-server.log`) are kept; `nil`: neither.
     public var stateDirectory: URL?
     /// More for the helper's environment (tests).
     public var environment: [String: String]
     /// How often a port that turned out to be taken is replaced by another.
     public var portAttempts: Int
+    /// Which port a helper is started on (tests); `nil`: one that the system says is free.
+    public var pickPort: (@Sendable () -> Int?)?
     /// How many of the model's layers the helper puts on the GPU (`-ngl`). `allLayers`: the
     /// whole model, which is what the app does. 0: none; then, where the GPU is CUDA's, the
     /// helper is started without seeing a GPU at all (it would otherwise still take memory there).
     public var gpuLayers: Int
     public static let allLayers = 99
 
-    public init(executable: URL, idleSeconds: Double = 300, startTimeout: Double = 180, stateDirectory: URL? = nil, environment: [String: String] = [:], portAttempts: Int = 3,
-                gpuLayers: Int = LlamaHelperConfiguration.allLayers) {
+    public init(executable: URL, idleSeconds: Double = 300, startTimeout: Double = 90, loadCeiling: Double = 1800, stateDirectory: URL? = nil, environment: [String: String] = [:],
+                portAttempts: Int = 3, gpuLayers: Int = LlamaHelperConfiguration.allLayers, roomyIdleSeconds: Double? = nil) {
+        self.roomyIdleSeconds = roomyIdleSeconds
         self.gpuLayers = gpuLayers
         self.executable = executable
         self.idleSeconds = idleSeconds
         self.startTimeout = startTimeout
+        self.loadCeiling = loadCeiling
         self.stateDirectory = stateDirectory
         self.environment = environment
         self.portAttempts = portAttempts
+    }
+}
+
+/// What Ask says while a model is being loaded: "Loading Qwen 9B…" at first (most loads are over within a few
+/// seconds), then with the size of the file and the time so far, "Loading Qwen 9B · 5.7 GB · 40 s". How far the
+/// load is, is not said: the helper maps the file and reports all of it as loaded the moment the disk has
+/// delivered it, and nothing before that.
+public enum LlamaLoading {
+    public static func words(model name: String, bytes: Int64?, seconds: Double) -> String {
+        guard seconds >= 3 else { return "Loading \(name)…" }
+        var parts = ["Loading \(name)"]
+        if let bytes, bytes > 0 { parts.append(ByteText.size(bytes)) }
+        let whole = Int(seconds)
+        parts.append(whole < 60 ? "\(whole) s" : "\(whole / 60) min \(whole % 60) s")
+        return parts.joined(separator: " · ")
+    }
+
+    /// For a model's file: the words by the seconds since the load began, when they are other words than the last time.
+    public static func words(for file: URL, name: String) -> @Sendable (Double) -> String? {
+        let bytes = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
+        let last = Last()
+        return { seconds in last.fresh(words(model: name, bytes: bytes, seconds: seconds)) }
+    }
+
+    private final class Last: @unchecked Sendable {
+        private let lock = NSLock()
+        private var said: String?
+        func fresh(_ words: String) -> String? {
+            lock.withLock {
+                if words == said { return nil }
+                said = words
+                return words
+            }
+        }
     }
 }
 
@@ -175,10 +265,72 @@ private final class ProcessBox: @unchecked Sendable {
         lock.withLock {
             log += text
             if log.utf8.count > 16_000 { log = String(log.suffix(8_000)) }
+            heard = Date()
+            write(text)
+            // (Whole lines only: what is cut off at the end of a piece waits for the rest.)
+            partial += text
+            // (A line's end on Windows is two characters that Swift reads as one: any kind of line end is looked for.)
+            guard partial.contains(where: \.isNewline) else { return }
+            var lines = partial.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+            partial = String((lines.removeLast()).suffix(4_000))
+            for line in lines where kept.count < 60 && LlamaAcceleration.isOfInterest(line) { kept.append(String(line.prefix(600))) }
         }
     }
     var logTail: String { lock.withLock { log } }
-    func clearLog() { lock.withLock { log = "" } }
+    func clearLog() { lock.withLock { log = ""; partial = ""; kept = [] } }
+    /// The helper's lines about where it computes (`LlamaAcceleration`), since its start.
+    var said: [String] { lock.withLock { kept } }
+    private var partial = ""
+    private var kept: [String] = []
+    /// Who is told where the model computes, when a helper is ready and when it is stopped.
+    private var listener: (@Sendable (LlamaAcceleration?) -> Void)?
+    func listen(_ handler: (@Sendable (LlamaAcceleration?) -> Void)?) { lock.withLock { listener = handler } }
+    func tell(_ acceleration: LlamaAcceleration?) { lock.withLock { listener }?(acceleration) }
+    /// When the helper last wrote anything.
+    var lastHeard: Date { lock.withLock { heard } }
+    private var heard = Date()
+
+    // The log on disk: what the helper wrote since its last start and what the app notes about it, for a person
+    // whose model does not come up, or is slow, to look at and to send. One start's worth; the one before is kept
+    // beside it. Never more than a megabyte: what a helper writes with every answer stops being added then.
+    private var file: FileHandle?
+    private var room = 0
+
+    func openFile(_ url: URL?, header: [String]) {
+        lock.withLock {
+            try? file?.close()
+            file = nil
+            guard let url else { return }
+            let manager = FileManager.default
+            try? manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let before = url.deletingPathExtension().appendingPathExtension("previous.log")
+            try? manager.removeItem(at: before)
+            try? manager.moveItem(at: url, to: before)
+            // (Whether that made the file is not asked: the next line says whether there is one to write to.)
+            _ = manager.createFile(atPath: url.path, contents: nil)
+            file = FileHandle(forWritingAtPath: url.path)
+            room = 1_000_000
+            write(header.map { "[app] \($0)\n" }.joined())
+        }
+    }
+    /// A line of the app's own among the helper's.
+    func note(_ line: String) {
+        lock.withLock {
+            room = max(room, 400)
+            write("[app] \(Self.stamp()) \(line)\n")
+        }
+    }
+    private func write(_ text: String) {
+        guard let file, room > 0 else { return }
+        let data = Data(text.utf8.prefix(room))
+        room -= data.count
+        try? file.write(contentsOf: data)
+        if room <= 0 { try? file.write(contentsOf: Data("\n[app] the log is full: what the helper writes from here on is not kept\n".utf8)) }
+    }
+    static func stamp() -> String {
+        let formatter = ISO8601DateFormatter()
+        return formatter.string(from: Date())
+    }
 
     /// Ends the helper now: asked first, killed after a moment. Safe from any thread, at exit too.
     func kill(wait: Double = 2) {
@@ -219,18 +371,18 @@ private final class ProcessBox: @unchecked Sendable {
 private enum LlamaHelpers {
     static let lock = NSLock()
     nonisolated(unsafe) static var boxes: [ProcessBox] = []
-    nonisolated(unsafe) static var registered = false
+    /// What hears that the app leaves, from the first helper on (kept: it listens for as long as the process is there).
+    nonisolated(unsafe) static var listening: NSObjectProtocol?
     /// The process is leaving: no helper is started any more.
     nonisolated(unsafe) static var leaving = false
 
     static func add(_ box: ProcessBox) {
         lock.withLock {
             boxes.append(box)
-            guard !registered else { return }
-            registered = true
+            guard listening == nil else { return }
             atexit { LlamaHelpers.killAll() }
             // The app says so before it leaves (the name is AppKit's; this target is Foundation only).
-            NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in LlamaHelpers.killAll() }
+            listening = NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in LlamaHelpers.killAll() }
         }
     }
     static func killAll() {
@@ -254,12 +406,21 @@ public actor LlamaHelper {
     private let box = ProcessBox()
     private var endpoint: LlamaEndpoint?
     private var loaded: (model: URL, context: Int)?
+    /// The size of the model file the helper was last started with.
+    private var loadedBytes: Int64 = 0
+    /// The plain helper is used (`plainExecutable`), after the other one failed.
+    public private(set) var usesPlain = false
+    private var whyPlain = ""
     private var starting: Task<LlamaEndpoint, Error>?
     private var inFlight = 0
     /// Of those in flight: the ones that wait in `ready` for the others to end, before the model is changed.
     private var waitingHolders = 0
     private var idle: Task<Void, Never>?
     private var generation = 0
+    /// Where the loaded model computes, as the helper said when it started; none while no helper runs.
+    public private(set) var acceleration: LlamaAcceleration?
+    /// Called with the same when a helper is ready, and with nothing when it is stopped (from any thread).
+    public nonisolated func onAcceleration(_ handler: (@Sendable (LlamaAcceleration?) -> Void)?) { box.listen(handler) }
     /// Seconds the last start took, from launch to ready.
     public private(set) var lastLoadSeconds: Double?
     /// How many times a helper was started (tests; a restart after a death counts).
@@ -284,7 +445,10 @@ public actor LlamaHelper {
     /// There is one helper, with one model: when it has another model (or context size) and a question is being
     /// answered with it, this waits until that question has ended, and does not end the helper under it.
     /// `holding`: the caller has called `begin()` for its own question.
-    public func ready(model: URL, context: Int, holding: Bool = false, onLoading: (@Sendable () -> Void)? = nil) async throws -> LlamaEndpoint {
+    ///
+    /// `onLoading` is called with the seconds since the load began: at once with 0, and again about every second
+    /// until the model is loaded.
+    public func ready(model: URL, context: Int, holding: Bool = false, onLoading: (@Sendable (Double) -> Void)? = nil) async throws -> LlamaEndpoint {
         var waits = false
         defer { if waits, holding { waitingHolders -= 1 } }
         while true {
@@ -308,10 +472,11 @@ public actor LlamaHelper {
         guard FileManager.default.isExecutableFile(atPath: configuration.executable.path) else {
             throw AssistantError.runtime("The model's helper program is missing from the app (\(configuration.executable.lastPathComponent)).")
         }
-        onLoading?()
+        if let missing = Self.missingInstructions() { throw AssistantError.runtime(missing) }
+        onLoading?(0)
         stopNow()
         let task = Task { () throws -> LlamaEndpoint in
-            let endpoint = try await self.start(model: model, context: context)
+            let endpoint = try await self.start(model: model, context: context, onLoading: onLoading)
             self.endpoint = endpoint
             self.loaded = (model, context)
             return endpoint
@@ -332,12 +497,18 @@ public actor LlamaHelper {
         inFlight = max(0, inFlight - 1)
         guard inFlight == 0, configuration.idleSeconds > 0 else { return }
         idle?.cancel()
-        let seconds = configuration.idleSeconds
+        let seconds = Self.idle(configuration, modelBytes: loadedBytes, memory: ProcessInfo.processInfo.physicalMemory)
         idle = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
             guard !Task.isCancelled else { return }
             await self?.stopIfIdle()
         }
+    }
+
+    /// How long the helper is kept after its last question: longer for a model the memory has room for three times.
+    static func idle(_ configuration: LlamaHelperConfiguration, modelBytes: Int64, memory: UInt64) -> Double {
+        guard let roomy = configuration.roomyIdleSeconds, modelBytes > 0, memory / 3 >= UInt64(modelBytes) else { return configuration.idleSeconds }
+        return max(roomy, configuration.idleSeconds)
     }
 
     private func stopIfIdle() {
@@ -356,23 +527,35 @@ public actor LlamaHelper {
         endpoint = nil
         loaded = nil
         generation += 1
+        if acceleration != nil {
+            acceleration = nil
+            box.tell(nil)
+        }
+        if box.isRunning { box.note("stopped by the app") }
         box.kill()
         removePidFile()
     }
 
     // MARK: starting
 
-    private func start(model: URL, context: Int) async throws -> LlamaEndpoint {
+    private func start(model: URL, context: Int, onLoading: (@Sendable (Double) -> Void)?) async throws -> LlamaEndpoint {
         endStaleHelper()
         var lastError = AssistantError.runtime("The model's helper could not be started.")
         for _ in 0..<max(1, configuration.portAttempts) {
-            guard let port = Self.freePort() else { throw AssistantError.runtime("No local port is free for the model's helper.") }
+            guard let port = configuration.pickPort.map({ $0() }) ?? Self.freePort() else { throw AssistantError.runtime("No local port is free for the model's helper.") }
             do {
-                return try await launch(model: model, context: context, port: port)
+                return try await launch(model: model, context: context, port: port, onLoading: onLoading)
             } catch let error as StartFailure {
                 switch error {
                 case .portInUse: lastError = .runtime("The port for the model's helper was taken by another program."); continue
-                case .failed(let reason): throw reason
+                case .failed(let reason):
+                    // The helper for the graphics card did not come up: the plain one, once, and from then on.
+                    guard let plain = configuration.plainExecutable, !usesPlain, !Task.isCancelled else { throw reason }
+                    usesPlain = true
+                    box.note("the helper for the graphics card did not come up; \(plain.lastPathComponent) is started in its place")
+                    whyPlain = reason.message
+                    lastError = reason
+                    continue
                 }
             }
         }
@@ -384,12 +567,28 @@ public actor LlamaHelper {
         case failed(AssistantError)
     }
 
-    private func launch(model: URL, context: Int, port: Int) async throws -> LlamaEndpoint {
+    private func launch(model: URL, context: Int, port: Int, onLoading: (@Sendable (Double) -> Void)?) async throws -> LlamaEndpoint {
         let key = Self.randomKey()
         let process = Helper()
-        process.executableURL = configuration.executable
-        process.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "-c", String(context), "-np", "1", "-ngl", String(configuration.gpuLayers),
-                             "--jinja", "--no-webui", "--cache-ram", "0", "--offline"]
+        let program = usesPlain ? configuration.plainExecutable ?? configuration.executable : configuration.executable
+        process.executableURL = program
+        // On Windows the helper is left to say how many layers go to the graphics card ("auto"): it looks at the
+        // card's free memory and puts there what fits, the rest stays with the processor. Asked for all of them,
+        // it would take them all, and a model larger than the card's memory would fail or crawl.
+        #if os(Windows)
+        let layers = configuration.gpuLayers == LlamaHelperConfiguration.allLayers ? "auto" : String(configuration.gpuLayers)
+        #else
+        let layers = String(configuration.gpuLayers)
+        #endif
+        process.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "-c", String(context), "-np", "1", "-ngl", layers,
+                             "--jinja", "--no-webui", "--cache-ram", "0", "--offline",
+                             // (One step more than it says by itself: which instructions of the processor it uses, how many
+                             // threads, where the model's layers went. For the log; nothing of a question is in it.)
+                             "-lv", "4"]
+        // How many threads compute: said, not left to the helper (on Windows it takes every core, the slow ones of
+        // a processor with two kinds among them, and its threads then wait for the slowest).
+        let threads = LlamaThreads.forThisComputer()
+        if let threads { process.arguments = (Optional(process.arguments).flatMap { $0 } ?? []) + ["-t", String(threads.count), "-tb", String(threads.count)] }
         #if os(Windows)
         // What a program on Windows cannot do without (SystemRoot: the system's own libraries,
         // sockets among them), where its temporary files go, and what a helper built for a GPU
@@ -423,6 +622,17 @@ public actor LlamaHelper {
         #endif
         box.clearLog()
         let box = self.box
+        let size = ((try? FileManager.default.attributesOfItem(atPath: model.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        loadedBytes = size
+        // (Optional on a Mac, not optional in the Windows stand-in for Process.)
+        let said: [String] = Optional(process.arguments).flatMap { $0 } ?? []
+        box.openFile(logFile, header: ["\(ProcessBox.stamp()) starting the model's helper",
+                                       "program: \(program.path)"]
+                                      + (usesPlain ? ["the helper for the graphics card did not come up (\(whyPlain)): this is the plain one, which computes on the processor. What the other said is in llama-server.previous.log"] : [])
+                                      + [
+                                       "model: \(model.path) (\(ByteText.size(size)))",
+                                       "arguments: \(said.joined(separator: " "))",
+                                       "processors: \(ProcessInfo.processInfo.activeProcessorCount), memory: \(ByteText.size(Int64(ProcessInfo.processInfo.physicalMemory)))"])
         #if os(Windows)
         process.output = { data in box.append(String(decoding: data, as: UTF8.self)) }
         #else
@@ -440,7 +650,9 @@ public actor LlamaHelper {
         do {
             started = try LlamaHelpers.start {
                 #if os(Windows)
+                process.fullSpeed = true
                 try process.run()
+                box.note("speed: \(process.speed)\(threads.map { "; threads: \($0.words)" } ?? "")")
                 // In place of the watcher: the job, which Windows ends with this process.
                 _ = HelperJob.take(process.processIdentifier)
                 box.set(process, watcher: nil, pipe: nil)
@@ -460,34 +672,101 @@ public actor LlamaHelper {
                 #endif
             }
         } catch {
+            box.note("could not be started: \(error.localizedDescription)")
             throw StartFailure.failed(.runtime("The model's helper could not be started: \(error.localizedDescription)"))
         }
         guard started else { throw StartFailure.failed(.runtime("The model's helper is not started any more: \(ProcessInfo.processInfo.processName) is quitting.")) }
         starts += 1
         writePidFile(process.processIdentifier)
 
+        box.note("started as process \(process.processIdentifier), port \(port)")
         let endpoint = LlamaEndpoint(port: port, key: key)
-        let deadline = began.addingTimeInterval(configuration.startTimeout)
+        // The helper answers /health from its first moment: "loading" until the model is there. As long as it says
+        // so it is waited for, however slow the disk: a large model off a slow disk takes minutes. A helper that
+        // neither answers nor writes anything for `startTimeout` is stuck, and one that is not ready after
+        // `loadCeiling` is given up whatever it says.
+        //
+        // /health is answered to anyone, so it does not say who answers. The port was free when it was picked, and
+        // is the helper's only once the helper listens on it: in between another program may have taken it, a
+        // second window's helper among them, and where two programs may listen on one port (Windows lets them)
+        // this helper would not even notice. So a helper counts as ready only when it also answers a request that
+        // needs this launch's key, which no other program has. Whoever answers otherwise is not this helper: it is
+        // ended, and the next one is started on another port.
+        var lastSign = began
+        var told = began
         while true {
             if !process.isRunning {
                 // (What it printed last may still be in the pipe.)
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 let failure = Self.startFailure(log: box.logTail, status: process.terminationStatus, signalled: Self.wasSignalled(process))
+                box.note("ended while starting, after \(Self.seconds(since: began))\(Self.ending(process.terminationStatus))")
                 box.kill(wait: 0)
                 removePidFile()
                 throw failure
             }
-            if await Self.isHealthy(endpoint) { break }
-            if Date() > deadline || Task.isCancelled {
+            let health = await Self.health(endpoint)
+            if health == .ready { break }
+            if health == .stranger {
+                box.note("port \(port) is answered by another program, which does not know this helper's key: ended, to be started on another port")
+                box.kill()
+                removePidFile()
+                throw StartFailure.portInUse
+            }
+            let now = Date()
+            if health == .loading { lastSign = now }
+            lastSign = max(lastSign, box.lastHeard)
+            if Task.isCancelled {
+                box.note("given up after \(Self.seconds(since: began)): the question was cancelled")
                 box.kill()
                 removePidFile()
                 throw StartFailure.failed(.runtime("The model took too long to load."))
             }
+            if now.timeIntervalSince(began) > configuration.loadCeiling {
+                box.note("given up after \(Self.seconds(since: began)): it was still loading")
+                box.kill()
+                removePidFile()
+                throw StartFailure.failed(.runtime("The model took too long to load: it was not ready after \(Int(configuration.loadCeiling / 60)) minutes.\(logHint)"))
+            }
+            if now.timeIntervalSince(lastSign) > configuration.startTimeout {
+                box.note("given up after \(Self.seconds(since: began)): no answer and no word from it for \(Int(configuration.startTimeout)) s")
+                box.kill()
+                removePidFile()
+                throw StartFailure.failed(.runtime("The model's helper started but gave no sign of itself for \(Int(configuration.startTimeout)) seconds.\(logHint)"))
+            }
+            if now.timeIntervalSince(told) >= 1 {
+                told = now
+                onLoading?(now.timeIntervalSince(began))
+            }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         lastLoadSeconds = Date().timeIntervalSince(began)
+        box.note("ready after \(Self.seconds(since: began))")
+        // Where it computes, in its own words and in plain ones: for the log, and for the list of models.
+        var forGraphics = configuration.plainExecutable != nil && !usesPlain
+        #if canImport(Darwin)
+        forGraphics = configuration.gpuLayers != 0
+        #endif
+        var found = LlamaAcceleration.read(box.said, forGraphics: forGraphics, fellBack: usesPlain)
+        // (Which model the layers are of, by the size of its file: the advice about the other models goes by it.)
+        found.model = ((try? FileManager.default.attributesOfItem(atPath: model.resolvingSymlinksInPath().path))?[.size] as? NSNumber)?.int64Value
+        acceleration = found
+        box.note("the model \(found.words)")
+        if forGraphics, !found.usesGraphics {
+            for line in box.said where !line.contains("system_info:") { box.note("  the helper said: \(line.trimmingCharacters(in: .whitespaces))") }
+        }
+        #if !canImport(Darwin)
+        // (Where no system call names the graphics card beforehand, the next launch expects what this one found.)
+        if let directory = configuration.stateDirectory { found.remember(in: directory, helper: configuration.executable.lastPathComponent) }
+        #endif
+        box.tell(found)
         return endpoint
     }
+
+    private static func seconds(since began: Date) -> String { String(format: "%.1f s", Date().timeIntervalSince(began)) }
+
+    /// The helper's log: what it wrote since it was last started, with the app's notes about it. `nil`: none is kept.
+    public nonisolated var logFile: URL? { configuration.stateDirectory?.appendingPathComponent("llama-server.log") }
+    private nonisolated var logHint: String { logFile.map { " Its log is \($0.path)" } ?? "" }
 
     /// Ended by a signal (Windows has none).
     private static func wasSignalled(_ process: Helper) -> Bool {
@@ -518,15 +797,78 @@ public actor LlamaHelper {
         if lower.contains("failed to load model") || lower.contains("error loading model") || lower.contains("invalid magic") || lower.contains("failed to open") {
             return .failed(.runtime("This model file could not be loaded. It may be damaged or of a kind this version cannot read. (\(last))"))
         }
-        return .failed(.runtime("The model's helper stopped while it was starting: \(last)"))
+        return .failed(.runtime("The model's helper stopped while it was starting\(Self.ending(status)): \(last)"))
     }
 
-    private static func isHealthy(_ endpoint: LlamaEndpoint) async -> Bool {
-        var request = URLRequest(url: endpoint.base.appendingPathComponent("health"))
-        request.timeoutInterval = 2
-        request.setValue("Bearer \(endpoint.key)", forHTTPHeaderField: "Authorization")
-        guard let (_, response) = try? await LlamaClient.data(for: request) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
+    /// How a helper that stopped by itself ended, where the status says more than "1": on Windows the ways a program
+    /// is ended before, or instead of, running, each with its number as the system writes it.
+    static func ending(_ status: Int32) -> String {
+        #if os(Windows)
+        let code = UInt32(bitPattern: status)
+        let hex = "0x" + String(code, radix: 16, uppercase: true)
+        switch code {
+        case 0xC000_001D: return " (\(hex): this computer's processor lacks instructions the helper was built for)"
+        case 0xC000_0135: return " (\(hex): a library the helper needs is missing)"
+        case 0xC000_0139, 0xC000_007B: return " (\(hex): a library the helper needs is not the right one)"
+        case 0xC000_0005: return " (\(hex): it crashed)"
+        case 0xC000_0409, 0xC000_0374: return " (\(hex): it crashed)"
+        default: return code > 255 ? " (\(hex))" : " (status \(status))"
+        }
+        #else
+        return " (status \(status))"
+        #endif
+    }
+
+    /// What the helper needs of the processor and this one does not have, in words; `nil`: nothing. The helper for
+    /// Windows is built for AVX2 (x64; every processor Windows 11 runs on has it) and for NEON with the dot product
+    /// instructions (ARM64; likewise): on a processor without them it would be ended by the system at once.
+    public static func missingInstructions() -> String? {
+        #if os(Windows)
+        #if arch(x86_64)
+        // (40: PF_AVX2_INSTRUCTIONS_AVAILABLE.)
+        if !IsProcessorFeaturePresent(40) { return "This computer's processor does not have AVX2, which the model needs. Asking works on processors that Windows 11 supports. The SQL editor and the terminal work as always." }
+        #elseif arch(arm64)
+        // (43: PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE.)
+        if !IsProcessorFeaturePresent(43) { return "This computer's processor does not have the dot product instructions (ARMv8.2), which the model needs. Asking works on processors that Windows 11 supports. The SQL editor and the terminal work as always." }
+        #endif
+        #endif
+        return nil
+    }
+
+    private enum Health {
+        /// The model is there, and it is this launch's helper that says so: it knows the key.
+        case ready
+        /// It answers, and says that the model is not there yet.
+        case loading
+        /// No answer.
+        case silent
+        /// The port is answered by a program that is not this launch's helper.
+        case stranger
+    }
+
+    private static func health(_ endpoint: LlamaEndpoint) async -> Health {
+        func ask(_ path: String) async -> (status: Int, body: Data)? {
+            var request = URLRequest(url: endpoint.base.appendingPathComponent(path))
+            request.timeoutInterval = 2
+            request.setValue("Bearer \(endpoint.key)", forHTTPHeaderField: "Authorization")
+            guard let (data, response) = try? await LlamaClient.data(for: request), let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+            return (status, data)
+        }
+        switch await ask("health")?.status {
+        case 200: break
+        case 503: return .loading
+        default: return .silent
+        }
+        // Who it is: the list of models is given only to a request with the key (the helper says 401 to any
+        // other), and is a list. A program that says yes to everything does not give one.
+        guard let models = await ask("v1/models") else { return .silent }
+        switch models.status {
+        case 200:
+            let list = (try? JSONSerialization.jsonObject(with: models.body)) as? [String: Any]
+            return list?["data"] is [Any] ? .ready : .stranger
+        case 503: return .loading
+        default: return .stranger
+        }
     }
 
     /// A port of the loopback interface that is free now: the system picks it.
@@ -601,7 +943,7 @@ public actor LlamaHelper {
     /// names, when it is this helper program and not something else that has its number now.
     private func endStaleHelper() {
         guard let pidFile, let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
-        if let program = Self.program(of: pid), Self.isSameFile(program, configuration.executable) {
+        if let program = Self.program(of: pid), Self.isSameFile(program, configuration.executable) || configuration.plainExecutable.map({ Self.isSameFile(program, $0) }) == true {
             #if os(Windows)
             // (0x0001: PROCESS_TERMINATE.)
             if let process = OpenProcess(DWORD(0x0001), false, DWORD(pid)) {

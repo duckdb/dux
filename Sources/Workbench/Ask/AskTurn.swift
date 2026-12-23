@@ -38,6 +38,9 @@ public struct AskStep: Codable, Equatable, Sendable, Identifiable {
     /// For a statement that came with a chart (the `plot` tool): the chart as the model asked for it, a spec or "auto".
     /// Such a step is a query in every other respect.
     public var chart: String?
+    /// For a statement whose rows were to be shown on a map (the `map` tool): the columns the call named (`lon`, `lat`,
+    /// `geometry`, `label`, `size`), none when it named none. Such a step is a query in every other respect.
+    public var map: [String: String]?
     /// The id of a later step of the turn whose statement refines this one (the same rows, and all of this one's
     /// columns among its own: `AskNear`). Such a step is not listed; it stays in the turn. `nil`: there is none.
     public var refinedBy: String?
@@ -53,13 +56,14 @@ public struct AskStep: Codable, Equatable, Sendable, Identifiable {
 public extension AskStep {
     /// The step as the command line writes it with --json (`duckdb-ask`): `sql` is the statement that ran and is
     /// shown, `written` the model's own text when the two differ (a bare `SELECT * FROM` that ran FROM-first), else null.
-    /// A step of the plot tool says so (`tool`) and has the chart as it was asked for (`chart`: a spec or "auto"); else both are null.
+    /// A step of the plot tool says so (`tool`) and has the chart as it was asked for (`chart`: a spec or "auto"); a step of
+    /// the map tool says so and has the columns it named (`map`); else these are null.
     /// Every step of the turn is written; `superseded` says that a later statement refined this one, so that the list
     /// a person sees leaves it out (`AskNear`): an evaluation counts such steps by it.
     var jsonRecord: [String: Any] {
         ["kind": kind.rawValue, "title": title, "sql": sql as Any? ?? NSNull(), "written": written as Any? ?? NSNull(), "outcome": outcome as Any? ?? NSNull(),
          "seen": seen as Any? ?? NSNull(), "isError": isError, "isRepair": isRepair, "superseded": refinedBy != nil,
-         "tool": chart != nil ? ToolName.plot : NSNull(), "chart": chart as Any? ?? NSNull()]
+         "tool": (chart != nil ? ToolName.plot : map != nil ? ToolName.map : nil) as Any? ?? NSNull(), "chart": chart as Any? ?? NSNull(), "map": map as Any? ?? NSNull()]
     }
 }
 
@@ -79,6 +83,9 @@ public struct AskDataBlock: Codable, Equatable, Sendable, Identifiable {
     public var keptID: String?
     /// The result's chart, once its "Chart" switch was used: the spec and whether it is shown (AskCharts.swift).
     public var chart: AskChart?
+    /// The result's map, once one was drawn of it (the `map` tool, or its "Map" switch): the columns it is drawn from
+    /// and whether it is shown (AskMaps.swift).
+    public var map: AskMap?
 
     public init(id: String, sql: String, style: AnswerMarkup.ResultStyle) {
         self.id = id
@@ -199,6 +206,16 @@ public struct AskTurn: Codable, Equatable, Sendable, Identifiable {
     /// The turn went through the fixed pipeline (question, statement, result): its steps are
     /// the drafts of the statement. `nil` for a turn of the tool session.
     public var pipeline: Bool?
+    /// The statement the model is writing at this moment, as far as it is written (the tool session); `nil` at any other time.
+    public var writing: String?
+
+    /// The statement to show while nothing has come of it yet: the pipeline's draft while it is checked and run, the
+    /// tool session's while the model writes it.
+    public var pendingStatement: String? {
+        guard isRunning else { return nil }
+        if pipeline == true { return dataBlocks.isEmpty ? steps.last?.sql : nil }
+        return writing.flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     public init(id: UUID = UUID(), question: String, askedAt: Date = Date()) {
         self.id = id
@@ -280,7 +297,9 @@ public struct AskTurn: Codable, Equatable, Sendable, Identifiable {
             let result = step.seen ?? step.outcome ?? ""
             var arguments = ["sql": sql]
             if let chart = step.chart, step.kind == .query, !AskCharts.isAuto(chart) { arguments["chart"] = chart }
-            return ConversationStep(tool: step.kind != .query ? ToolName.proposeStatement : step.chart != nil ? ToolName.plot : ToolName.runQuery, arguments: arguments,
+            if let map = step.map, step.kind == .query { arguments.merge(map) { first, _ in first } }
+            let tool = step.kind != .query ? ToolName.proposeStatement : step.chart != nil ? ToolName.plot : step.map != nil ? ToolName.map : ToolName.runQuery
+            return ConversationStep(tool: tool, arguments: arguments,
                                     result: result.count > Self.replayedCharacters ? String(result.prefix(Self.replayedCharacters)) + "…" : result, isError: step.isError)
         }
         var said = AnswerText.plain(answer, citations: citations.map(\.id))

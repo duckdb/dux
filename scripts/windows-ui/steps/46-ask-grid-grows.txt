@@ -1,0 +1,64 @@
+# The rows under an answer are the window's grid: a nested value folds out under its row and a geometry's map
+# opens under it, and the card of the rows grows with them, so that nothing of them is cut or scrolls in a card
+# that is too small. Up to a limit: beyond it the rows scroll. (The sentences are from ask-script.json.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Show me the places
+key Enter
+wait Ask.Caption.r1 60 ^3 rows
+gone Ask.Stop
+rows Ask.Grid.r1 3
+# (The log of the steps is folded away, and the statement that the answer then shows: the rows and what opens
+# under them are then in sight in the window, and a height that is measured is the whole height.)
+clickat Ask.Log.1
+gone Ask.Step.1.1
+wait Ask.Sql.Text.r1 5 VALUES
+clickat Ask.Sql.r1
+gone Ask.Sql.Text.r1
+wait Ask.Grid.r1.Cell.0.2 10 ^Point
+sleep 400
+height Ask.Grid.r1 80 92
+# The struct of the first row, folded out: three lines more, and the card is that much higher.
+clickat Ask.Grid.r1.Cell.0.1
+wait Ask.Grid.r1.State 10 open=r1\+3
+wait Ask.Grid.r1.Line.0.1.0 5 country: Netherlands
+sleep 400
+height Ask.Grid.r1 146 158
+inside Ask.Grid.r1.Cell.2.0
+shot ask-grid-nested-light
+theme dark
+shot ask-grid-nested-dark
+theme light
+# Folded in again, the card is as it was.
+clickat Ask.Grid.r1.Cell.0.1
+wait Ask.Grid.r1.State 10 open= maps
+sleep 400
+height Ask.Grid.r1 80 92
+# The map of the first row's place: the card grows by the map's height, and the rows under it are in sight.
+clickat Ask.Grid.r1.Fold.0.2
+wait Ask.Grid.r1.State 10 maps=r1:240
+wait Ask.Grid.r1.MapPanel.0 20 .+
+sleep 400
+height Ask.Grid.r1 320 332
+inside Ask.Grid.r1.MapPanel.0
+inside Ask.Grid.r1.Cell.2.0
+sleep 1500
+shot ask-grid-map-light
+theme dark
+sleep 1500
+shot ask-grid-map-dark
+theme light
+# With the struct folded out as well the rows are higher than the limit: the card stays at it, and scrolls.
+clickat Ask.Grid.r1.Cell.1.1
+wait Ask.Grid.r1.State 10 open=r2\+3
+sleep 400
+height Ask.Grid.r1 332 344
+shot ask-grid-limit-light
+clickat Ask.Grid.r1.Cell.1.1
+wait Ask.Grid.r1.State 10 open= maps
+clickat Ask.Grid.r1.Fold.0.2
+wait Ask.Grid.r1.State 10 maps= focused
+sleep 400
+height Ask.Grid.r1 80 92

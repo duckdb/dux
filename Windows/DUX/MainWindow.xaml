@@ -33,7 +33,7 @@
                 AutomationProperties.AutomationId="Sidebar.Toggle" AutomationProperties.Name="Show Sidebar" ToolTipService.ToolTip="Show Sidebar (Ctrl+B)">
           <FontIcon Glyph="&#xE8A0;" FontSize="16" />
         </Button>
-        <Image x:Name="TitleIcon" Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center" />
+        <Image x:Name="TitleIcon" Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center" AutomationProperties.AutomationId="Title.Icon" />
         <TextBlock x:Name="TitleText" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
         <TextBlock x:Name="SubtitleText" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
       </Grid>
@@ -226,11 +226,42 @@
         <!-- The status line, at the foot of the view as in other programs for Windows: what the result is (a preview, a
              run, how many rows, how long), or why the statement is not previewed. It has the width of the window, and
              takes a second line in a narrow one before anything of it is cut. -->
-        <Border x:Name="SqlStatusBar" Grid.Row="4" MinHeight="26" Padding="16,4,16,5" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}"
+        <StackPanel Grid.Row="4">
+        <!-- The bar that asks before a remote file is previewed (the setting "Preview remote files while typing" at
+             "Ask first"): nothing is fetched until "Allow", which holds for this window; "Not Now" leaves the
+             statement alone until it is edited. -->
+        <Border x:Name="SqlConsentBar" Visibility="Collapsed" Padding="16,5,12,5" Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-          <TextBlock x:Name="SqlStatus" VerticalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                     TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Status" />
+          <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <FontIcon Glyph="&#xE946;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorAttentionBrush}" />
+            <TextBlock x:Name="SqlConsentText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Consent" />
+            <Button x:Name="SqlConsentAllow" Grid.Column="2" Content="Allow" Padding="12,3,12,4" Click="OnConsentAllow" AutomationProperties.AutomationId="Sql.Consent.Allow"
+                    ToolTipService.ToolTip="Preview remote files in this window from now on (Settings has the default)" />
+            <Button Grid.Column="3" Content="Not Now" Padding="12,3,12,4" Click="OnConsentNotNow" AutomationProperties.AutomationId="Sql.Consent.NotNow"
+                    ToolTipService.ToolTip="Do not preview this statement; Ctrl+Enter runs it" />
+          </Grid>
         </Border>
+        <Border x:Name="SqlStatusBar" MinHeight="26" Padding="16,4,16,5" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+          <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="SqlStatus" VerticalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Sql.Status" />
+            <!-- At the line's end: the load of dux itself, three thin bars (LoadBars.cs). They take none of the line's
+                 height, and their marks end where the line's inset begins. -->
+            <ContentControl x:Name="SqlLoadHost" Grid.Column="1" Margin="0,-2,-6,-2" VerticalAlignment="Center" IsTabStop="False" />
+          </Grid>
+        </Border>
+        </StackPanel>
         <!-- The summary of a table (SummaryPane.cs): in the place of the editor and the result while its tab is in front. -->
         <Grid x:Name="SummaryHost" Grid.RowSpan="5" Visibility="Collapsed" Background="{ThemeResource LayerFillColorDefaultBrush}" />
       </Grid>

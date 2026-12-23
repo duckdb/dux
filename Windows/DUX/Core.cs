@@ -17,6 +17,19 @@ internal static class Core
     [DllImport("DuxCore.dll", CallingConvention = CallingConvention.Cdecl)] private static extern void dux_free(IntPtr text);
     [DllImport("DuxCore.dll", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr dux_last_error();
 
+    [DllImport("DuxCore.dll", CallingConvention = CallingConvention.Cdecl)] private static extern int dux_launch(IntPtr arguments);
+
+    /// <summary>Before there is a window: true when this copy of the program is to become one. False: another
+    /// window has taken the files it was started with (or has come forward for it), and this copy ends.</summary>
+    public static bool Launch(string[] arguments)
+    {
+        var list = Marshal.StringToCoTaskMemUTF8(JsonSerializer.Serialize(arguments));
+        try { return dux_launch(list) == 0; }
+        catch (DllNotFoundException) { return true; }
+        catch (EntryPointNotFoundException) { return true; }
+        finally { Marshal.FreeCoTaskMem(list); }
+    }
+
     private static EventCallback? callback;     // (kept: the core holds only the function's address)
     public static event Action<JsonElement>? Event;
 

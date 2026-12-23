@@ -233,7 +233,7 @@ private func write(_ text: String, _ url: URL) throws {
         #expect(await rows(editor, "FROM files.ducks_2") == [["7"]])
 
         // The model's own tools have the views among the tables, under the names a person types; the count of the database's tables is the database's.
-        let tools = AskTools(instance: try #require(window.instance), session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
+        let tools = AskTools(instance: window.instance, session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
         #expect(await tools.contextSummary() == "Database \"window\": no tables yet.")
         let digest = await tools.schemaDigest()
         #expect(digest.contains("files.ducks (view) -- \(folder.path)/ducks.csv\n  id BIGINT  e.g. 1, 2, 3\n  name VARCHAR  e.g. Dewey, Louie, Huey") && digest.contains("files.counts (view) -- \(folder.path)/counts-*-*.csv"), "\(digest)")
@@ -467,7 +467,7 @@ private func write(_ text: String, _ url: URL) throws {
         #expect(step.seen == "Result r1: 3 rows.\nspecies (VARCHAR) | n (BIGINT)\nAdelie | 20\nChinstrap | 20\nGentoo | 20", "\(step.seen ?? "")")
         #expect(turn.dataBlocks.map(\.sql) == [counted] && turn.dataBlocks.first?.rowCount == 3)
         // By its path the file reads the same rows, as before.
-        let tools = AskTools(instance: try #require(window.instance), session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
+        let tools = AskTools(instance: window.instance, session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
         let byPath = await tools.call(ToolCall(id: "p", name: ToolName.runQuery, arguments: ["sql": "SELECT species, count(*) AS n FROM '\(path)' GROUP BY ALL ORDER BY species"]))
         #expect(byPath.text == step.seen, "\(byPath.text)")
         // A follow-up: the views are still what there is, and the earlier statement goes along as it was written.
@@ -510,7 +510,7 @@ private func write(_ text: String, _ url: URL) throws {
         let ask = conversation(window)
         ask.investigate([invoices])
         await ask.waitUntilIdle()
-        let tools = AskTools(instance: try #require(window.instance), session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
+        let tools = AskTools(instance: window.instance, session: try #require(window.instance).newSession(), syntax: window.engine.syntax, policy: AskPolicy.policy(from: .standard), knowledge: nil)
         tools.homeDirectory = "/nowhere"
         let failed = await tools.call(ToolCall(id: "c", name: ToolName.runQuery, arguments: ["sql": "SELECT sum(amount::DOUBLE) FROM files.invoices"]))
         #expect(failed.isError && failed.text.contains("Or read the file so that the column comes as a number: read_csv('\(invoices.path)', decimal_separator = ','"), "\(failed.text)")
@@ -536,10 +536,12 @@ private func write(_ text: String, _ url: URL) throws {
 }
 
 /// A file a question names is a view as a dropped one is, and each conversation is told the views of its own files.
-private final class Counter: @unchecked Sendable {
+/// (Also what a test counts with on a thread that is not its own: the lock is what makes it safe to hand around.)
+final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    func next() -> Int { lock.withLock { count += 1; return count } }
+    @discardableResult func next() -> Int { lock.withLock { count += 1; return count } }
+    var value: Int { lock.withLock { count } }
 }
 
 @Suite(.serialized) @MainActor struct AFileAQuestionNamesIsAView {

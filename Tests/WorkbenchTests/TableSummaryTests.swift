@@ -7,7 +7,7 @@ import Testing
 @testable import Workbench
 
 @MainActor
-private func eventually(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool) async {
+private func eventually(_ what: String, timeout: TimeInterval = TestTiming.patience, _ condition: () -> Bool) async {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() {
         if Date() > deadline { Issue.record("timed out waiting for \(what)"); return }

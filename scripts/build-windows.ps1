@@ -8,7 +8,7 @@
 # Those parts are marked "NOT RUN" below. docs\WINDOWS.md describes the app, and
 # docs\DEVELOPING.md, "The shared code on Windows", what the shared code does there.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...
+#   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-helper|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...
 #                                                                      (default: all)
 #
 #   check       says what is on the machine and what is missing; changes nothing
@@ -31,7 +31,7 @@
 #               A run of the program installs nothing
 #   llama       llama.cpp's llama-server.exe at the tag pinned in scripts/build-llama.sh, with
 #               the same switches off (no web UI, no HTTPS, no download of its own), for the
-#               processor only unless LLAMA_GPU says otherwise.
+#               processor only unless LLAMA_GPU says otherwise (vulkan: a second helper).
 #               Into build\llama\out\windows-<arm64|x86_64>
 #   build       `swift build -c release --product duckdb-ask`, then puts the program together
 #               in build\windows\duckdb-ask: duckdb-ask.exe, duckdb.dll, llama-server.exe,
@@ -55,6 +55,9 @@
 #               runs it and puts the file into the app (Map\world.duxmap)
 #   test        the tests of the targets the program is made of (swift test; set TEST_FILTER
 #               to run fewer)
+#   test-helper   the real llama-server with a very small model (fetched, pinned in scripts\build-inputs.lock): it
+#               uses the processor's instructions it is built for, becomes ready, answers, has no window; prints
+#               how fast it is. `test` runs it first
 #   test-updates  the tests of the part of the window that looks for updates (Windows\DUX.Tests: what is taken
 #               for an update and what is refused). Needs .NET's SDK and nothing else
 #   app         dux for Windows, the app: the core (`swift build -c release --product DuxCore`),
@@ -81,11 +84,20 @@
 #   ARCH                arm64 or amd64. Default: what the installed Swift toolchain builds
 #                       for; without one, the machine's own.
 #   JOBS                parallel compile jobs. Default 4.
-#   LLAMA_GPU           off (default) | vulkan | cuda. vulkan needs the Vulkan SDK
-#                       (%VULKAN_SDK%), cuda the CUDA toolkit 12.x (nvcc).
-#   LLAMA_PORTABLE      1: llama-server for every processor of the architecture, not for the
-#                       one of this machine. For a build that is given to others (the workflow
-#                       sets it): see Step-Llama. Default: for this machine's processor.
+#   LLAMA_GPU           off (default) | vulkan | cuda.
+#                       vulkan (x64): a second helper beside the plain one, llama-server-vulkan.exe,
+#                       which the app starts where Windows has Vulkan (any current graphics driver
+#                       brings it) and which puts on the graphics card as many of the model's
+#                       layers as its memory holds. It is built with the Vulkan SDK: the one in
+#                       %VULKAN_SDK%, else the pinned one, which is downloaded and unpacked into
+#                       build\windows (no administrator, nothing installed; 1.7 GB). Nothing of the
+#                       SDK is in the app.
+#                       cuda: the one helper is built for CUDA, with the CUDA toolkit 12.x (nvcc).
+#   LLAMA_NATIVE        1 (x64 only): llama-server for this machine's own processor, with every
+#                       instruction it has. Such a helper stops at once on a processor that has
+#                       fewer: never for a build that is given to anybody else. Default: the
+#                       level every supported processor has (see Step-Llama), on every machine
+#                       that builds. (LLAMA_PORTABLE=1, which used to ask for that, is the default now.)
 #   DOTNET              dotnet.exe of .NET's SDK, for `app` and `installer`. Default: the one on the PATH.
 #   DUX_SIGNER          a program that signs: it is run with one argument, a text file of full paths, one a line,
 #                       and signs each of them (see docs\WINDOWS.md, "Signing"). Default: none, nothing is signed.
@@ -109,6 +121,9 @@
 #   EXTENSIONS_UNPINNED 1: take httpfs and fts as extensions.duckdb.org serves them, also when
 #                       they are not the files pinned below (DuckDB publishes an extension
 #                       anew now and then; what was taken is written into source.json).
+#   DUX_WARNINGS_AS_ERRORS  1: a warning in what is ours stops the build: in the Swift targets of this package
+#                       (Package.swift reads the variable), in the C# projects and in the installer's source.
+#                       The workflow's test job sets it. Not what is built of others (llama.cpp).
 #
 # What must be on the machine (as https://www.swift.org/install/windows/ has it):
 #   - Windows 10 or later, with Developer Mode switched on (Settings, System, For developers;
@@ -476,11 +491,85 @@ function Step-Engine {
 # ---- the helper that runs the model
 function LlamaOut([string]$Arch) { Join-Path $Root "build\llama\out\windows-$(LlamaArch $Arch)" }
 
-# Ran on x64 for the processor (a little over three minutes with JOBS=8; the archive unpacks
-# as it is), and for ARM64 on an x64 machine, with Visual Studio's compiler (llama.cpp's own advice
-# for ARM64 is its preset with clang, which is faster as well). NOT RUN: LLAMA_GPU=vulkan and cuda. The switches are the Linux build's
-# (scripts/build-linux.sh), which builds the same tag; the generator and how the result is
-# found are Visual Studio's.
+# The instructions of the processor llama-server is built for: one level for everybody who gets the build,
+# whatever machine built it.
+#   x64    AVX2 with FMA, F16C and BMI2 (and SSE 4.2, AVX below them); never AVX-512. This is what llama.cpp builds
+#          for with GGML_NATIVE=OFF. Every processor Windows 11 runs on has them. (LLAMA_NATIVE=1: this machine's own.)
+#   ARM64  NEON with the dot product instructions (armv8.2-a+dotprod), which every processor Windows 11 runs on has;
+#          not the 8-bit matrix multiplication (i8mm) of newer ones, nor SVE. llama.cpp at this tag chooses its
+#          kernels for ARM when it is compiled, not when it runs (run-time variants exist for Linux, Android and
+#          Apple only), so what is switched on here is what every machine must have.
+# A helper that is built for more than a processor has is ended by Windows at its first such instruction; the app
+# asks the processor first and says so in words (LlamaHelper.missingInstructions).
+#
+# ARM64 is built with clang, the one of the Swift toolchain, and Ninja: Visual Studio's own compiler defines neither
+# __ARM_NEON nor __aarch64__, which is what llama.cpp's kernels for ARM are written under, and a helper built with
+# it computes everything one number at a time (it was shipped that way once: several times slower).
+# The result is looked at before it is kept: on a machine that can run it, what the helper itself says it uses
+# (its system_info line); on an x64 machine that builds for ARM64, what the compiler defines with these switches.
+$LlamaArm = 'armv8.2-a+dotprod'
+function LlamaWants([string]$Arch) { if ($Arch -eq 'arm64') { @('NEON', 'DOTPROD') } else { @('AVX2', 'FMA', 'F16C') } }
+function LlamaMustNot([string]$Arch) { if ($Arch -eq 'arm64') { @('MATMUL_INT8', 'SVE') } elseif ($env:LLAMA_NATIVE -eq '1') { @() } else { @('AVX512') } }
+# What a helper says about itself when it starts: its line "system_info: n_threads = 8 ... | AVX2 = 1 | ...".
+# (Started with a model that is not there: it says the line and ends.)
+function LlamaSystemInfo([string]$Helper) {
+  $missing = Join-Path ([IO.Path]::GetTempPath()) 'no-such-model.gguf'
+  $before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $said = @(& cmd.exe /c "`"$Helper`" -m `"$missing`" -lv 4 --no-webui --offline --host 127.0.0.1 --port 0 2>&1")
+  $ErrorActionPreference = $before
+  $line = $said | Where-Object { "$_" -match 'system_info:' } | Select-Object -First 1
+  if (-not $line) { Fail "$Helper did not say what it uses of the processor (status $LASTEXITCODE): $(($said | Select-Object -Last 3) -join ' / ')" }
+  ("$line" -replace '^.*system_info:', 'system_info:').Trim()
+}
+function Assert-LlamaLevel([string]$Arch, [string]$Info) {
+  foreach ($name in (LlamaWants $Arch)) { if ($Info -notmatch "\b$name = 1\b") { Fail "llama-server for $Arch is built without ${name}: $Info" } }
+  foreach ($name in (LlamaMustNot $Arch)) { if ($Info -match "\b$name = 1\b") { Fail "llama-server for $Arch is built with ${name}, which not every processor has: $Info" } }
+}
+# The environment of Visual Studio's command prompt for building for <Arch> on this machine, taken into this process
+# (clang and Ninja find the linker's libraries and the Windows SDK through it).
+function Enter-VisualStudio([string]$VisualStudio, [string]$Arch) {
+  $bat = Join-Path $VisualStudio 'VC\Auxiliary\Build\vcvarsall.bat'
+  if (-not (Test-Path -LiteralPath $bat)) { Fail "no $bat" }
+  $which = if ((Get-HostArch) -eq 'arm64') { if ($Arch -eq 'arm64') { 'arm64' } else { 'arm64_amd64' } } else { if ($Arch -eq 'arm64') { 'amd64_arm64' } else { 'amd64' } }
+  foreach ($line in (& cmd.exe /c "`"$bat`" $which >nul 2>&1 && set")) {
+    if ("$line" -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+  }
+}
+
+# The Vulkan SDK the helper for graphics cards is built with: its headers, the loader's import library
+# (vulkan-1.lib) and the shader compiler (glslc.exe), as llama.cpp's docs/build.md asks for. The version is the
+# one llama.cpp's own builds at this tag use. LunarG's installer, checked against the sum in
+# scripts\build-inputs.lock, unpacks into a folder without an administrator and without touching the system
+# (copy_only). For the build alone: the helper needs only vulkan-1.dll, which is Windows' and the driver's.
+$VulkanSdkVersion = '1.4.357.0'
+$VulkanSdkSha = '81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d'
+function VulkanSdkUrl { "https://sdk.lunarg.com/sdk/download/$VulkanSdkVersion/windows/vulkansdk-windows-X64-$VulkanSdkVersion.exe" }
+function SdkIsWhole([string]$Folder) {
+  -not (@('Bin\glslc.exe', 'Lib\vulkan-1.lib', 'Include\vulkan\vulkan.hpp') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Folder $_)) })
+}
+function Get-VulkanSdk {
+  if ($env:VULKAN_SDK) {
+    if (-not (SdkIsWhole $env:VULKAN_SDK)) { Fail "VULKAN_SDK is $($env:VULKAN_SDK), which has no Bin\glslc.exe, Lib\vulkan-1.lib and Include\vulkan\vulkan.hpp" }
+    return @{ folder = $env:VULKAN_SDK; what = "the Vulkan SDK in VULKAN_SDK ($($env:VULKAN_SDK))" }
+  }
+  $folder = Join-Path $W "vulkan-sdk\$VulkanSdkVersion"
+  if (-not (SdkIsWhole $folder)) {
+    $installer = Join-Path $Downloads "vulkansdk-windows-X64-$VulkanSdkVersion.exe"
+    Fetch (VulkanSdkUrl) $installer
+    Check $installer $VulkanSdkSha 'the Vulkan SDK'
+    if (Test-Path -LiteralPath $folder) { Remove-Item -Recurse -Force -LiteralPath $folder }
+    Say "build-windows: unpacking the Vulkan SDK $VulkanSdkVersion into $folder"
+    $unpack = Start-Process -FilePath $installer -ArgumentList @('--root', "`"$folder`"", '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1') -Wait -PassThru -WindowStyle Hidden
+    if ($unpack.ExitCode -ne 0 -or -not (SdkIsWhole $folder)) { Fail "the Vulkan SDK's installer did not unpack it into $folder (status $($unpack.ExitCode))" }
+  }
+  @{ folder = $folder; what = "the Vulkan SDK $VulkanSdkVersion ($(VulkanSdkUrl), SHA-256 $VulkanSdkSha)" }
+}
+$LlamaGraphics = 'llama-server-vulkan.exe'
+
+# Ran on x64 (a little over three minutes with JOBS=8; the archive unpacks as it is), for ARM64 on an x64 machine,
+# and with LLAMA_GPU=vulkan on x64 (on a machine without a graphics card: the helper was built, started and
+# computed on the processor; that it computes on a card is for a machine that has one to show).
+# NOT RUN: LLAMA_GPU=cuda. Its switches are the Linux build's (scripts/build-linux.sh), which builds the same tag.
 function Step-Llama {
   $arch = Get-Arch
   $out = LlamaOut $arch
@@ -491,36 +580,31 @@ function Step-Llama {
   if (-not $vs) { Fail "Visual Studio's C++ tools for $arch were not found. As an administrator:`n  $VisualStudioCommand" }
   $cmake = Find-CMake $vs
   if (-not $cmake) { Fail "cmake was not found (Visual Studio's component 'C++ CMake tools for Windows', or: winget install Kitware.CMake)" }
-  # The Mac's switches (scripts/build-llama.sh) without Metal, and as on Linux for the machine it
-  # is built on: the processor's own instructions (GGML_NATIVE).
-  # (Built for ARM64 on an x64 machine, with Visual Studio's compiler: llama.cpp wants GGML_NATIVE=ON there too, asks
-  # the processor nothing, since its probes cannot run here, and so builds for what every ARM64 processor has, NEON.
-  # Its advice for more than that, the newer instructions of newer processors, is clang.)
-  $flags = @('-DBUILD_SHARED_LIBS=OFF', '-DGGML_NATIVE=ON', '-DGGML_OPENMP=OFF',
+  # The Mac's switches (scripts/build-llama.sh) without Metal.
+  $flags = @('-DBUILD_SHARED_LIBS=OFF', '-DGGML_OPENMP=OFF',
     '-DLLAMA_BUILD_COMMON=ON', '-DLLAMA_BUILD_TOOLS=ON', '-DLLAMA_BUILD_SERVER=ON',
     '-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_APP=OFF',
     '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_CONNECT=OFF', '-DLLAMA_OPENSSL=OFF',
     '-DLLAMA_BUILD_IS_DEV=OFF')
-  # LLAMA_PORTABLE=1: not for this machine's processor. With GGML_NATIVE, llama.cpp runs small programs on the
-  # machine that builds and switches on every instruction they could use (AVX-512; on ARM64 dotprod, i8mm, SVE):
-  # built on one machine and run on another whose processor lacks one of them, the helper stops with an illegal
-  # instruction. NOT RUN, either of the two:
-  #   x64    GGML_NATIVE=OFF: what llama.cpp then builds for by itself, SSE 4.2, AVX, AVX2, FMA, F16C and BMI2
-  #          (processors since 2013 or so; without AVX2 the helper does not run), never AVX-512.
-  #   ARM64  Visual Studio's compiler takes GGML_NATIVE=ON only, so the answers of those small programs are given
-  #          beforehand, "no": NEON and nothing more, which is what the build on an x64 machine comes to as well.
-  if ($env:LLAMA_PORTABLE -eq '1') {
-    if ($arch -eq 'arm64') {
-      $flags += @('-DGGML_MACHINE_SUPPORTS_dotprod=OFF', '-DGGML_MACHINE_SUPPORTS_i8mm=OFF', '-DGGML_MACHINE_SUPPORTS_sve=OFF', '-DGGML_MACHINE_SUPPORTS_sme=OFF')
-    } else {
-      $flags = @($flags | ForEach-Object { if ($_ -eq '-DGGML_NATIVE=ON') { '-DGGML_NATIVE=OFF' } else { $_ } })
-    }
+  $clang = $null
+  if ($arch -eq 'arm64') {
+    # The clang beside swift.exe, not another one that happens to be on the PATH first.
+    $beside = if (Have 'swift') { Split-Path -Parent (Get-Command swift.exe).Source } else { $null }
+    if ($beside -and (Test-Path -LiteralPath (Join-Path $beside 'clang.exe'))) { $clang = $beside.Replace('\', '/') }
+    elseif (Have 'clang') { $clang = (Split-Path -Parent (Get-Command clang.exe).Source).Replace('\', '/') }
+    else { Fail "no clang was found: llama-server for ARM64 is built with the one of the Swift toolchain (scripts\build-windows.ps1 toolchain)" }
+    $flags += @('-DGGML_NATIVE=OFF', "-DGGML_CPU_ARM_ARCH=$LlamaArm", "-DCMAKE_C_FLAGS=-march=$LlamaArm", "-DCMAKE_CXX_FLAGS=-march=$LlamaArm")
+  } elseif ($env:LLAMA_NATIVE -eq '1') {
+    $flags += '-DGGML_NATIVE=ON'
+  } else {
+    $flags += '-DGGML_NATIVE=OFF'
   }
   switch ($gpu) {
     'off' { $flags += @('-DGGML_VULKAN=OFF', '-DGGML_CUDA=OFF') }
     'vulkan' {
-      if (-not $env:VULKAN_SDK) { Fail "LLAMA_GPU=vulkan, and no Vulkan SDK was found (VULKAN_SDK is not set)" }
-      $flags += @('-DGGML_VULKAN=ON', '-DGGML_CUDA=OFF')
+      # (The plain helper as ever; the one for graphics cards is built after it, beside it.)
+      if ($arch -ne 'amd64') { Fail "LLAMA_GPU=vulkan is for x64: the helper for ARM64 is built for the processor" }
+      $flags += @('-DGGML_VULKAN=OFF', '-DGGML_CUDA=OFF')
     }
     'cuda' {
       if (-not ((Have 'nvcc') -or $env:CUDA_PATH)) { Fail "LLAMA_GPU=cuda, and no nvcc (the CUDA toolkit) was found" }
@@ -535,7 +619,7 @@ function Step-Llama {
     }
     default { Fail "LLAMA_GPU is off, vulkan or cuda" }
   }
-  $stamp = "$tag $sha $arch $($flags -join ' ')"
+  $stamp = "$tag $sha $arch $($flags -join ' ')$(if ($gpu -eq 'vulkan') { " and $LlamaGraphics with $(if ($env:VULKAN_SDK) { $env:VULKAN_SDK } else { "the Vulkan SDK $VulkanSdkVersion" })" })"
   $stampFile = Join-Path $out '.stamp'
   if ((Test-Path -LiteralPath (Join-Path $out 'llama-server.exe')) -and (Test-Path -LiteralPath $stampFile) -and ((Get-Content -Raw -LiteralPath $stampFile).Trim() -eq $stamp)) {
     Say "build-windows: llama-server $tag ($arch, GPU: $gpu) is already in $out"
@@ -550,23 +634,110 @@ function Step-Llama {
   New-Item -ItemType Directory -Force -Path (Join-Path $L 'src') | Out-Null
   Run 'unpacking llama.cpp' $Tar @('-xzf', $archive, '-C', (Join-Path $L 'src'), '--strip-components', '1')
   Say "build-windows: llama-server $tag ($arch, GPU: $gpu)"
-  $generator = CMakeGenerator $arch
-  if (-not $generator) { Say "note: this Visual Studio's version has no generator named in this script: cmake chooses" }
-  $with = if ($generator) { @('-G', $generator) } else { @() }
-  Run 'configuring llama.cpp' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build')) + $with + @('-A', (CMakeArch $arch)) + $flags)
-  Run 'building llama-server' $cmake @('--build', (Join-Path $L 'build'), '--config', 'Release', '--target', 'llama-server', '-j', "$Jobs")
-  $built = Join-Path $L 'build\bin\Release\llama-server.exe'
+  if ($clang) {
+    # clang, for ARM64 and Windows' libraries, with Ninja (Visual Studio's own project files take its own compiler).
+    $ninja = if (Have 'ninja') { (Get-Command ninja.exe).Source } else { Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe' }
+    if (-not (Test-Path -LiteralPath $ninja)) { Fail "ninja was not found (Visual Studio's component 'C++ CMake tools for Windows' has it)" }
+    # (Visual Studio's environment is for this build alone: what the steps after it see is as it was.)
+    $environment = @{}
+    foreach ($item in (Get-ChildItem Env:)) { $environment[$item.Name] = $item.Value }
+    Enter-VisualStudio $vs $arch
+    # Which clang: Visual Studio's C++ library says which compilers it takes (a newer library refuses an older clang,
+    # "STL1000: Unexpected compiler version"). So each is tried on three lines of C++ before anything is built: the
+    # Swift toolchain's, whose version this script pins; then the one that comes with this Visual Studio (its
+    # component "C++ Clang tools"), which is made for its library; then the Swift toolchain's once more with the
+    # library's own switch for a compiler it does not know (_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH).
+    $probe = Join-Path $L 'probe.cpp'
+    WriteText $probe "#include <string>`n#include <vector>`nint main() { std::vector<std::string> v; return (int)v.size(); }`n"
+    $llvm = Join-Path $vs 'VC\Tools\Llvm'
+    $own = @(@(if ((Get-HostArch) -eq 'arm64') { 'ARM64\bin' }; 'x64\bin') | ForEach-Object { (Join-Path $llvm $_).Replace('\', '/') } | Where-Object { Test-Path -LiteralPath "$_/clang++.exe" })
+    $tries = @(@{ where = $clang; name = 'clang of the Swift toolchain'; more = '' })
+    foreach ($folder in $own) { $tries += @{ where = $folder; name = "clang of Visual Studio ($folder)"; more = '' } }
+    $tries += @{ where = $clang; name = "clang of the Swift toolchain, which this Visual Studio's C++ library does not know (_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)"; more = '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' }
+    $chosen = $null; $refused = @()
+    foreach ($try in $tries) {
+      $arguments = @('--target=arm64-pc-windows-msvc', "-march=$LlamaArm", '-std=c++17', '-fsyntax-only') + @($try.more | Where-Object { $_ }) + @("`"$probe`"")
+      $said = @(& cmd.exe /d /c "`"$($try.where)/clang++.exe`" $($arguments -join ' ') 2>&1")
+      if ($LASTEXITCODE -eq 0) { $chosen = $try; break }
+      $refused += "$($try.name): $(@($said | Where-Object { "$_" -match 'error' } | Select-Object -First 1) -join '')"
+    }
+    foreach ($line in $refused) { Say "build-windows: not taken: $line" }
+    if (-not $chosen) { Fail "no clang compiles C++ with this Visual Studio's library for ARM64 (tried: the Swift toolchain's, Visual Studio's own under $llvm, the Swift toolchain's with _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH). Install Visual Studio's component 'C++ Clang tools for Windows'" }
+    $clang = $chosen.where
+    $version = "$(@(& "$clang/clang.exe" '--version') | Select-Object -First 1)"
+    $generator = "Ninja, $($chosen.name): $version"
+    Say "build-windows: llama-server for ARM64 is compiled by $($chosen.name): $version"
+    if ($chosen.more) { $flags = @($flags | ForEach-Object { if ("$_" -like '-DCMAKE_CXX_FLAGS=*') { "$_ $($chosen.more)" } else { $_ } }) }
+    # (What the compiler defines with these switches: looked at before an hour is spent, and the proof where the result cannot run.)
+    $defined = @(& "$clang/clang.exe" '--target=arm64-pc-windows-msvc' "-march=$LlamaArm" '-dM' '-E' '-x' 'c' 'NUL')
+    foreach ($name in @('__ARM_NEON', '__aarch64__', '__ARM_FEATURE_DOTPROD')) {
+      if (-not ($defined | Where-Object { "$_" -match "^#define $name 1\b" })) { Fail "clang does not define $name for ARM64 with -march=${LlamaArm}: llama-server would be built without its kernels for ARM" }
+    }
+    # (The resource compiler and the linker that are beside the compiler; without them Visual Studio's, which its environment has.)
+    $tools = @()
+    if (Test-Path -LiteralPath "$clang/llvm-rc.exe") { $tools += "-DCMAKE_RC_COMPILER=$clang/llvm-rc.exe" }
+    if (Test-Path -LiteralPath "$clang/lld-link.exe") { $tools += '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld' }
+    Run 'configuring llama.cpp' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build'), '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$($ninja.Replace('\', '/'))", '-DCMAKE_BUILD_TYPE=Release',
+      '-DCMAKE_SYSTEM_NAME=Windows', '-DCMAKE_SYSTEM_PROCESSOR=arm64', "-DCMAKE_C_COMPILER=$clang/clang.exe", "-DCMAKE_CXX_COMPILER=$clang/clang++.exe",
+      '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc') + $tools + $flags)
+    Run 'building llama-server' $cmake @('--build', (Join-Path $L 'build'), '--target', 'llama-server', '-j', "$Jobs")
+    $built = Join-Path $L 'build\bin\llama-server.exe'
+    foreach ($item in (Get-ChildItem Env:)) { if (-not $environment.ContainsKey($item.Name)) { [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process') } }
+    foreach ($name in $environment.Keys) { [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process') }
+  } else {
+    $generator = CMakeGenerator $arch
+    if (-not $generator) { Say "note: this Visual Studio's version has no generator named in this script: cmake chooses" }
+    $with = if ($generator) { @('-G', $generator) } else { @() }
+    Run 'configuring llama.cpp' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build')) + $with + @('-A', (CMakeArch $arch)) + $flags)
+    Run 'building llama-server' $cmake @('--build', (Join-Path $L 'build'), '--config', 'Release', '--target', 'llama-server', '-j', "$Jobs")
+    $built = Join-Path $L 'build\bin\Release\llama-server.exe'
+  }
   if (-not (Test-Path -LiteralPath $built)) { Fail "the build produced no $built" }
+  # What it is built for, by its own word, where it can be asked.
+  $level = "not asked: built on $(Get-HostArch) for $arch (the compiler defines __ARM_NEON and __ARM_FEATURE_DOTPROD)"
+  if (-not $Cross) {
+    $level = LlamaSystemInfo $built
+    Assert-LlamaLevel $arch $level
+  }
+  Say "build-windows: llama-server uses: $level"
+  # The helper for graphics cards: the same sources and switches with Vulkan on (docs/build.md of the tag:
+  # cmake -DGGML_VULKAN=ON, with the SDK's glslc, vulkan-1.lib and headers), in a build folder of its own.
+  $graphics = $null
+  if ($gpu -eq 'vulkan') {
+    $sdk = Get-VulkanSdk
+    Say "build-windows: $LlamaGraphics $tag ($arch), with $($sdk.what)"
+    $before = @{ sdk = $env:VULKAN_SDK; path = $env:PATH }
+    $env:VULKAN_SDK = $sdk.folder
+    $env:PATH = "$(Join-Path $sdk.folder 'Bin');$env:PATH"
+    $graphicsFlags = @($flags | Where-Object { $_ -ne '-DGGML_VULKAN=OFF' }) + '-DGGML_VULKAN=ON'
+    Run 'configuring llama.cpp with Vulkan' $cmake (@('-S', (Join-Path $L 'src'), '-B', (Join-Path $L 'build-vulkan')) + $with + @('-A', (CMakeArch $arch)) + $graphicsFlags)
+    Run "building $LlamaGraphics" $cmake @('--build', (Join-Path $L 'build-vulkan'), '--config', 'Release', '--target', 'llama-server', '-j', "$Jobs")
+    $env:VULKAN_SDK = $before.sdk; $env:PATH = $before.path
+    $graphics = Join-Path $L 'build-vulkan\bin\Release\llama-server.exe'
+    if (-not (Test-Path -LiteralPath $graphics)) { Fail "the build produced no $graphics" }
+    # It needs Windows' vulkan-1.dll to start at all, and nothing else that the plain helper does not need.
+    $needs = @(Get-Imports $graphics | Where-Object { $_ -match '^vulkan' })
+    if (-not ($needs -contains 'vulkan-1.dll')) { Fail "$LlamaGraphics does not use vulkan-1.dll: it was built without Vulkan ($($needs -join ', '))" }
+    # Asked like the plain one where it can start (a machine that has Vulkan): the same instructions of the processor.
+    $graphicsLevel = 'not asked: this machine has no vulkan-1.dll, without which it does not start'
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\vulkan-1.dll')) {
+      $graphicsLevel = LlamaSystemInfo $graphics
+      Assert-LlamaLevel $arch $graphicsLevel
+    }
+    Say "build-windows: $LlamaGraphics uses: $graphicsLevel"
+  }
   if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
   New-Item -ItemType Directory -Force -Path $out | Out-Null
   Copy-Item -LiteralPath $built -Destination (Join-Path $out 'llama-server.exe')
+  if ($graphics) { Copy-Item -LiteralPath $graphics -Destination (Join-Path $out $LlamaGraphics) }
   # (Libraries the build put beside the program, should there be any: it cannot start without them.)
   Get-ChildItem -LiteralPath (Split-Path -Parent $built) -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out }
   Copy-Item -LiteralPath (Join-Path $L 'src\LICENSE') -Destination (Join-Path $out 'LICENSE')
   WriteText (Join-Path $out 'source.json') (([ordered]@{
     name = 'llama.cpp'; tag = $tag; archive = $url; archiveSHA256 = $sha
     architectures = (LlamaArch $arch); platform = 'windows'; gpu = $gpu
-    generator = $(if ($generator) { $generator } else { 'the newest Visual Studio cmake found' }); flags = ($flags -join ' ')
+    generator = $(if ($generator) { $generator } else { 'the newest Visual Studio cmake found' }); flags = ($flags -join ' '); uses = $level
+    graphics = $(if ($graphics) { [ordered]@{ program = $LlamaGraphics; flags = ($graphicsFlags -join ' '); builtWith = $sdk.what; uses = $graphicsLevel } } else { $null })
   } | ConvertTo-Json) + "`n")
   WriteText $stampFile "$stamp`n"
   # The build tree is not kept: the helper is the result.
@@ -703,6 +874,9 @@ function Copy-Runtime([string]$Folder, [string]$Arch) {
         $queue.Enqueue((Join-Path $Folder $from.Name))
       } elseif (($name -like 'api-ms-win-*') -or ($name -like 'ext-ms-*') -or (Test-Path -LiteralPath (Join-Path $system $name))) {
         # Windows' own.
+      } elseif ($name -ieq 'vulkan-1.dll') {
+        # The graphics driver's: there on a computer with a graphics card that knows Vulkan, and not handed on by
+        # us. A build machine without such a driver has none; the helper that needs it is started only where it is.
       } else {
         $unknown += "$name (needed by $(Split-Path -Leaf $file))"
       }
@@ -752,8 +926,114 @@ function Step-Build {
   Say "  -> $(Join-Path $ProgramDir 'duckdb-ask.exe')"
 }
 
+# The real helper, started the way the app starts it (no window, its output into a pipe, the app's arguments), with
+# a very small model that is fetched for this and is never in the app (scripts\build-inputs.lock pins it): it must
+# say that it uses the instructions it is built for (LlamaWants), become ready, answer, and have no window. How long
+# the model took to load and how fast it read and wrote is printed, and on a runner written into the job's summary.
+function Step-TestHelper {
+  if ($Cross) { Fail "what is built for $(Get-Arch) cannot run on this machine: its tests run on a machine of that kind" }
+  $arch = Get-Arch
+  $helper = Join-Path (LlamaOut $arch) 'llama-server.exe'
+  if (-not (Test-Path -LiteralPath $helper)) { Fail "no llama-server in $(LlamaOut $arch) (scripts\build-windows.ps1 llama)" }
+  $pin = Select-String -LiteralPath (Join-Path $Root 'scripts\build-inputs.lock') -Pattern '^([0-9a-f]{64})\s+(https://\S+/stories15M-q4_0\.gguf)$' | Select-Object -First 1
+  if (-not $pin) { Fail "scripts/build-inputs.lock does not pin the small model of the helper's test" }
+  $model = Join-Path $Downloads 'stories15M-q4_0.gguf'
+  Fetch $pin.Matches[0].Groups[2].Value $model
+  Check $model $pin.Matches[0].Groups[1].Value "the small model of the helper's test"
+  if (-not ('DuxBuild.Helper' -as [type])) {
+    Add-Type -Namespace DuxBuild -Name Helper -MemberDefinition @'
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFO { public int cb; public string r, desktop, title; public int x, y, xs, ys, xc, yc, fill, flags; public short show, r2; public IntPtr r3, hIn, hOut, hErr; }
+  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int pid, tid; }
+  [StructLayout(LayoutKind.Sequential)] struct SECURITY_ATTRIBUTES { public int n; public IntPtr d; public int inherit; }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string app, System.Text.StringBuilder line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool CreatePipe(out IntPtr r, out IntPtr w, ref SECURITY_ATTRIBUTES sa, int size);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr h, int mask, int flags);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static System.Text.StringBuilder Said = new System.Text.StringBuilder();
+  // As the app does (Sources/Assistant/WindowlessProcess.swift): CREATE_NO_WINDOW, what it writes into a pipe.
+  public static int Start(string exe, string arguments, string dir) {
+    var sa = new SECURITY_ATTRIBUTES(); sa.n = Marshal.SizeOf(sa); sa.inherit = 1;
+    IntPtr r, w; if (!CreatePipe(out r, out w, ref sa, 1 << 16)) throw new Exception("no pipe");
+    SetHandleInformation(r, 1, 0);
+    var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si); si.flags = 0x100; si.hOut = w; si.hErr = w;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, new System.Text.StringBuilder("\"" + exe + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, true, 0x08000000u | 0x400u, IntPtr.Zero, dir, ref si, out pi)) throw new Exception("CreateProcess failed: " + Marshal.GetLastWin32Error());
+    CloseHandle(w); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    var reader = new System.Threading.Thread(() => { using (var s = new System.IO.FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(r, true), System.IO.FileAccess.Read)) { var b = new byte[8192]; int n; while ((n = s.Read(b, 0, b.Length)) > 0) lock (Said) Said.Append(System.Text.Encoding.UTF8.GetString(b, 0, n)); } });
+    reader.IsBackground = true; reader.Start();
+    return pi.pid;
+  }
+  public static int Windows(int pid) {
+    int count = 0;
+    EnumWindows((h, l) => { uint owner; GetWindowThreadProcessId(h, out owner); if (owner == (uint)pid && IsWindowVisible(h)) count++; return true; }, IntPtr.Zero);
+    return count;
+  }
+'@
+  }
+  # The plain helper, and the one for graphics cards when the build has it and this machine has Vulkan (without
+  # vulkan-1.dll it cannot start, and the app does not start it). That one is left to choose how many layers go to
+  # the card, as the app leaves it; on a machine without a card it must compute on the processor like the other.
+  $helpers = @($helper)
+  $other = Join-Path (LlamaOut $arch) $LlamaGraphics
+  if (Test-Path -LiteralPath $other) {
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\vulkan-1.dll')) { $helpers += $other }
+    else { Say "build-windows: $LlamaGraphics is not tested: this machine has no vulkan-1.dll, without which it does not start" }
+  }
+  foreach ($helper in $helpers) {
+    $graphics = $helper -eq $other
+    $layers = if ($graphics) { 'auto' } else { '99' }
+    [void][DuxBuild.Helper]::Said.Clear()
+    $info = LlamaSystemInfo $helper
+    Assert-LlamaLevel $arch $info
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0
+    $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
+    $key = [Guid]::NewGuid().ToString('N')
+    $env:LLAMA_API_KEY = $key
+    $began = Get-Date
+    $id = [DuxBuild.Helper]::Start($helper, "-m `"$model`" --host 127.0.0.1 --port $port -c 2048 -np 1 -ngl $layers --jinja --no-webui --cache-ram 0 --offline -lv 4", (Split-Path -Parent $helper))
+    $env:LLAMA_API_KEY = $null
+    try {
+      $head = @{ Authorization = "Bearer $key" }
+      $ready = $false
+      while (((Get-Date) - $began).TotalSeconds -lt 120) {
+        if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { break }
+        try { if ((Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/health" -Headers $head -TimeoutSec 2).StatusCode -eq 200) { $ready = $true; break } } catch { }
+        Start-Sleep -Milliseconds 50
+      }
+      $load = ((Get-Date) - $began).TotalSeconds
+      $last = { ((([DuxBuild.Helper]::Said.ToString() -split "`n") | Where-Object { $_.Trim() } | Select-Object -Last 5) -join ' / ') }
+      if (-not $ready) { Fail "the helper did not become ready within $([int]$load) s: $(& $last)" }
+      # (A window of its own, or of the program that holds its console: that one is there also for a console nobody sees.)
+      $windows = [DuxBuild.Helper]::Windows($id)
+      foreach ($console in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id AND Name='conhost.exe'")) { $windows += [DuxBuild.Helper]::Windows([int]$console.ProcessId) }
+      if ($windows -gt 0) { Fail "the helper has a window on the desktop ($windows): it is started without one" }
+      $body = @{ prompt = 'Once upon a time, there was a little duck who'; n_predict = 200; temperature = 0; cache_prompt = $false } | ConvertTo-Json
+      $answer = Invoke-RestMethod -Uri "http://127.0.0.1:$port/completion" -Method Post -Body $body -ContentType 'application/json' -Headers $head -TimeoutSec 300
+      if (-not $answer.content -or [int]$answer.timings.predicted_n -lt 20) { Fail "the helper answered with $($answer.timings.predicted_n) tokens: $(& $last)" }
+      $threads = if ($info -match 'n_threads = (\d+)') { $Matches[1] } else { '?' }
+      $lines = @(
+        "$(Split-Path -Leaf $helper) for $arch, on $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()) ($([Environment]::ProcessorCount) processors):",
+        "  $info",
+        ("  threads {0}; the small model (15 M parameters, Q4_0) loaded in {1:N2} s; read {2} tokens at {3:N0} a second; wrote {4} tokens at {5:N0} a second; no window" -f $threads, $load, $answer.timings.prompt_n, $answer.timings.prompt_per_second, $answer.timings.predicted_n, $answer.timings.predicted_per_second))
+      # (Where it computed, as it says itself: the graphics card and how many layers went there, or nothing of the kind.)
+      $where = @(([DuxBuild.Helper]::Said.ToString() -split "`n") | Where-Object { $_ -match 'using device | layers to GPU|ggml_vulkan: No devices|no usable GPU' } | ForEach-Object { '  ' + ($_.Trim() -replace '^[\d.]+ \w \w+ +', '') })
+      if ($graphics) { $lines += $(if ($where.Count -gt 0) { $where } else { '  it named no graphics card: it computed on the processor' }) }
+      foreach ($line in $lines) { Say "build-windows: $line" }
+      if ($env:GITHUB_STEP_SUMMARY) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "### The model's helper`n`n``````text`n" + ($lines -join "`n") + "`n```````n`n") }
+    } finally {
+      Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Step-Test {
   if ($Cross) { Fail "what is built for $(Get-Arch) cannot run on this machine: its tests run on a machine of that kind" }
+  # (First, and it takes seconds: what it measures is said also when a test after it fails.)
+  Step-TestHelper
   # Where the tests of the engine find httpfs and fts (Tests\DuckDBEngineTests\EngineTests.swift links them into each
   # test's own folder), and a temporary folder by its long name: a session over ssh has it by the short one
   # (C:\Users\LONGNA~1\...), and the tests hold their paths against DuckDB's, which answers with the long one.
@@ -823,8 +1103,14 @@ function UpdateDownloadBase([string]$Version) {
 function Invoke-FeedTool([string]$What, [string[]]$Arguments) {
   Run $What (Find-Dotnet) (@('run', '--project', (Join-Path $Root 'Windows\UpdateFeed'), '-c', 'Release', '--') + $Arguments)
 }
+# DUX_WARNINGS_AS_ERRORS=1: what `dotnet` is told so that a warning of the C# compiler, of the XAML compiler or of
+# the SDK stops the build. (Not NuGet's word that a package has a known weakness, NU1901 to NU1904: that arrives
+# on a day of its own, and is to be seen, not to stop every build of that day.)
+function DotnetWarnings {
+  if ($env:DUX_WARNINGS_AS_ERRORS -eq '1') { '-p:TreatWarningsAsErrors=true'; '-p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904' }
+}
 function Step-TestUpdates {
-  Run "the tests of looking for updates" (Find-Dotnet) @('run', '--project', (Join-Path $Root 'Windows\DUX.Tests'), '-c', 'Release')
+  Run "the tests of looking for updates" (Find-Dotnet) (@('run', '--project', (Join-Path $Root 'Windows\DUX.Tests'), '-c', 'Release') + @(DotnetWarnings))
 }
 
 # The app's folder, build\windows\DUX: the window (DUX.exe, with .NET and the Windows App SDK beside it: nothing
@@ -1204,7 +1490,7 @@ function Step-App {
   else { Say "build-windows: **** no update key (WINDOWS_UPDATE_PUBLIC_KEY in release\release.env, or DUX_UPDATE_KEY): this app does not update itself ****" }
   $published = Join-Path $W 'dux-window'
   if (Test-Path -LiteralPath $published) { Remove-Item -Recurse -Force -LiteralPath $published }
-  Run "the window (dotnet publish)" $dotnet @('publish', (Join-Path $Root 'Windows\DUX\DUX.csproj'), '-c', 'Release', '-p:RestoreLockedMode=true', "-p:Platform=$(InstallerArch $arch)", '-r', $rid, '--self-contained', 'true', '-o', $published, '-nologo', '-v:q')
+  Run "the window (dotnet publish)" $dotnet (@('publish', (Join-Path $Root 'Windows\DUX\DUX.csproj'), '-c', 'Release', '-p:RestoreLockedMode=true', "-p:Platform=$(InstallerArch $arch)", '-r', $rid, '--self-contained', 'true', '-o', $published, '-nologo', '-v:q') + @(DotnetWarnings))
   if (-not (Test-Path -LiteralPath (Join-Path $published 'DUX.exe'))) { Fail "dotnet publish produced no DUX.exe" }
 
   if (Test-Path -LiteralPath $AppDir) { Remove-Item -Recurse -Force -LiteralPath $AppDir }
@@ -1276,8 +1562,8 @@ function Step-Installer {
   $msi = Join-Path $Dist $name
   if (Test-Path -LiteralPath $msi) { Remove-Item -Force -LiteralPath $msi }
   $before = AppHashes
-  Run "the installer (wix build)" $wix @('build', (Join-Path $Root 'Windows\Installer\DUX.wxs'), '-arch', $arch, '-d', "AppDir=$AppDir", '-d', "Version=$version.$build", '-d', "AppVersion=$version", '-d', "Arch=$arch",
-                                        '-pdbtype', 'none', '-intermediatefolder', (Join-Path $W 'wix'), '-o', $msi)
+  Run "the installer (wix build)" $wix (@('build', (Join-Path $Root 'Windows\Installer\DUX.wxs'), '-arch', $arch, '-d', "AppDir=$AppDir", '-d', "Version=$version.$build", '-d', "AppVersion=$version", '-d', "Arch=$arch",
+                                        '-pdbtype', 'none', '-intermediatefolder', (Join-Path $W 'wix'), '-o', $msi) + @(if ($env:DUX_WARNINGS_AS_ERRORS -eq '1') { '-wx' }))
   if (-not (Test-Path -LiteralPath $msi)) { Fail "wix build produced no $name" }
   Say "  -> $msi ($([int]((Get-Item -LiteralPath $msi).Length / 1MB)) MB)"
   # Making the installer reads the app's folder and must leave it as it was: files that were signed stay the signed ones.
@@ -1356,13 +1642,15 @@ function Step-Feed {
 #                    the copies under the fixed names and the feed anew
 #   verify-signed    fails unless every program and library of the app's folder and every installer carries a valid
 #                    signature with a time stamp. For a build that is to be released
+# (A function's list of none is nothing at all to the one that called it, and of one is that one: whoever counts the
+# result puts it into @( ) first. The script is strict about a count of nothing.)
 function UnsignedOf([string[]]$Files) { @($Files | Where-Object { (Get-AuthenticodeSignature -LiteralPath $_).Status -ne 'Valid' }) }
 function AppBinaries { @(Get-ChildItem -LiteralPath $AppDir -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll') } | ForEach-Object { $_.FullName }) }
 function SignListFile { Join-Path $W "sign-files-$(InstallerArch (Get-Arch)).txt" }
 function Step-SignList {
   if (-not (Test-Path -LiteralPath (Join-Path $AppDir 'DUX.exe'))) { Fail "no app in $AppDir (scripts\build-windows.ps1 app)" }
-  $all = AppBinaries
-  $unsigned = UnsignedOf $all
+  $all = @(AppBinaries)
+  $unsigned = @(UnsignedOf $all)
   $byPublisher = $all | Where-Object { $unsigned -notcontains $_ } | Group-Object { ((Get-AuthenticodeSignature -LiteralPath $_).SignerCertificate.Subject -split ',')[0] }
   foreach ($group in $byPublisher) { Say "build-windows: $($group.Count) files signed by $($group.Name): left alone" }
   WriteText (SignListFile) (($unsigned -join "`r`n") + "`r`n")
@@ -1381,25 +1669,26 @@ function Invoke-Signer([string]$List, [string]$What) {
 function Step-SignApp {
   Step-SignList
   if (Invoke-Signer (SignListFile) "the app in $AppDir") {
-    $left = UnsignedOf (AppBinaries)
+    $left = @(UnsignedOf (AppBinaries))
     if ($left.Count -gt 0) { Fail "not signed after signing: $($left -join ', ')" }
     Say "build-windows: every program and library in $AppDir is signed"
   }
 }
 function Installers { @(Get-ChildItem -LiteralPath $Dist -Filter "dux-$(AppVersion)-windows-*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
 function Step-SignInstaller {
-  $unsigned = UnsignedOf (Installers)
+  $unsigned = @(UnsignedOf (Installers))
   $list = Join-Path $W 'sign-installers.txt'
   WriteText $list (($unsigned -join "`r`n") + "`r`n")
   if ($unsigned.Count -gt 0 -and (Invoke-Signer $list "the installers in $Dist")) {
-    $left = UnsignedOf (Installers)
+    $left = @(UnsignedOf (Installers))
     if ($left.Count -gt 0) { Fail "not signed after signing: $($left -join ', ')" }
   }
   Step-Feed
 }
 function Step-VerifySigned {
   $bad = @()
-  foreach ($file in ((AppBinaries) + (Installers))) {
+  $installers = @(Installers)
+  foreach ($file in (@(AppBinaries) + $installers)) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     if ($signature.Status -ne 'Valid') { $bad += "$file ($($signature.Status))" }
     elseif (-not $signature.TimeStamperCertificate) { $bad += "$file (no time stamp)" }
@@ -1409,7 +1698,7 @@ function Step-VerifySigned {
   $key = UpdatePublicKey
   $feedFile = Join-Path $Dist 'dux-update-windows.json'
   # (Before the installers are made there is no feed to check: the app's folder alone was asked about.)
-  if ((Installers).Count -eq 0) { }
+  if ($installers.Count -eq 0) { }
   elseif ($key) { Invoke-FeedTool "checking the feed's signature" @('verify', '--public-key', $key, $feedFile, $Dist) }
   else { Say "build-windows: **** no update key (WINDOWS_UPDATE_PUBLIC_KEY in release\release.env): the feed is not signed, and these apps do not update themselves ****" }
   $ours = (Get-AuthenticodeSignature -LiteralPath (Join-Path $AppDir 'DUX.exe')).SignerCertificate.Subject
@@ -1436,6 +1725,7 @@ foreach ($step in $steps) {
     'map' { Step-Map }
     'build' { Step-Build }
     'test' { Step-Test }
+    'test-helper' { Step-TestHelper }
     'test-updates' { Step-TestUpdates }
     'app' { Step-App }
     'installer' { Step-Installer }
@@ -1445,6 +1735,6 @@ foreach ($step in $steps) {
     'sign-installer' { Step-SignInstaller }
     'verify-signed' { Step-VerifySigned }
     'all' { Step-Toolchain; Step-Engine; Step-Llama; Step-Build }
-    default { [Console]::Error.WriteLine('usage: build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...'); exit 2 }
+    default { [Console]::Error.WriteLine('usage: build-windows.ps1 [check|toolchain|engine|llama|docs|demo|map|build|test|test-helper|test-updates|app|sign-app|installer|feed|sign-installer|verify-signed|all]...'); exit 2 }
   }
 }

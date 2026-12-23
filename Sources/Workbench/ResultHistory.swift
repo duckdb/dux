@@ -58,7 +58,7 @@ public final class ResultEntry {
     public let isComplete: Bool
     public internal(set) var bytes: Int
     /// A counter that rises with every look at any entry: the smallest is the stalest.
-    internal(set) var lastViewed = 0
+    var lastViewed = 0
     /// The entry's name in the persistent result store, when its rows are kept there.
     public internal(set) var persistedID: String?
     /// The entry was brought back from the store at launch: it is shown dated, never as fresh.

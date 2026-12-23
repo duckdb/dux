@@ -34,9 +34,15 @@ internal sealed class AskPane : UserControl
     private readonly TextBlock modelLine = Ui.Caption("", null);
     private readonly Grid footRow = new() { ColumnSpacing = 8 };
     private Button conversationsButton = null!;
+    private readonly StackPanel footButtons = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    /// <summary>Whether the load bars are shown (the setting): the line under the field is then there for them alone, too.</summary>
+    public bool ShowsLoad { get; set; }
     private Button newButton = null!;
-    private JsonElement? conversations;
+    private JsonElement? conversations, conversationMenu;
+    private string renameTitle = "", renameWords = "";
     private readonly Dictionary<string, TurnView> turnViews = new();
+    /// <summary>The cards of the models that can be downloaded, while Ask has none: by the model's id.</summary>
+    private readonly Dictionary<string, CardParts> modelCards = new();
     private Rectangle dropOutline = new();
     private FontIcon? dropIcon;
     private string shown = "", emptyShown = "", queueShown = "", subjectsShown = "";
@@ -98,7 +104,6 @@ internal sealed class AskPane : UserControl
         footRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footRow.Children.Add(modelLine);
-        var footButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         conversationsButton = Ui.Small("Conversations", "\uE8F2", "Ask.Conversations", ShowConversations, "The conversations of this window");
         newButton = Ui.Small("New Conversation", "\uE710", "Ask.New", () => Core.Call("askNew"), "Start a new conversation; this one is kept under Conversations");
         footButtons.Children.Add(conversationsButton);
@@ -143,6 +148,13 @@ internal sealed class AskPane : UserControl
     }
 
     /// <summary>The colours were made for light or for dark: everything is made again.</summary>
+    /// <summary>The load of dux itself (LoadBars.cs), at the right of the line under the field, before its buttons.</summary>
+    public void SetLoad(FrameworkElement bars)
+    {
+        bars.Margin = new Thickness(0, 0, 2, 0);
+        footButtons.Children.Insert(0, bars);
+    }
+
     public void ThemeChanged()
     {
         shown = ""; emptyShown = ""; queueShown = ""; subjectsShown = "";
@@ -171,7 +183,32 @@ internal sealed class AskPane : UserControl
         foreach (var data in turnViews.Values.SelectMany(t => t.Data)) if (data.Target == id) data.ShowChart(e);
     }
 
-    /// <summary>The window's conversations, the one in front ticked; choosing one brings it in front, and each can be closed.</summary>
+    /// <summary>Something about a result of an answer that its open Column Explorer follows: its numbers, or the selection of its rows.</summary>
+    public void Explorer(JsonElement e)
+    {
+        var id = e.Text("target");
+        foreach (var data in turnViews.Values.SelectMany(t => t.Data)) if (data.Target == id) data.ExplorerHeard(e);
+    }
+
+    /// <summary>The passage a source of an answer names has been read (or the documentation has none): its turn shows it.</summary>
+    public void Passage(JsonElement e)
+    {
+        if (turnViews.TryGetValue(e.Text("turn"), out var view)) view.ShowPassage(e);
+    }
+
+    /// <summary>The map of a result: its panel is there (or the sentence that says why it is not), or its switch brought none.</summary>
+    public void Map(JsonElement e)
+    {
+        var id = "ask:" + e.Text("id");
+        foreach (var data in turnViews.Values.SelectMany(t => t.Data))
+        {
+            if (data.Target != id) continue;
+            if (e.Text("event") == "askMap") data.MapSwitchSaid(e.Text("problem")); else data.MapTold(e);
+        }
+    }
+
+    /// <summary>The window's conversations, the one in front ticked; choosing one brings it in front. Under them what
+    /// the core offers for the one in front: a name, a place up or down in the list, closing it.</summary>
     private void ShowConversations()
     {
         if (conversations is not { ValueKind: JsonValueKind.Array } list) return;
@@ -180,17 +217,54 @@ internal sealed class AskPane : UserControl
         foreach (var one in list.EnumerateArray())
         {
             var at = index++;
-            var item = new ToggleMenuFlyoutItem { Text = one.Text("title") + (one.Flag("running") ? "  ·  working" : ""), IsChecked = one.Flag("current") };
+            var item = new ToggleMenuFlyoutItem { Text = one.Text("title") + (one.Flag("running") ? "  \u00B7  working" : ""), IsChecked = one.Flag("current") };
             AutomationProperties.SetAutomationId(item, "Ask.Conversation." + (at + 1));
             item.Click += (_, _) => Core.Call("askSelect", ("index", at));
             menu.Items.Add(item);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        var close = new MenuFlyoutItem { Text = "Close This Conversation" };
-        AutomationProperties.SetAutomationId(close, "Ask.Conversation.Close");
-        close.Click += (_, _) => Core.Call("askClose");
-        menu.Items.Add(close);
+        if (conversationMenu is { ValueKind: JsonValueKind.Array } offered)
+        {
+            foreach (var one in offered.EnumerateArray())
+            {
+                var id = one.Text("id");
+                var item = new MenuFlyoutItem { Text = one.Text("title"), IsEnabled = one.Flag("enabled") };
+                AutomationProperties.SetAutomationId(item, "Ask.Conversation." + char.ToUpperInvariant(id[0]) + id.Substring(1));
+                item.Click += (_, _) =>
+                {
+                    switch (id)
+                    {
+                        // (A dialog opens when the menu has closed.)
+                        case "rename": DispatcherQueue.TryEnqueue(RenameConversation); break;
+                        case "moveUp": Core.Call("askMove", ("by", -1)); break;
+                        case "moveDown": Core.Call("askMove", ("by", 1)); break;
+                        case "close": Core.Call("askClose"); break;
+                    }
+                };
+                if (id == "close") menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Items.Add(item);
+            }
+        }
         menu.ShowAt(conversationsButton);
+    }
+
+    /// <summary>Asks for the name of the conversation in front. An empty name gives it its first question back.</summary>
+    public async void RenameConversation()
+    {
+        if (conversations is not { ValueKind: JsonValueKind.Array } list || XamlRoot == null) return;
+        var current = list.EnumerateArray().FirstOrDefault(one => one.Flag("current"));
+        if (current.ValueKind != JsonValueKind.Object) return;
+        var name = new TextBox { Text = current.Text("title"), SelectionStart = 0 };
+        Ui.Name(name, "Ask.Rename.Name", "Name of the conversation");
+        name.Loaded += (_, _) => { name.Focus(FocusState.Programmatic); name.SelectAll(); };
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(name);
+        if (renameWords.Length > 0) content.Children.Add(Ui.Caption(renameWords));
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = Ui.Theme, Title = renameTitle, Content = content, PrimaryButtonText = "Rename", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
+        ContentDialogResult answer;
+        try { answer = await dialog.ShowAsync(); } catch (Exception) { return; }
+        if (answer == ContentDialogResult.Primary) Core.Call("askRename", ("title", name.Text));
+        FocusInput();
     }
 
     public void Show(JsonElement ask)
@@ -207,12 +281,15 @@ internal sealed class AskPane : UserControl
         editingRow.Visibility = editing != null && !running ? Visibility.Visible : Visibility.Collapsed;
         modelLine.Text = ask.Text("model");
         conversations = ask.Part("conversations");
+        conversationMenu = ask.Part("conversationMenu");
+        renameTitle = ask.Text("renameTitle");
+        renameWords = ask.Text("renameWords");
         var several = conversations is { ValueKind: JsonValueKind.Array } list && list.GetArrayLength() > 1;
         var asked = ask.Part("turns") is { ValueKind: JsonValueKind.Array } all && all.GetArrayLength() > 0;
         conversationsButton.Visibility = several ? Visibility.Visible : Visibility.Collapsed;
         newButton.Visibility = ready && (asked || several) ? Visibility.Visible : Visibility.Collapsed;
         newButton.IsEnabled = asked;
-        footRow.Visibility = modelLine.Text.Length > 0 || several ? Visibility.Visible : Visibility.Collapsed;
+        footRow.Visibility = modelLine.Text.Length > 0 || several || ShowsLoad ? Visibility.Visible : Visibility.Collapsed;
         ShowSubjects(ask.Part("subjects"));
         ShowQueue(ask.Part("queue"));
 
@@ -220,13 +297,18 @@ internal sealed class AskPane : UserControl
         var models = ask.Part("models");
         var start = ask.Part("start");
         var hasTurns = turns.GetArrayLength() > 0;
-        var empty = hasTurns ? "" : unavailable + "\u001f" + (models?.GetRawText() ?? "") + "\u001f" + (start?.GetRawText() ?? "") + "\u001f" + ask.Text("memory");
+        // (Of the models, what their cards are made of: how far a download is, and what the card says and offers
+        // then, is shown in the cards that are there.)
+        var cards = models == null ? "" : string.Join("\u001e", models.Value.EnumerateArray().Select(row =>
+            string.Join("\u001d", row.Text("id"), row.Text("name"), row.Text("summary"), row.Text("facts"), row.Text("origin"), row.Flag("recommended") ? "r" : "")));
+        var empty = hasTurns ? "" : unavailable + "\u001f" + (models == null ? "none" : cards) + "\u001f" + (start?.GetRawText() ?? "") + "\u001f" + ask.Text("memory");
         if (!hasTurns)
         {
             if (empty != emptyShown || shown != "")
             {
                 shown = "";
                 turnViews.Clear();
+                modelCards.Clear();
                 column.Children.Clear();
                 if (unavailable.Length > 0)
                     column.Children.Add(new InfoBar { Severity = InfoBarSeverity.Informational, IsOpen = true, IsClosable = false, Title = "Asking is not ready", Message = unavailable });
@@ -236,6 +318,10 @@ internal sealed class AskPane : UserControl
                     column.Children.Add(Ui.Caption(ask.Text("memory")));
                 }
                 else if (start is JsonElement page) column.Children.Add(StartPage(page));
+            }
+            else if (models != null)
+            {
+                foreach (var row in models.Value.EnumerateArray()) ShowModel(row);
             }
             emptyShown = empty;
             return;
@@ -323,6 +409,37 @@ internal sealed class AskPane : UserControl
             lines.Children.Add(Suggestion(text, "Ask.Start.Suggestion." + ++number, () => { Core.Call("ask", ("text", text)); FocusInput(); }));
         }
         panel.Children.Add(lines);
+
+        // What was opened last: two beside each other, as on the Mac's page; a click opens it again.
+        if (page.Part("recent") is JsonElement recent && recent.GetArrayLength() > 0)
+        {
+            var heading2 = new TextBlock { Text = page.Text("recentHeading"), Style = Ui.Style("CaptionTextBlockStyle"), Foreground = Ui.Secondary, Margin = new Thickness(4, 8, 0, 0) };
+            AutomationProperties.SetAutomationId(heading2, "Ask.Start.Recent");
+            var cards = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            cards.ColumnDefinitions.Add(new ColumnDefinition());
+            cards.ColumnDefinitions.Add(new ColumnDefinition());
+            var at = 0;
+            foreach (var item in recent.EnumerateArray())
+            {
+                var path = item.Text("path");
+                var words = new StackPanel { Spacing = 1 };
+                words.Children.Add(new TextBlock { Text = item.Text("name"), TextTrimming = TextTrimming.CharacterEllipsis });
+                words.Children.Add(new TextBlock { Text = item.Text("detail"), Style = Ui.Style("CaptionTextBlockStyle"), Foreground = Ui.Secondary, TextTrimming = TextTrimming.CharacterEllipsis });
+                var card = new Button { Content = words, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 7, 12, 8) };
+                Ui.Name(card, "Ask.Start.Recent." + (at + 1), item.Text("name") + ", " + item.Text("detail"));
+                ToolTipService.SetToolTip(card, path);
+                card.Click += (_, _) => Core.Call("open", ("paths", new[] { path }));
+                if (at / 2 >= cards.RowDefinitions.Count) cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetRow(card, at / 2);
+                Grid.SetColumn(card, at % 2);
+                cards.Children.Add(card);
+                at++;
+            }
+            var recentPanel = new StackPanel { Spacing = 6, MaxWidth = 520 };
+            recentPanel.Children.Add(heading2);
+            recentPanel.Children.Add(cards);
+            panel.Children.Add(recentPanel);
+        }
         return panel;
     }
 
@@ -338,43 +455,79 @@ internal sealed class AskPane : UserControl
         return button;
     }
 
-    /// <summary>One model that can be downloaded: what it is, how large, where it comes from, and how far its download is.</summary>
-    private static UIElement ModelCard(JsonElement row)
+    /// <summary>What of a model's card changes while it is downloaded.</summary>
+    private sealed class CardParts
+    {
+        public ProgressBar Bar = new();
+        public TextBlock Status = new();
+        public Button Button = new();
+        public string Label = "";
+    }
+
+    /// <summary>One model that can be downloaded: what it is, how large, where it comes from, and how far its download
+    /// is. The card is made once; a download then moves its bar and changes its words (ShowModel): a bar that
+    /// was made anew for every step would start at nothing each time and run up to where the download is.</summary>
+    private UIElement ModelCard(JsonElement row)
     {
         var id = row.Text("id");
-        var state = row.Text("state");
+        var parts = new CardParts();
+        modelCards[id] = parts;
         var text = new StackPanel { Spacing = 4 };
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(new TextBlock { Text = row.Text("name"), Style = Ui.Style("BodyStrongTextBlockStyle") });
-        if (row.Flag("recommended")) title.Children.Add(Ui.Caption("Recommended", Ui.Brush("AccentTextFillColorPrimaryBrush")));
+        if (row.Flag("recommended")) title.Children.Add(Ui.Caption("Recommended for this computer", Ui.Brush("AccentTextFillColorPrimaryBrush")));
         text.Children.Add(title);
         foreach (var line in new[] { row.Text("summary"), row.Text("facts"), row.Text("origin") })
             if (line.Length > 0) text.Children.Add(Ui.Caption(line));
-        if (state is "downloading" or "paused" or "verifying")
-            text.Children.Add(new ProgressBar { Minimum = 0, Maximum = 1, Value = row.Part("fraction")?.GetDouble() ?? 0, IsIndeterminate = state == "verifying", ShowPaused = state == "paused", Margin = new Thickness(0, 6, 0, 2) });
-        var status = row.Text("status");
-        if (status.Length > 0)
-        {
-            var line = Ui.Caption(status, Ui.Brush("TextFillColorPrimaryBrush"));
-            AutomationProperties.SetAutomationId(line, "Model.Status." + id);
-            text.Children.Add(line);
-        }
+        parts.Bar = new ProgressBar { Minimum = 0, Maximum = 1, Margin = new Thickness(0, 6, 0, 2), Visibility = Visibility.Collapsed };
+        Ui.Name(parts.Bar, "Model.Bar." + id, "Download of " + row.Text("name"));
+        text.Children.Add(parts.Bar);
+        parts.Status = Ui.Caption("", Ui.Brush("TextFillColorPrimaryBrush"));
+        AutomationProperties.SetAutomationId(parts.Status, "Model.Status." + id);
+        text.Children.Add(parts.Status);
         var card = new Grid { Padding = new Thickness(16, 12, 16, 12), ColumnSpacing = 16, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
                               Background = Ui.Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Ui.Brush("CardStrokeColorDefaultBrush") };
         card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         card.Children.Add(text);
-        string? label = state switch { "none" or "failed" => row.Flag("fits") ? "Download" : null, "paused" => "Resume", "downloading" => "Pause", _ => null };
-        if (label != null)
-        {
-            var button = new Button { Content = label, VerticalAlignment = VerticalAlignment.Center };
-            if (label == "Download" && row.Flag("recommended")) button.Style = Ui.Style("AccentButtonStyle");
-            Ui.Name(button, "Model." + label + "." + id, label + " " + row.Text("name"));
-            button.Click += (_, _) => Core.Call(label == "Pause" ? "modelPause" : "modelDownload", ("id", id));
-            Grid.SetColumn(button, 1);
-            card.Children.Add(button);
-        }
+        // (As wide for Pause as for Resume: the bar beside it keeps its length.)
+        parts.Button = new Button { VerticalAlignment = VerticalAlignment.Center, MinWidth = 88, Visibility = Visibility.Collapsed };
+        parts.Button.Click += (_, _) => { if (parts.Label.Length > 0) Core.Call(parts.Label == "Pause" ? "modelPause" : "modelDownload", ("id", id)); };
+        Grid.SetColumn(parts.Button, 1);
+        card.Children.Add(parts.Button);
+        ShowModel(row);
         return card;
+    }
+
+    /// <summary>What the card of a model says now: only what is different is set, so that the bar goes from where it
+    /// was to where the download is, and the button that has the keyboard keeps it.</summary>
+    private void ShowModel(JsonElement row)
+    {
+        var id = row.Text("id");
+        if (!modelCards.TryGetValue(id, out var parts)) return;
+        var state = row.Text("state");
+        var busy = state == "verifying";
+        if (parts.Bar.IsIndeterminate != busy) parts.Bar.IsIndeterminate = busy;
+        if (parts.Bar.ShowPaused != (state == "paused")) parts.Bar.ShowPaused = state == "paused";
+        // (How far it is, is said while it is downloaded or paused; a bar that is not shown keeps what it had.)
+        if (state is "downloading" or "paused")
+        {
+            var fraction = row.Part("fraction")?.GetDouble() ?? 0;
+            if (parts.Bar.Value != fraction) parts.Bar.Value = fraction;
+        }
+        parts.Bar.Visibility = state is "downloading" or "paused" or "verifying" ? Visibility.Visible : Visibility.Collapsed;
+        var status = row.Text("status");
+        if (parts.Status.Text != status) parts.Status.Text = status;
+        parts.Status.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var label = state switch { "none" or "failed" => row.Flag("fits") ? "Download" : "", "paused" => "Resume", "downloading" => "Pause", _ => "" };
+        if (label != parts.Label)
+        {
+            parts.Label = label;
+            parts.Button.Content = label;
+            parts.Button.Style = Ui.Style(label == "Download" && row.Flag("recommended") ? "AccentButtonStyle" : "DefaultButtonStyle");
+            if (label.Length > 0) Ui.Name(parts.Button, "Model." + label + "." + id, label + " " + row.Text("name"));
+        }
+        parts.Button.Visibility = label.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // MARK: what the conversation is about, and what waits

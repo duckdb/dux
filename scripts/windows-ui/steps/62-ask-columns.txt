@@ -1,0 +1,62 @@
+# The Column Explorer of an answer's result: "Columns" under the rows opens the cards of that result's columns
+# beside the button, with the numbers the engine computes for them while it is open; a card that is chosen
+# selects its column in the answer's rows; Escape closes it. (The answer's sentences are from ask-script.json.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Where do the customers live?
+key Enter
+wait Ask.Caption.r1 60 ^3 rows
+gone Ask.Stop
+rows Ask.Grid.r1 3
+wait Ask.Columns.r1 5 ^Columns$
+absent Ask.Explorer.Title
+# Opened by a click: one card for each column of this result, and what the numbers are computed over.
+clickat Ask.Columns.r1
+wait Ask.Explorer.Title 10 ^Columns$
+wait Ask.Explorer.Basis 20 ^exact, 3 rows$
+wait Ask.Explorer.Card.0 10 ^country, VARCHAR; 0% NULL, 3 distinct values
+wait Ask.Explorer.Card.1 10 ^customers, INTEGER; 0% NULL, 3 distinct values; from 91 . 212$
+wait Ask.Explorer.Card.1.Nulls 5 ^no NULLs$
+wait Ask.Explorer.Card.1.Distinct 5 ^3 distinct$
+wait Ask.Explorer.Card.1.Mean 5 ^mean 133
+absent Ask.Explorer.Card.2
+width Ask.Explorer 286 294
+height Ask.Explorer 346 354
+inside Ask.Explorer.Title
+inside Ask.Explorer.Card.1
+shot ask-columns-light
+# A card that is chosen selects its column in the rows of the answer.
+clickat Ask.Explorer.Card.1
+wait Ask.Grid.r1.State 10 selection=r1c2:r3c2
+shot ask-columns-selected-light
+key Escape
+gone Ask.Explorer.Title
+# With the keyboard, in dark: the button has the keyboard, Enter opens the explorer, Escape closes it.
+theme dark
+focus Ask.Columns.r1
+key Enter
+wait Ask.Explorer.Title 10 ^Columns$
+wait Ask.Explorer.Card.1.Mean 10 ^mean 133
+shot ask-columns-dark
+key Escape
+gone Ask.Explorer.Title
+theme light
+# Another answer, whose rows stand behind a map: its "Columns" is about its own result.
+clickat Ask.Input
+type Where are our stations
+key Enter
+wait Ask.Caption.r2 60 ^8 rows
+gone Ask.Stop
+clickat Ask.Log.2
+gone Ask.Step.2.1
+clickat Ask.Columns.r2
+wait Ask.Explorer.Title 10 ^Columns$
+wait Ask.Explorer.Basis 20 ^exact, 8 rows$
+wait Ask.Explorer.Card.0 10 ^name, VARCHAR; 0% NULL, 8 distinct values
+wait Ask.Explorer.Card.3 10 ^passengers, INTEGER; 0% NULL, 8 distinct values; from 21,000 . 192,000$
+height Ask.Explorer 456 464
+shot ask-columns-map-light
+key Escape
+gone Ask.Explorer.Title

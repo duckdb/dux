@@ -90,7 +90,7 @@ enum ReadmeShots {
     private static func assistant() throws -> MockAssistant {
         let memory: UInt64 = 32 << 30
         let catalogue = LlamaCatalogue.models.map(\.entry)
-        guard let recommended = ModelChoice.recommended(among: catalogue, physicalMemory: memory) else { throw Shots.Failure(description: "readme: no model is recommended") }
+        guard let recommended = ModelChoice.recommended(among: catalogue, on: .sharedGraphics(physicalMemory: memory)) else { throw Shots.Failure(description: "readme: no model is recommended") }
         let library = MockModelLibrary(physicalMemory: memory, ready: [recommended.id], entries: ModelChoice.listed(catalogue, physicalMemory: memory))
         return MockAssistant(library: library, rules: [.words("heaviest", script: heaviest), .words("plot", "flipper", script: plot)], fallback: firstLook)
     }

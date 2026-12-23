@@ -5,7 +5,9 @@ import Testing
 
 @Suite(.serialized) @MainActor struct TheQuitAfterTheLastWindow {
     /// What the clean-up of a quit does while it waits: it keeps the run loop going until work on the main actor is done.
-    private func mainActorIsServed(within seconds: TimeInterval = 1) -> Bool {
+    /// (Up to a minute: other tests' work on the main actor is served first, and takes seconds on a busy machine.
+    /// Nothing is measured: it returns as soon as the work was done.)
+    private func mainActorIsServed(within seconds: TimeInterval = 60) -> Bool {
         final class Box: @unchecked Sendable { var served = false }
         let box = Box()
         Task { @MainActor in box.served = true }
@@ -37,8 +39,13 @@ import Testing
     @Test func itDoesNotBeginWhenAWindowHasOpenedMeanwhile() async {
         let quit = IdleQuit()
         var ended = false
-        quit.schedule(stillIdle: { false }) { ended = true }
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        // Until the run loop has had its turn and asked: the test goes on from the question, not after a time in
+        // which the run loop will surely have asked. (After 0.2 s it had not, once in some dozens of runs beside
+        // the other tests of the main actor; asked again then, the quit was "already scheduled", the second
+        // ending was let go of unheard, and the test waited for it for ever.)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            quit.schedule(stillIdle: { continuation.resume(); return false }) { ended = true }
+        }
         #expect(!ended)
         // And it can be asked for again afterwards.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

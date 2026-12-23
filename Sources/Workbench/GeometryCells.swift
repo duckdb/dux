@@ -253,10 +253,16 @@ import Geometry
     /// values are left out without counting.
     public func geometries(rows: Range<Int>, column: Int, limit: Int = 64 << 20) async throws -> (found: [(row: Int, geometry: Geometry)], skipped: Int) {
         guard let geometryColumn = columns[column] else { throw ReadError.notAGeometry }
+        return try await GeometryCells.geometries(of: handle, rows: rows, column: column, as: geometryColumn, limit: limit)
+    }
+
+    /// The same of any result, for a map that is not a grid's (a map in an answer): the geometries of a run of
+    /// rows of a column that is known to hold them.
+    public nonisolated static func geometries(of handle: ResultHandle, rows: Range<Int>, column: Int, as geometryColumn: GeometryColumn,
+                                              limit: Int = 64 << 20) async throws -> (found: [(row: Int, geometry: Geometry)], skipped: Int) {
         var found: [(row: Int, geometry: Geometry)] = []
         var skipped = 0
         var start = rows.lowerBound
-        let handle = self.handle
         while start < rows.upperBound {
             let part = start..<min(rows.upperBound, start + GeometryCells.batchRows)
             // Short values together; a long one by itself, so that never more than one of them is held as bytes.

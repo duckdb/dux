@@ -1,7 +1,7 @@
 // One result as a grid shows it, without a view: the pages that are on screen, what is selected, what is
 // folded out (nested values, maps of geometries), how wide the columns are, and each row described so
 // that a view has only to draw it. The Mac's grid (`ResultGridViewController`) holds the same parts
-// itself and draws them with AppKit; a grid on another toolkit (DUX for Windows) asks this for rows
+// itself and draws them with AppKit; a grid on another toolkit (dux for Windows) asks this for rows
 // and tells it what the keyboard and the pointer did. The rules are the ones the Mac's grid has; the
 // shared pieces (`GridSelection`, `InlineNestedGrid`, `GeometryCells`, `ResultPageCache`, `CellText`,
 // `NestedFormatter`) are used as they are.

@@ -110,8 +110,12 @@ NOTES="$HERE/notes/$VERSION.md"
 # What the release of the tag holds: "<state> <name> <digest>" per asset, after a first line
 # "release <draft: true|false>". Nothing when there is no such release.
 release_state() {
-  gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
-    --jq '"release \(.draft)", (.assets[] | "\(.state) \(.name) \(.digest // "none")")' 2>/dev/null || true
+  # (Without a release the answer is an error, and gh prints the error's text where the answer
+  # would be: only an answer that came is passed on.)
+  local answer
+  answer="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
+    --jq '"release \(.draft)", (.assets[] | "\(.state) \(.name) \(.digest // "none")")' 2>/dev/null)" || return 0
+  printf '%s\n' "$answer"
 }
 
 # ---- 2. the release

@@ -45,12 +45,21 @@ final class Core {
     private var closing = false
     /// (For the files beside this one: AskCore.swift, SidebarCore.swift.)
     let chips = AskChipDetails()
+    /// The panels of the maps of an answer's results, by the result's id, and the number of the last one (AskCore.swift).
+    var askMapPanels: [String: AskMapPanel] = [:]
+    var askMapNumber = 0
     var sample: AskSample?
     var scripted: ScriptedAsk?
     var sidebar = SidebarCore()
     /// (For AroundCore.swift: why the last model file could not be imported, and whether DuckDB runs in the terminal.)
     var importProblem: String?
     var terminalIsRunning: Bool { terminal?.isRunning ?? false }
+    /// (For SessionCore.swift: this window's part of the session, a save that is under way, and the answers to the
+    /// questions before the window closes.)
+    let session: SessionCore
+    var saving: String?
+    var closeAnswers: Set<String> = []
+    var closeChoice: SessionSnapshot.CloseChoice?
     /// The result grids (GridCore.swift).
     lazy var grids = GridCore(core: self)
     lazy var maps = MapPanels(scratch: scratch, environment: environment) { [weak self] event in self?.emit(event) }
@@ -58,6 +67,8 @@ final class Core {
     lazy var traces = TraceCore(core: self)
     /// The Column Explorer beside the editor's result (ExplorerCore.swift).
     lazy var explorer = ExplorerCore(core: self)
+    /// The load of the app itself, for the bars in the status line and under Ask's input (LoadCore.swift).
+    lazy var load = LoadCore(environment: environment)
 
     init(arguments: [String], callback: DuxEventCallback?) throws {
         self.callback = callback
@@ -67,17 +78,26 @@ final class Core {
         environment = ProcessInfo.processInfo.environment
         let support = LlamaRuntime.supportDirectory(home: home, environment: environment)
         scratch = support.appendingPathComponent("Cache/Window-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        engine = try LocalEngine(configuration: .init(resultStoreDirectory: scratch.appendingPathComponent("Results", isDirectory: true)))
+        engine = try LocalEngine(configuration: .init(resultStoreDirectory: scratch.appendingPathComponent("Results", isDirectory: true),
+                                                       scratchDirectory: SessionCore.scratchDirectory(home: home, environment: environment)))
         var options = InstanceOptions()
         // DuckDB's library for Windows has no httpfs and no full-text search in it: the build puts them beside the program.
         if let installed = LlamaRuntime.installedExtensions(environment: environment) { options.extensionDirectory = installed }
         // (Settings > Data: whether DuckDB installs a core extension by itself. A window takes it as it is when it opens.)
         options.autoinstallExtensions = Core.outline.workbench.autoinstallExtensions
+        // What this program is: a new window, one on a database file, or one that comes back (SessionCore.swift).
+        let begun = SessionCore.begin(arguments: arguments, home: home, environment: environment, engine: engine)
+        session = begun.session
+        options.readOnly = begun.readOnly
         self.options = options
-        let plan = OpenPlan(arguments.filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) })
-        model = DatabaseWindowModel(engine: engine, location: plan.databases.first.map { .file($0) } ?? .memory, options: options)
-        if model.location == .memory { model.scratchNumber = 1 }
+        let launch = begun.launch
+        model = DatabaseWindowModel(engine: engine, location: begun.location, options: options, store: session.tabs, key: session.key)
+        model.scratchNumber = begun.scratchNumber
+        model.reattachesDatabases = Core.outline.workbench.reattachDatabases
+        // (Text is written a moment after it changed, as the Mac's windows do with a session store.)
+        model.saveDelay = 0.1
         if model.tabs.isEmpty { _ = model.newTab() }
+        if session.window.mode != WindowMode.terminal.rawValue, session.window.surface == WorkSurface.ask.rawValue { mode = "ask" }
         model.onTabChange = { [weak self] tab, change in
             if change != .text {
                 self?.editing.tabChanged(tab)
@@ -97,14 +117,28 @@ final class Core {
         model.summary.onChange = { [weak self] in self?.changed() }
         applyResultBudget()
         sample = AskSample.penguins(resources: Bundle.main.executableURL?.deletingLastPathComponent(), environment: environment)
+        // (What the window was in when it was last there; nothing for a new one. Asked now: the state is written
+        // with the mode of the moment as soon as something changes.)
+        let kept = session.window.mode
         Task { @MainActor in
-            do { try await model.open() } catch { Log.line("open failed: \(error)") }
+            if let missing = begun.missingFile {
+                // (A database file that is gone is never made anew in its place.)
+                model.fail(FileWords.notWhereItWas(name: missing))
+            } else {
+                do {
+                    try await model.open()
+                    if case .file(let file) = model.location, model.scratchNumber == nil { noteOpened(file) }
+                } catch { Log.line("open failed: \(error)") }
+            }
             await prepareAsking()
-            let rest = Array(plan.databases.dropFirst()) + plan.queries + plan.forAsk
+            let rest = launch.files + launch.missing
             if !rest.isEmpty { _ = open(rest) }
-            // (File > New Terminal Window, and Settings > General > New windows: the window begins in the terminal.)
-            if arguments.contains("--terminal") || (rest.isEmpty && Core.outline.workbench.defaultMode == .terminal) { switchMode(to: "terminal") }
+            // (File > New Terminal Window, Settings > General > New windows, and a window that was in its terminal.)
+            if launch.terminal || kept == WindowMode.terminal.rawValue || (kept == nil && rest.isEmpty && Core.outline.workbench.defaultMode == .terminal) { switchMode(to: "terminal") }
             changed()
+            await sweepScratchFiles()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            session.settled()
         }
     }
 
@@ -126,6 +160,14 @@ final class Core {
             stateChanged = false
             // (Foundation on Windows writes the preferences when it is told to, not when the program ends.)
             Preferences.keep()
+            if !closing {
+                let holds = CloseDecision.holdsTables(catalogShows: model.hasTables, isOpen: model.phase == .open, lastKnown: session.window.hasTables ?? false)
+                session.sync { window in
+                    window.mode = (self.mode == "terminal" ? WindowMode.terminal : WindowMode.editor).rawValue
+                    if self.mode != "terminal" { window.surface = self.mode }
+                    window.hasTables = holds ? true : nil
+                }
+            }
             emit(["event": "state"])
         }
         if editing.popupsChanged {
@@ -145,17 +187,20 @@ final class Core {
         if let scripted = ScriptedAsk(environment: environment) {
             self.scripted = scripted
             let entry = scripted.entry
+            // (The documentation is the real one beside the program: what a played answer cites is read from it.)
+            let knowledge = documentation()
             model.forEveryConversation { [home] conversation in
                 conversation.assistant = scripted.assistant
                 conversation.usesToolSession = true
                 conversation.model = { entry }
                 conversation.homeDirectory = home
+                if let knowledge { conversation.knowledge = knowledge }
             }
             unavailable = nil
             return
         }
         guard let runtime = LlamaRuntime.make(home: home, environment: environment) else {
-            unavailable = "Asking is not part of this build: the model's helper (\(LlamaRuntime.helperName)) is not beside the program.\n\nSQL and Terminal work without it."
+            unavailable = "Ask is not available in this build: the model's helper program (\(LlamaRuntime.helperName)) is missing from the app's folder.\n\nSQL and Terminal work without it."
             return
         }
         self.runtime = runtime
@@ -165,6 +210,24 @@ final class Core {
         self.setup = setup
         setup.onChange = { [weak self] in self?.modelsChanged() }
         setup.start()
+        // Where the model computes, behind "In use" in the list: as the helper says it once it has loaded the
+        // model, and until then (and after it has stopped) what is expected, said as an expectation.
+        setup.expectation = LlamaRuntime.expectation(home: home, environment: environment)
+        // The advice about the models (which one is recommended, which will be slow) goes by the same finding:
+        // a first loading that shows a graphics card in use, or a later one that shows none, changes it at once.
+        let learning = listed
+        runtime.assistant.helper.onAcceleration { [weak setup, weak learning, home, environment] found in
+            if found != nil { learning?.learn(compute: LlamaRuntime.compute(home: home, environment: environment)) }
+            Task { @MainActor in setup?.runs(on: found?.words, again: found?.expected()) }
+        }
+    }
+
+    /// The documentation beside the program (the pack the build makes), which the model looks things up in and an
+    /// answer's sources are read from; `nil` in a copy without it.
+    private func documentation() -> KnowledgePack? {
+        var packOptions = InstanceOptions()
+        packOptions.extensionDirectory = options.extensionDirectory
+        return LlamaRuntime.docsPack(environment: environment).map { KnowledgePack(engine: engine, file: $0, options: packOptions) }
     }
 
     /// The model that answers is the chosen one that is ready; with none, Ask shows the models that can be downloaded.
@@ -173,9 +236,7 @@ final class Core {
         if let entry = setup.activeModel {
             if answering != entry.id {
                 answering = entry.id
-                var packOptions = InstanceOptions()
-                packOptions.extensionDirectory = options.extensionDirectory
-                let knowledge = LlamaRuntime.docsPack(environment: environment).map { KnowledgePack(engine: engine, file: $0, options: packOptions) }
+                let knowledge = documentation()
                 model.forEveryConversation { [home] conversation in
                     conversation.assistant = runtime.assistant
                     conversation.model = { entry }
@@ -205,7 +266,7 @@ final class Core {
             case .ready: kind = "ready"
             case .failed: kind = "failed"
             }
-            return ["id": row.id, "name": row.entry.name, "summary": Core.here(row.entry.summary), "facts": row.facts, "origin": row.origin ?? "",
+            return ["id": row.id, "name": row.entry.name, "summary": Core.here(row.summary), "facts": row.facts, "origin": row.origin ?? "",
                     "status": Core.here(row.status), "state": kind, "fraction": row.state.fraction ?? 0, "recommended": row.isRecommended, "fits": row.fits]
         }
     }
@@ -240,6 +301,8 @@ final class Core {
         // (Not over the result of a run of this very text: "not previewed, Ctrl+Enter to run" under "Table created".)
         if let note = editing.note(of: tab), !pane.isRunning, !tab.showsTheRunOfItsText { status = note }
         if let note = editing.note, !pane.isRunning { status = note }
+        // (The bar that asks about a remote file was answered "Not Now": the line no longer points at it.)
+        if !pane.isRunning, tab.consentDeclined, case .notPreviewable(let refusal) = tab.previewNote, case .remoteNeedsConsent = refusal { status = Words.refusal(refusal) }
         // The statement as it is now is not previewed (it changes something, the preview is paused, statements above it
         // have not been run): the rows that are there are those of the last preview. They say so, and are dimmed as
         // they are while a newer text is being previewed.
@@ -252,6 +315,9 @@ final class Core {
         }
         if older { status += (status.isEmpty ? "" : "  ·  ") + Core.olderRows }
         state["status"] = Core.keys(status)
+        if let preview = editing.preview(of: tab) { state["preview"] = preview }
+        // (A query reads a remote file and remote previews ask first: the bar that asks, with what it says.)
+        if !pane.isRunning, pane.remoteConsent != nil, let asks = pane.banner { state["consent"] = asks }
         state["dimmed"] = pane.isDimmed || older
         state["older"] = older
         if let pending = editing.pendingRun(of: tab), !pane.isRunning { state["pendingRun"] = pending.title }
@@ -297,12 +363,12 @@ final class Core {
         var state: [String: Any] = ["textId": textId]
         if textHave == nil || (textHave != "-" && textHave != textId) { state["text"] = model.selectedTab?.text ?? "" }
         state.merge(["app": Core.appName, "title": name, "windowTitle": mode == "terminal" ? "\(name) — Terminal — \(Core.appName)" : "\(name) — \(Core.appName)",
-                "subtitle": model.location == .memory ? "In memory" : model.subtitle(homeDirectory: home),
+                "subtitle": model.subtitle(homeDirectory: home).replacingOccurrences(of: "/", with: "\\"),
                 "mode": mode, "switching": machine.isSwitching, "phase": phase, "engine": engine.libraryVersion,
                 "tabs": model.tabs.map { ["id": $0.id.uuidString, "title": $0.title] }, "selected": model.selectedIndex,
                 "tabId": model.selectedTab?.id.uuidString ?? "",
                 "sql": sqlState(), "ask": askState(), "sidebar": sidebarState(), "summary": summaryState(),
-                "editor": editing.state(hasFormatter: true), "around": aroundState(), "explorer": explorer.state(),
+                "editor": editing.state(hasFormatter: true), "around": aroundState(), "files": filesState(), "explorer": explorer.state(),
                 "terminal": ["running": terminal?.isRunning ?? false, "banner": terminalBanner]]) { _, new in new }
         return state
     }
@@ -387,12 +453,14 @@ final class Core {
             terminal?.type(text("text"))
         case "terminalKey":
             terminal?.key(text("key"), control: flag("control"))
+        case "terminalClear":
+            terminal?.clear()
         case "terminalScreen":
             return terminal?.screen(dark: flag("dark")) ?? ["columns": 0, "rows": 0, "lines": [] as [Any], "running": false]
         case "close":
             close()
         default:
-            if let answer = askCommand(name, command) ?? sidebarCommand(name, command) ?? aroundCommand(name, command) ?? grids.command(name, command) ?? historyCommand(name, command) ?? maps.command(name, command) ?? traces.command(name, command) ?? explorer.command(name, command) { return answer }
+            if let answer = askCommand(name, command) ?? sidebarCommand(name, command) ?? aroundCommand(name, command) ?? filesCommand(name, command) ?? grids.command(name, command) ?? historyCommand(name, command) ?? maps.command(name, command) ?? traces.command(name, command) ?? explorer.command(name, command) ?? loadCommand(name, command) { return answer }
             return editorCall(name, command) ?? ["error": "unknown command \(name)"]
         }
         return [:]
@@ -488,35 +556,56 @@ final class Core {
 
     /// Another window: another one of this program, with the files it is to open.
     func launch(with arguments: [String]) {
-        guard let program = Bundle.main.executableURL else { return }
-        let process = Process()
-        process.executableURL = program
-        process.arguments = arguments
-        try? process.run()
+        SessionCore.start(arguments)
     }
 
     /// Files that were opened with the app: dropped on the window, chosen in Open, or named when it was started.
     func open(_ urls: [URL]) -> [String: Any] {
         let plan = OpenPlan(urls)
+        // What is not there any more leaves the recent files, and is said (the Mac's words).
+        if !plan.missing.isEmpty {
+            Preferences.fresh()
+            let gone = Set(plan.missing.map(\.path))
+            Core.outline.workbench.recentDatabases.removeAll { gone.contains($0) }
+            let shown = plan.missing.map { $0.path.replacingOccurrences(of: "/", with: "\\") }
+            emit(["event": "alert", "title": shown.count == 1 ? "“\(plan.missing[0].lastPathComponent)” could not be found" : "\(shown.count) items could not be found",
+                  "text": shown.count == 1 ? "There is nothing at \(shown[0]) any more." : shown.joined(separator: "\n")])
+        }
         for database in plan.databases {
-            // A database has a window of its own; a window that has nothing yet becomes that one.
-            if model.location == .memory, !model.hasTables, !model.hasText, model.phase != .opening, plan.databases.count == 1, plan.queries.isEmpty, plan.forAsk.isEmpty {
+            // A database has a window of its own (one that is open comes forward); a window that has nothing yet
+            // becomes that one.
+            let key = TabStore.key(forFile: database)
+            let nothingYet = session.window.database.kind == .memory && !model.hasTables && !model.hasText && !model.conversations.contains { !$0.turns.isEmpty }
+            if nothingYet, model.phase == .open, saving == nil, plan.databases.count == 1, plan.queries.isEmpty, plan.forAsk.isEmpty,
+               key != session.key, !LiveWindow.isHeld(session.sessions.directory(for: key)) {
                 Task { @MainActor in
                     await model.suspendForRelocation()
+                    guard session.move(toFile: database) else { try? await model.resume(); return }
                     model.relocate(to: database)
-                    try? await model.open()
+                    do {
+                        try await model.open()
+                        noteOpened(database)
+                    } catch { Log.line("open failed: \(error)") }
                     changed()
                 }
-            } else {
+            } else if key != session.key {
                 launch(with: [database.path])
             }
         }
         guard !plan.queries.isEmpty || !plan.forAsk.isEmpty else { return ["missing": plan.missing.map(\.path)] }
         if mode == "terminal" { switchMode(to: "sql") }
         for file in plan.queries {
-            newTab(text: (try? String(contentsOf: file, encoding: .utf8)) ?? "", title: file.lastPathComponent, run: false)
-            mode = "sql"
+            // (Read whole, so only when it is text and of a size an editor is for: QueryFile.)
+            switch QueryFile.read(file) {
+            case .success(let text):
+                newTab(text: text.replacingOccurrences(of: "\r\n", with: "\n"), title: file.lastPathComponent, run: false)
+                noteOpened(file)
+                mode = "sql"
+            case .failure(let refusal):
+                emit(["event": "alert", "title": "“\(file.lastPathComponent)” could not be opened", "text": refusal.text])
+            }
         }
+        for item in plan.forAsk { noteOpened(item) }
         if !plan.forAsk.isEmpty {
             switch OpenPlan.askRoute(hasWindow: true, inTerminal: false, showsAsk: mode == "ask", canAsk: unavailable == nil && model.ask.assistant != nil) {
             case .conversation:
@@ -524,9 +613,9 @@ final class Core {
             case .queryTabs, .newWindow:
                 mode = "sql"
                 for item in plan.forAsk {
-                    var isFolder: ObjCBool = false
-                    FileManager.default.fileExists(atPath: item.path, isDirectory: &isFolder)
-                    newTab(text: OpenPlan.query(for: item, isFolder: isFolder.boolValue), title: item.lastPathComponent, run: true)
+                    var isDirectory: ObjCBool = false
+                    let isFolder = FileManager.default.fileExists(atPath: item.path, isDirectory: &isDirectory) && isDirectory.boolValue
+                    newTab(text: OpenPlan.query(for: item, isFolder: isFolder), title: item.lastPathComponent, run: true)
                 }
             }
         }
@@ -567,7 +656,7 @@ final class Core {
         }
         guard machine.begin(to) else { return }
         changed()
-        Task { @MainActor in
+        Task { @MainActor [self] in
             if to == .terminal {
                 // A database file goes to the client: the editor's instance closes first. One in memory stays.
                 await model.suspend()
@@ -603,8 +692,11 @@ final class Core {
         Preferences.keep()
         terminal?.end()
         terminal = nil
+        let choice = closingChoice()
         Task { @MainActor in
             await model.close()
+            // What becomes of the window in the session: kept for later, discarded, or back the next time.
+            for file in session.end(choice) { try? await engine.removeScratchDatabase(URL(fileURLWithPath: file)) }
             await runtime?.assistant.helper.stop()
             try? FileManager.default.removeItem(at: scratch)
             emit(["event": "closed"])
@@ -616,8 +708,12 @@ final class Core {
 enum Log {
     static let file: FileHandle? = {
         guard let path = ProcessInfo.processInfo.environment["DUX_LOG"], !path.isEmpty else { return nil }
-        FileManager.default.createFile(atPath: path, contents: nil)
-        return FileHandle(forWritingAtPath: path)
+        // (Every window is a program of its own: each adds its lines to the one file. Whether this one made the
+        // file is not asked: the next line says whether there is one to write to.)
+        if !FileManager.default.fileExists(atPath: path) { _ = FileManager.default.createFile(atPath: path, contents: nil) }
+        let handle = FileHandle(forWritingAtPath: path)
+        handle?.seekToEndOfFile()
+        return handle
     }()
     static func line(_ text: String) {
         guard let file else { return }

@@ -244,7 +244,7 @@ struct TheColoursTheRealDuckDBPicks {
             },
             onEnd: { _ in output.lock.lock(); output.ended = true; output.lock.unlock() })
         output.process = process
-        func wait(for text: String) { for _ in 0..<300 where !output.text.contains(text) { usleep(20_000) } }
+        func wait(for text: String) { for _ in 0..<3000 where !output.text.contains(text) { usleep(20_000) } }
         wait(for: " D ")
         process.write(Array("select 42 as n, 'text' as s, null as nothing; -- a comment\r".utf8))
         wait(for: "nothing")

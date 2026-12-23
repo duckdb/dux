@@ -27,6 +27,8 @@ final class AskArea {
             conversation.model = { [weak environment] in environment?.modelSetup?.activeModel }
             conversation.line = environment.line
             conversation.homeDirectory = environment.home
+            // (No map is drawn here: the model is not given the tool for one, and says nothing of maps.)
+            conversation.drawsMaps = false
             conversation.basePolicy = environment.settings.previewPolicy
         }
         window.model.onConversationsChange = { [weak self] in

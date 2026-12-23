@@ -37,12 +37,19 @@ public enum OpenedItem: Equatable, Sendable {
     /// What is at `url`: by its first bytes (sixteen are read), then by its name.
     public static func kind(of url: URL) -> OpenedItem {
         let path = url.standardizedFileURL.path
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return .missing }
-        if isDirectory.boolValue { return .folder }
+        var isDirectory = false
+        guard FilePresence.exists(path, isDirectory: &isDirectory) else { return .missing }
+        if isDirectory { return .folder }
         let named = OpenedFile.kind(of: url)
         // (A named pipe, a device: never opened, which would wait for ever. It is no database and no script.)
-        guard AskFileFacts.isRegularFile(path) else { return .data }
+        guard AskFileFacts.isRegularFile(path) else {
+            #if os(Windows)
+            // (A database that a program has open is its alone there, and nothing more can be asked about it
+            // than that it is a file: its name decides, and opening it says why that fails.)
+            if named == .database, WindowsFiles.isPlainFile(path) { return .database }
+            #endif
+            return .data
+        }
         guard let handle = FileHandle(forReadingAtPath: path) else {
             // It cannot be read (permissions): its name decides, and opening it says why it fails.
             return named == .database ? .database : named == .sql ? .sql : .data
@@ -253,5 +260,27 @@ public enum QueryFile {
         if !data.contains(where: { QueryFile.hasNoPlaceInWindowsText($0) }), let text = String(data: data, encoding: .windowsCP1252) { return .success(text) }
         guard let text = String(data: data, encoding: .isoLatin1) else { return .failure(.notText) }
         return .success(text)
+    }
+}
+
+/// Whether something is at a path. On Windows the system is asked without opening anything: Foundation's answer
+/// there is no for a file that a program has opened for itself alone, which is how DuckDB has an open database.
+public enum FilePresence {
+    public static func exists(_ path: String) -> Bool {
+        var isDirectory = false
+        return exists(path, isDirectory: &isDirectory)
+    }
+
+    public static func exists(_ path: String, isDirectory: inout Bool) -> Bool {
+        #if os(Windows)
+        if let found = WindowsFiles.attributes(path) {
+            isDirectory = WindowsFiles.isFolder(found)
+            return true
+        }
+        #endif
+        var directory: ObjCBool = false
+        let found = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+        isDirectory = directory.boolValue
+        return found
     }
 }

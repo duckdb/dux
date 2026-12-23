@@ -269,7 +269,10 @@ public final class MapSceneBuilder {
         }
         if showsGraticule { addGraticule(to: &scene, viewport: viewport, palette: palette) }
         addItems(of: session, to: &scene, viewport: viewport, palette: palette)
-        if viewport.projection != .plane, showsLabels { addNames(to: &scene, viewport: viewport, palette: palette, measure: measure) }
+        // The names of the items come first in the room there is: the names of the world stand where they leave it.
+        let names = itemNames(of: session, measure: measure)
+        if viewport.projection != .plane, showsLabels { addNames(to: &scene, viewport: viewport, palette: palette, around: names.flatMap { [$0.rect, $0.mark] }, measure: measure) }
+        for name in names { scene.ops.append(.text(MapText(name.text, at: name.origin, font: MapSceneBuilder.itemNameFont, color: palette.text, halo: palette.halo))) }
         if showsScale { addScale(to: &scene, viewport: viewport, palette: palette, round: !session.items.isEmpty, measure: measure) }
         if let note = session.note { addNote(note, to: &scene, viewport: viewport, palette: palette, measure: measure) }
         return scene
@@ -467,7 +470,7 @@ public final class MapSceneBuilder {
         let sight = MapRect(x: -8, y: -8, width: viewport.width + 16, height: viewport.height + 16)
         for index in session.items.indices {
             guard let p = prepare(index, of: session, viewport: viewport) else { continue }
-            let color = palette.shape(index)
+            let color = palette.shape(session.items[index].colorIndex ?? index)
             let ratio = viewport.scale / pow(2, Double(p.bucket))
             for copy in copies {
                 let tx = (p.originU + Double(copy) - viewport.centerU) * viewport.scale + viewport.width / 2
@@ -491,7 +494,7 @@ public final class MapSceneBuilder {
                         scene.ops.append(.path(path, fill: nil, evenOdd: false, stroke: MapStroke(color: color, width: 2.5, round: true)))
                     }
                 }
-                let radius = p.dots.count > 200 ? 2.5 : 4.5
+                let radius = session.items[index].radius ?? (p.dots.count > 200 || session.items.count > 200 ? 2.5 : 4.5)
                 for dot in p.dots {
                     let x = dot.x * ratio + tx, y = dot.y * ratio + ty
                     guard x > -10, y > -10, x < viewport.width + 10, y < viewport.height + 10 else { continue }
@@ -507,9 +510,53 @@ public final class MapSceneBuilder {
         }
     }
 
+    // MARK: The items' own names
+
+    /// The most names of items that are written at once.
+    public static let itemNameLimit = 60
+    static let itemNameFont = MapFont(size: 11, weight: .medium)
+
+    /// A name of an item, beside its point or on its area: where it is written, the room it takes, and the room
+    /// of the point it is beside (of the name once more for an area).
+    struct ItemName {
+        var text: String
+        var origin: GeoPoint
+        var rect: MapRect
+        var mark: MapRect
+    }
+
+    /// The names of the items, each beside its point (to its right, else to its left) or in the middle of its
+    /// area, where no other name stands and the panel's corners are free.
+    func itemNames(of session: MapSession, measure: (String, MapFont) -> MapSize) -> [ItemName] {
+        guard session.items.contains(where: { $0.label?.isEmpty == false }) else { return [] }
+        let viewport = session.viewport
+        var found: [ItemName] = []
+        var taken = [MapRect(x: viewport.width - 150, y: 0, width: 150, height: 38), MapRect(x: 0, y: viewport.height - 40, width: 150, height: 40)]
+        for index in session.items.indices {
+            guard found.count < MapSceneBuilder.itemNameLimit, let anchor = session.labelAnchor(of: index), let label = session.items[index].label else { continue }
+            let item = session.items[index]
+            let text = label.count > 28 ? String(label.prefix(27)) + "…" : label
+            let size = measure(text, MapSceneBuilder.itemNameFont)
+            let isPoint = item.geometry.polygons.isEmpty && item.geometry.lines.isEmpty
+            let gap = (item.radius ?? 4.5) + 4
+            let places = isPoint
+                ? [GeoPoint(anchor.x + gap, anchor.y - size.height / 2), GeoPoint(anchor.x - gap - size.width, anchor.y - size.height / 2)]
+                : [GeoPoint(anchor.x - size.width / 2, anchor.y - size.height / 2)]
+            for origin in places {
+                let rect = MapRect(x: origin.x, y: origin.y, width: size.width, height: size.height).insetBy(dx: -3, dy: -1)
+                guard rect.minX >= 0, rect.maxX <= viewport.width, rect.minY >= 0, rect.maxY <= viewport.height, !taken.contains(where: { $0.intersects(rect) }) else { continue }
+                taken.append(rect)
+                let reach = gap - 2
+                found.append(ItemName(text: text, origin: origin, rect: rect, mark: isPoint ? MapRect(x: anchor.x - reach, y: anchor.y - reach, width: 2 * reach, height: 2 * reach) : rect))
+                break
+            }
+        }
+        return found
+    }
+
     // MARK: Names
 
-    private func addNames(to scene: inout MapScene, viewport: MapViewport, palette: MapPalette, measure: (String, MapFont) -> MapSize) {
+    private func addNames(to scene: inout MapScene, viewport: MapViewport, palette: MapPalette, around items: [MapRect] = [], measure: (String, MapFont) -> MapSize) {
         guard let map = world?.map else { return }
         let level = WorldMap.depth(pointsPerDegree: viewport.scale / 360)
         // Names of large things go when the view is deep inside them.
@@ -541,8 +588,8 @@ public final class MapSceneBuilder {
         let corners = [MapRect(x: viewport.width - 112, y: 0, width: 112, height: 38),
                        MapRect(x: 0, y: viewport.height - 40, width: 150, height: 40),
                        MapRect(x: viewport.width - 150, y: viewport.height - 34, width: 150, height: 34)]
-        var taken = corners
-        let limit = 70 + corners.count
+        var taken = corners + items
+        let limit = 70 + taken.count
         for candidate in candidates {
             guard taken.count < limit else { break }
             let label = candidate.label

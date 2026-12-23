@@ -9,7 +9,7 @@
 - {{setting:General > When dux opens:}} is {{ui:Restore windows and tabs from last time}} or {{ui:Start with a new window}}. Restoring brings back your windows with their query tabs, their text and their conversations. Holding Shift while the app opens starts with a new window once; {{menu:File > Reopen Windows from Last Session}} then brings the others back.
 - {{setting:General > New windows:}} decides whether a new window opens with the editor or with the terminal.
 - {{setting:General > Confirm before closing a running session}} asks before a terminal whose DuckDB is still running is closed.
-- {{setting:General > Show the load of dux}} shows three thin bars at the right end of the status line: the processor, memory and transfer load of dux itself ([The SQL editor](help:editor#load)). Off, nothing is measured.
+- {{setting:General > Show the load of dux}} shows three thin bars at the right end of the status line: the processor, memory and disk load of dux itself ([The SQL editor](help:editor#load)). Off, nothing is measured.
 - {{setting:General > Check for updates automatically}} lets the app look for a new version about once a day. {{setting:General > Check Now}} looks at once ([Updates](help:updates)).
 - {{setting:General > Command line:}} says whether `duckdb` in your shell is the one in this app, and {{setting:General > Add to PATH}} makes it so ([The terminal](help:terminal#path)).
 

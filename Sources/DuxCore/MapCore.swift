@@ -1,4 +1,4 @@
-// The map panels of the window of DUX for Windows: a result's geometries on the world's outlines, as on the Mac.
+// The map panels of the window of dux for Windows: a result's geometries on the world's outlines, as on the Mac.
 // A panel here is what the Mac's view keeps (Geometry's `MapSession`: the geometries, the part of the map in
 // view, fit, pan and zoom) and its picture: the window says how large it is and what the hands did, and gets a
 // PNG to show (`MapPicture`, drawn from Geometry's `MapScene`). While a gesture runs the window moves the picture

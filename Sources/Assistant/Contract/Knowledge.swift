@@ -117,6 +117,7 @@ public extension SystemBrief {
             You can only read. To change anything (create, insert, update, delete, attach, install, export), call propose_statement: the person decides and runs it.
             When a query fails, read the error, fix the query and try again.
             Answer briefly and concretely, numbers with their units. To show rows, write {{result:ID}} on a line of its own where the table belongs, with the ID the tool gave (r1, r2, ...); {{result:ID|value}} shows a single number. Do not copy rows into your text.
+            When the question is about where things are and you have the map tool, call it with a statement that returns a GEOMETRY column or longitude and latitude columns: the rows are shown on a map.
             When the documentation told you something, cite it as {{doc:ID}}. If you are not sure, say so. You may answer without any query when the question needs none.
             Format: short paragraphs, "-" lists, `code` for names, fenced blocks for SQL.
             """),

@@ -1,0 +1,36 @@
+# A download that arrives in hundreds of small pieces, in the list of models of Settings: the bar of its line
+# only goes forward, a little at a time; it stays where it is while the download is paused and goes on from
+# there; and a download that broke off goes on from where its bar was.
+# (A window tall enough for the first model's line under General's rows: its bar is watched as it is painted.)
+size 1200 900
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+wait Models.Primary.steady 10 ^Download$
+focus Models.Primary.steady
+key Space
+wait Models.Primary.steady 10 ^Pause$
+forward Models.Bar.steady 5
+# Pause: the bar stays. Resume: on from there, to the end.
+focused Models.Primary.steady
+key Space
+wait Models.Status.steady 10 ^Paused at .* of 3 MB$
+forward Models.Bar.steady 2
+key Space
+wait Models.Primary.steady 10 ^Pause$
+forward Models.Bar.steady 90 Models.Status.steady ^(Checking the download|In use · will run on\b)
+wait Models.Status.steady 20 ^In use · will run on\b
+gone Models.Bar.steady
+# One that breaks off half way, and is taken up again. (Its line is further down the page.)
+wheel Models.Status.steady -4
+focus Models.Primary.falters
+key Space
+wait Models.Primary.falters 10 ^Pause$
+forward Models.Bar.falters 60 Models.Status.falters ^The download stopped: .* are kept\.$
+wait Models.Primary.falters 5 ^Resume$
+focus Models.Primary.falters
+key Space
+forward Models.Bar.falters 90 Models.Status.falters ^(Checking the download|Ready)
+wait Models.Status.falters 20 ^Ready$

@@ -1,0 +1,58 @@
+# View > Clear (Ctrl+Shift+K) in Terminal mode, as on the Mac: the screen and the lines above it go. At its prompt
+# DuckDB's client draws the prompt again, at the top. While a statement runs the client reads no key: the screen
+# is emptied all the same, the statement goes on, and what it prints afterwards stays.
+size 800 540
+# In the other modes there is no terminal to clear: the command rests.
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+clickat Menu.View
+wait Menu.view.clear 5 ^Clear$
+enabled Menu.view.clear no
+key Escape
+key Escape
+gone Menu.View
+mode Terminal
+wait Terminal.Screen 30 D 
+clickat Terminal.Screen
+focused Terminal.Screen
+type SELECT 6 * 7 AS answer;
+key Enter
+wait Terminal.Screen 20 42
+shot terminal-clear-before-light
+key Ctrl+Shift+K
+wait Terminal.Screen 10 ^(?![\s\S]*answer)[\s\S]*D\s*$
+wait Terminal.Screen 5 ^\S* D\s*$
+focused Terminal.Screen
+shot terminal-clear-light
+# What is typed next goes to the client as before, and nothing of the key is left in its line.
+type SELECT 'after' || ' clear' AS proof;
+key Enter
+wait Terminal.Screen 20 after clear
+wait Terminal.Screen 5 ^\S* D SELECT 'after' \|\| ' clear' AS proof;
+# From the menu, with a statement that runs: nothing is typed to the client, which is busy; the screen is empty at
+# once, and the statement's result comes onto it when it is there.
+type SELECT 'counted ' || count(*) AS marker FROM range(8000000000) WHERE range % 7 = 1;
+key Enter
+sleep 700
+key F10
+clickat Menu.View
+wait Menu.view.clear 5 ^Clear$
+enabled Menu.view.clear yes
+screenshot terminal-clear-menu-light
+clickat Menu.view.clear
+gone Menu.View
+wait Terminal.Screen 5 ^(?![\s\S]*(SELECT|proof))
+focused Terminal.Screen
+shot terminal-clear-running-light
+wait Terminal.Screen 600 counted 1142857143
+wait Terminal.Screen 10 ^(?![\s\S]*SELECT)[\s\S]*counted 1142857143[\s\S]*D\s*$
+theme dark
+shot terminal-clear-dark
+theme light
+# The terminal's own menu has Clear as well.
+rclickat Terminal.Screen
+wait Terminal.Clear 5 ^Clear$
+clickat Terminal.Clear
+wait Terminal.Screen 10 ^(?![\s\S]*counted)[\s\S]*D\s*$

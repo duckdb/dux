@@ -13,6 +13,12 @@ import Testing
         var isSet: Bool { lock.withLock { value } }
         func set() { lock.withLock { value = true } }
     }
+    private final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func add() { lock.withLock { count += 1 } }
+    }
 
     /// Closed by another thread while its statement runs, the connection takes nothing new, and is still the
     /// statement's: an interrupt reaches it. (Disconnected under the statement, nothing could stop it any more.)
@@ -52,21 +58,20 @@ import Testing
     @Test func closedAtAnyMomentAStatementAnswersOrIsRefused() throws {
         let database = try NativeDatabase(path: nil, settings: [("threads", "1")])
         defer { database.close() }
-        var answered = 0, refused = 0
+        let answered = Count(), refused = Count()
         for round in 0..<400 {
             let connection = try database.connect()
             let started = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
             let wrong = Flag()
-            let counts = NSLock()
             Thread.detachNewThread {
                 var first = true
                 while true {
                     do {
                         let rows = try connection.execute("SELECT 42")
                         if rows.cells != ["42"] { wrong.set() }
-                        counts.withLock { answered += 1 }
+                        answered.add()
                     } catch EngineError.closed {
-                        counts.withLock { refused += 1 }
+                        refused.add()
                         break
                     } catch {
                         wrong.set()
@@ -84,7 +89,7 @@ import Testing
             #expect(ended.wait(timeout: .now() + TestTiming.patience) == .success)
             #expect(!wrong.isSet && !connection.isOpen)
         }
-        #expect(answered >= 400 && refused == 400)
+        #expect(answered.value >= 400 && refused.value == 400)
     }
 
     /// The way it happened: a session's statement has the instance look at its extensions, on a queue of the

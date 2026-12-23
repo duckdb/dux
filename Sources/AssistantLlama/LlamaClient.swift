@@ -4,7 +4,9 @@
 //
 // Not on a Mac (Linux), Foundation's URLSession is in FoundationNetworking and has no
 // `bytes(for:)`: there the same lines come from a data task's delegate (`LlamaLines`, at
-// the end of this file). What is done with the lines is the same code.
+// the end of this file). On Windows the requests do not go through URLSession at all but
+// over a socket of our own (LlamaWire.swift, which says why). What is done with the lines is
+// the same code everywhere.
 import Assistant
 import Foundation
 #if canImport(FoundationNetworking)
@@ -83,6 +85,8 @@ public struct LlamaChat: Sendable, Equatable {
             "stream": true,
             "stream_options": ["include_usage": true],
             "cache_prompt": true,
+            // (How far the helper is with reading the prompt, before the first word: on a processor a long one takes a while.)
+            "return_progress": true,
             // Thinking off, where the model's template has the switch (measured that way).
             "chat_template_kwargs": ["enable_thinking": false, "reasoning_effort": "low"],
         ]
@@ -128,7 +132,27 @@ public enum LlamaPiece: Sendable, Equatable {
     /// A piece of a tool call: `index` says which call of the answer; the id and the name
     /// come once, the arguments' JSON text in pieces.
     case toolCall(index: Int, id: String?, name: String?, arguments: String)
+    /// Before the first word: the helper is reading the prompt. So many of its tokens are read, of so many that
+    /// it has to read (what it still had from the request before is in neither), in so many seconds.
+    case reading(done: Int, of: Int, seconds: Double)
     case done(LlamaUsage)
+}
+
+/// What Ask says while the model reads a long prompt: "Reading the question · 45 %". Nothing in the first two
+/// seconds (a prompt the helper mostly has already is read by then), and nothing when there is nothing to read.
+public enum LlamaReading {
+    public static func words(done: Int, of total: Int, seconds: Double) -> String? {
+        guard total > 0, seconds >= 2 else { return nil }
+        return "Reading the question · \(min(100, max(0, done * 100 / total))) %"
+    }
+}
+
+/// Something that happened, or did not, said from another thread.
+final class LlamaFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }
 
 public enum LlamaClientError: Error, Sendable, Equatable {
@@ -166,6 +190,9 @@ public enum LlamaClient {
     static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         #if canImport(Darwin)
         return try await session.data(for: request)
+        #elseif os(Windows)
+        // (Not through URLSession there: LlamaWire.swift says why.)
+        return try await LlamaWire.data(for: request, patience: request.timeoutInterval)
         #else
         return try await withCheckedThrowingContinuation { continuation in
             session.dataTask(with: request) { data, response, error in
@@ -191,6 +218,8 @@ public enum LlamaClient {
                     #if canImport(Darwin)
                     let (bytes, response) = try await session.bytes(for: request)
                     let lines = bytes.lines
+                    #elseif os(Windows)
+                    let (lines, response) = try await LlamaWire.lines(for: request, patience: 600)
                     #else
                     let (lines, response) = try await LlamaLines.open(request)
                     #endif
@@ -217,6 +246,11 @@ public enum LlamaClient {
                         if let counts = event["usage"] as? [String: Any] {
                             usage.promptTokens = (counts["prompt_tokens"] as? NSNumber)?.intValue ?? usage.promptTokens
                             usage.answerTokens = (counts["completion_tokens"] as? NSNumber)?.intValue ?? usage.answerTokens
+                        }
+                        if let progress = event["prompt_progress"] as? [String: Any] {
+                            let total = (progress["total"] as? NSNumber)?.intValue ?? 0, cached = (progress["cache"] as? NSNumber)?.intValue ?? 0
+                            let processed = (progress["processed"] as? NSNumber)?.intValue ?? 0
+                            continuation.yield(.reading(done: max(0, processed - cached), of: max(0, total - cached), seconds: ((progress["time_ms"] as? NSNumber)?.doubleValue ?? 0) / 1000))
                         }
                         for choice in event["choices"] as? [[String: Any]] ?? [] {
                             if let reason = choice["finish_reason"] as? String { usage.finishReason = reason }
@@ -259,7 +293,7 @@ public enum LlamaClient {
     }
 }
 
-#if !canImport(Darwin)
+#if !canImport(Darwin) && !os(Windows)
 /// The lines of an answer as they arrive, where URLSession has no `bytes(for:)`: a data
 /// task of a session of its own, whose delegate cuts what comes into lines. `open` returns
 /// when the answer's head is there (or throws when there is none); ending the iteration of

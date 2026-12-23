@@ -205,6 +205,13 @@ public enum AssistantEvent: Sendable, Equatable {
     case toolResult(id: String, ToolResult)
     /// The answer's prose, in pieces as it is generated (`AnswerMarkup` says what it may hold).
     case text(String)
+    /// The statement of a call the model is writing, as far as it is written (whole each time; empty while only the
+    /// tool is known). For the screen only: nothing is carried out before the `.toolCall`, which replaces it.
+    case drafting(tool: String, sql: String)
+    /// The words the model is writing, as far as they are written (whole each time), from a runtime that only knows
+    /// at the end of a generation what they are. For the screen only: the `.text` that follows is the answer and
+    /// replaces them; a `.thinking`, `.drafting` or `.toolCall` that follows says they were not the answer.
+    case answering(String)
     /// Older turns were left out of the prompt to make room (how many).
     case contextTrimmed(turns: Int)
     case finished(AskUsage)
@@ -272,13 +279,15 @@ public extension Assistant {
 ///   {{result:r3|summary}}  a line of figures about r3 (rows, columns) instead of its rows
 ///   {{result:r3|chart}}    r3 as a chart (the one the `plot` tool made of it, else one chosen from its columns);
 ///                          its rows are behind the result's "Chart" switch
+///   {{result:r3|map}}      r3 on the map of the world (as the `map` tool drew it, else from its GEOMETRY column or
+///                          its longitude and latitude columns); its rows are behind the result's "Map" switch
 ///   {{doc:csv/options}}    a reference to a passage of the documentation that was used
 ///
 /// Markdown that is drawn: paragraphs, `#` headings, `-` and `1.` lists, **bold**, `code`,
 /// and fenced code blocks. Anything else is shown as it is written. The brief tells the
 /// model so; a model that ignores it still gets its text shown.
 public enum AnswerMarkup {
-    public enum ResultStyle: String, Sendable, Codable { case table, value, summary, chart }
+    public enum ResultStyle: String, Sendable, Codable { case table, value, summary, chart, map }
 
     public static func resultMarker(_ id: String, _ style: ResultStyle = .table) -> String {
         style == .table ? "{{result:\(id)}}" : "{{result:\(id)|\(style.rawValue)}}"
@@ -298,6 +307,9 @@ public enum ToolName {
     public static let runQuery = "run_query"
     /// A read-only statement and how to draw its rows: arguments `sql` and `chart` (a Vega-Lite spec without data, or "auto").
     public static let plot = "plot"
+    /// A read-only statement whose rows are shown on the map of the world: arguments `sql`, and optionally the columns
+    /// to take (`geometry`, or `lon` and `lat`; `label`; `size`).
+    public static let map = "map"
     public static let proposeStatement = "propose_statement"
     public static let searchDocumentation = "search_documentation"
     public static let readDocumentation = "read_documentation"

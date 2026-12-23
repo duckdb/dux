@@ -1,0 +1,74 @@
+# File > Save Database… (Ctrl+S): a database in memory becomes a file, and the window goes on on that file with
+# its tabs. The window is closed and the file opened again: the table is there, and so is the query tab.
+# Then File > New Database File… makes a new database in a window of its own.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+wait Window.Title 10 ^Scratch 1$
+clickat Sql.Editor
+type CREATE TABLE answers AS SELECT 42 AS answer;
+key Ctrl+Enter
+wait Sql.Status 20 ^Run
+wait Sidebar.Item.memory.main.answers 20 Table answers
+clickat Sql.Editor
+key Ctrl+S
+choose 30 {back}\saved-answers.duckdb
+wait Window.Title 30 ^saved-answers$
+wait Window.Subtitle 5 saved-answers\.duckdb$
+file {back}\saved-answers.duckdb 10
+wait Sidebar.Item.saved-answers.main.answers 20 Table answers
+shot save-database-light
+theme dark
+shot save-database-dark
+theme light
+# File > Save Database… rests now: a database file is saved as it goes. Save Database As… is there.
+size 800 560
+clickat App.More
+clickat Menu.File
+enabled Menu.file.save no
+enabled Menu.file.saveAs yes
+wait Menu.file.saveAs 5 ^Save Database As
+wait Menu.file.newDatabaseFile 5 ^New Database File
+screenshot save-file-menu-light
+key Escape
+key Escape
+gone Menu.File
+clickat Sql.Editor
+key Alt+F4
+gone 20
+launch "{back}\saved-answers.duckdb"
+attach 30
+wait Window.Title 10 ^saved-answers$
+wait Sql.Editor 20 ^CREATE TABLE answers AS\s+SELECT 42 AS answer;$
+clickat Sql.Editor
+key Ctrl+T
+type SELECT answer FROM answers;
+key Ctrl+Enter
+wait Sql.Status 20 ^Run · 1 row
+rows Sql.Grid 1
+# New Database File…: the system's panel, and a window on the new file.
+clickat App.More
+clickat Menu.File
+clickat Menu.file.newDatabaseFile
+choose 30 {back}\made-new.duckdb
+copies 2 30
+attach 20
+wait Window.Title 10 ^made-new$
+file {back}\made-new.duckdb 10
+shot new-database-light
+clickat Sql.Editor
+key Alt+F4
+gone 20
+# The window that stayed knows what the other one opened: its File > Open Recent has the new file first.
+attach 20
+wait Window.Title 10 ^saved-answers$
+size 800 560
+clickat App.More
+clickat Menu.File
+clickat Menu.file.openRecent
+wait Menu.Recent.1 5 ^made-new\.duckdb$
+wait Menu.Recent.2 5 ^saved-answers\.duckdb$
+key Escape
+key Escape
+key Escape
+gone Menu.File

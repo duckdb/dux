@@ -12,9 +12,18 @@ public struct MapItem: Equatable, Sendable {
     public var geometry: Geometry
     /// What it is, for a screen reader: a row's key, a name.
     public var title: String?
-    public init(geometry: Geometry, title: String? = nil) {
+    /// A name written beside it on the map, where there is room, and read out under the pointer.
+    public var label: String?
+    /// For points: the radius of their dots; `nil`: the usual one.
+    public var radius: Double?
+    /// Which of the palette's colours it has; `nil`: the one of its place in the list.
+    public var colorIndex: Int?
+    public init(geometry: Geometry, title: String? = nil, label: String? = nil, radius: Double? = nil, colorIndex: Int? = nil) {
         self.geometry = geometry
         self.title = title
+        self.label = label
+        self.radius = radius
+        self.colorIndex = colorIndex
     }
 }
 
@@ -114,7 +123,35 @@ public struct MapSession: Equatable, Sendable {
     // MARK: Words
 
     /// The coordinate under a point of the view, as fine as the zoom can tell apart.
-    public func readout(at viewPoint: GeoPoint) -> String { MapReadout.text(at: viewPoint, in: viewport) }
+    /// Over a shape that has a name: the name, then where it is.
+    public func readout(at viewPoint: GeoPoint) -> String {
+        let position = MapReadout.text(at: viewPoint, in: viewport)
+        return label(near: viewPoint).map { $0 + "  ·  " + position } ?? position
+    }
+
+    /// Where an item's name belongs, in the view: at its point, or in the middle of its box. `nil` when it has no
+    /// name or is not in the view. (The copy of the world nearest to the middle of the view.)
+    public func labelAnchor(of index: Int) -> GeoPoint? {
+        guard items[index].label?.isEmpty == false, let bounds = items[index].geometry.bounds else { return nil }
+        var position = items[index].geometry.points.first ?? bounds.center
+        if extent?.shiftsWest == true, position.x < 0 { position.x += 360 }
+        var q = viewport.view(of: position)
+        if viewport.projection != .plane, viewport.scale > 0 { q.x -= ((q.x - viewport.width / 2) / viewport.scale).rounded() * viewport.scale }
+        guard q.x >= 0, q.y >= 0, q.x <= viewport.width, q.y <= viewport.height else { return nil }
+        return q
+    }
+
+    /// The name of the item whose point (or the middle of whose box) is nearest to a point of the view, within a
+    /// few points of it; `nil` when there is none.
+    public func label(near point: GeoPoint, within reach: Double = 10) -> String? {
+        var best: (distance: Double, label: String)?
+        for index in items.indices {
+            guard let label = items[index].label, let anchor = labelAnchor(of: index) else { continue }
+            let distance = hypot(anchor.x - point.x, anchor.y - point.y)
+            if distance <= max(reach, items[index].radius ?? 0), distance < (best?.distance ?? .infinity) { best = (distance, label) }
+        }
+        return best?.label
+    }
 
     /// What the panel shows, in a sentence or two, for a screen reader.
     public func spokenDescription() -> String {

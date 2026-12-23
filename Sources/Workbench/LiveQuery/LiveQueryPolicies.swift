@@ -78,3 +78,14 @@ public struct ErrorDisplayPolicy: Sendable, Equatable {
         snapshot.statement(at: selection.location).map { PreviewRequest(statement: $0) }
     }
 }
+
+public extension PreviewPolicy {
+    /// The rules of a window: the settings' own, with remote files previewed once "Allow" was answered to the bar
+    /// that asks before one is (`.notPreviewable(.remoteNeedsConsent)`). The answer turns "Ask first" into "On" for
+    /// that window; it does not overrule "Off".
+    func allowingRemotePreviews(_ allowed: Bool) -> PreviewPolicy {
+        var policy = self
+        if allowed, policy.remotePreviews == .ask { policy.remotePreviews = .on }
+        return policy
+    }
+}

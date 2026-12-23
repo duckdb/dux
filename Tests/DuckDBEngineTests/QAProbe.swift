@@ -363,7 +363,7 @@ extension QAProbes {
         let scratch = try Scratch()
         var instance: Instance? = try await scratch.open()
         let catalog = instance!.catalog, completion = instance!.completion, extensions = instance!.extensions
-        weak var gone = instance
+        weak let gone = instance
         await instance!.close()
         instance = nil
         print("instance released: \(gone == nil)")

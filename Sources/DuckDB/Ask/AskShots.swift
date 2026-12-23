@@ -83,6 +83,21 @@ enum AskShots {
          "The first five customers to sign up:\n\n| Customer ID | Name | Country |\n|-------------|------|---------|\n| 1 | Customer 1 | Netherlands |\n| 2 | Customer 2 | France |\n| 3 | Customer 3 | United States |\n| 4 | Customer 4 | Japan |\n\nAll of them signed up in January 2023."),
     ]
 
+    /// Three areas with their outlines, and stations with a longitude and a latitude as plain numbers: what the map scenes ask about.
+    static let areasTable = """
+        CREATE TABLE areas AS SELECT name, shape::GEOMETRY('OGC:CRS84') AS shape FROM (VALUES
+            ('North of the Alps', 'POLYGON((6.1 47.6, 7.6 47.5, 9.6 47.5, 10.4 47.3, 10.2 46.9, 8.9 46.6, 7.4 46.4, 6.2 46.3, 6.1 47.6))'),
+            ('Lombardy', 'POLYGON((8.5 45.9, 9.3 46.4, 10.4 46.5, 11.3 45.5, 10.6 44.9, 9.2 44.8, 8.6 45.2, 8.5 45.9))'),
+            ('Tyrol', 'POLYGON((10.5 47.5, 12.2 47.7, 12.8 47.2, 12.3 46.7, 10.6 46.8, 10.5 47.5))')
+        ) t(name, shape)
+        """
+    static let stationsTable = """
+        CREATE TABLE stations AS FROM (VALUES
+            ('Amsterdam', 4.90, 52.37, 192000), ('Cologne', 6.96, 50.94, 118000), ('Frankfurt', 8.68, 50.11, 151000), ('Basel', 7.59, 47.56, 64000),
+            ('Zürich', 8.54, 47.38, 139000), ('Lugano', 8.95, 46.00, 21000), ('Milan', 9.19, 45.46, 187000), ('Rome', 12.50, 41.90, 96000)
+        ) t(name, lon, lat, passengers)
+        """
+
     static func window(_ base: WorkbenchEnvironment, assistant: MockAssistant, tables: Bool = true, surface: WorkSurface? = .ask, location: DatabaseLocation = .memory,
                        size: NSSize = NSSize(width: 1180, height: 820)) async throws -> DatabaseWindowController {
         var environment = base
@@ -129,7 +144,7 @@ enum AskShots {
         await controller.model.waitForCatalog()
         controller.surfaces.show(.ask)
         await Shots.pause(0.3)
-        guard let chosen = setup.activeModel, chosen.name == "Pond-Model-1B", setup.rows.first(where: { $0.id == chosen.id })?.status == "In use" else {
+        guard let chosen = setup.activeModel, chosen.name == "Pond-Model-1B", setup.rows.first(where: { $0.id == chosen.id })?.status.hasPrefix("In use") == true else {
             throw Shots.Failure(description: "model-file: the file in the folder is not the model in use: \(setup.rows.map { "\($0.entry.name): \($0.status)" })")
         }
         // Taken away, as in the Finder. The list does not know yet; the next question finds out, and then the list knows.
@@ -180,7 +195,7 @@ enum AskShots {
 
     static func rows(_ controller: DatabaseWindowController, _ id: UUID) async throws {
         guard let view = controller.surfaces.ask?.turnView(id), let turn = controller.model.ask.turns.first(where: { $0.id == id }) else { return }
-        for block in turn.dataBlocks where block.style == .table || (block.style == .chart && block.chart?.isShown == false) {
+        for block in turn.dataBlocks where block.style == .table || (block.style == .chart && block.chart?.isShown == false) || (block.style == .map && block.map?.isShown == false) {
             try await Shots.wait("the rows of \(block.id)") { view.dataView(block.id)?.gridForShots?.cache.map { $0.rowCount == 0 || $0.isLoaded(row: 0) } ?? false }
         }
         controller.surfaces.ask?.scrollToLastTurn()
@@ -345,22 +360,26 @@ enum AskShots {
             // downloaded: the library is the stand-in, with the catalogue's entries and a memory size of its own).
             if options.only.contains("tiers") {
                 let catalogue = LlamaCatalogue.models.map(\.entry)
-                for gigabytes: UInt64 in [16, 32, 48, 64] {
+                // (The last one is a computer whose helper computes on the processor: the smallest model is the offer there.)
+                let computers: [(gigabytes: UInt64, compute: ModelCompute, name: String)] =
+                    [(16, .sharedGraphics, "16gb"), (32, .sharedGraphics, "32gb"), (48, .sharedGraphics, "48gb"), (64, .sharedGraphics, "64gb"), (64, .processor, "64gb-processor")]
+                for (gigabytes, compute, name) in computers {
                     let memory = gigabytes << 30
                     let library = MockModelLibrary(physicalMemory: memory, entries: ModelChoice.listed(catalogue, physicalMemory: memory))
+                    library.compute = compute
                     let controller = try await window(environment, assistant: MockAssistant.demo(library: library), surface: nil)
                     let offered = controller.surfaces.services.setup?.offer?.id
-                    guard let offered, offered == ModelChoice.recommended(among: catalogue, physicalMemory: memory)?.id else {
-                        throw Shots.Failure(description: "a Mac with \(gigabytes) GB is offered \(offered ?? "nothing")")
+                    guard let offered, offered == ModelChoice.recommended(among: catalogue, on: library.hardware)?.id else {
+                        throw Shots.Failure(description: "a computer with \(name) is offered \(offered ?? "nothing")")
                     }
                     controller.surfaces.show(.ask)
                     await Shots.pause(0.2)
-                    try Shots.capture(controller.window, "tiers-\(gigabytes)gb-start" + suffix, in: options)
+                    try Shots.capture(controller.window, "tiers-\(name)-start" + suffix, in: options)
                     controller.showModels()
                     await Shots.pause(0.6)
                     guard let sheet = controller.window.attachedSheet else { throw Shots.Failure(description: "the list of models did not open") }
-                    try Shots.capture(sheet, "tiers-\(gigabytes)gb-models" + suffix, in: options)
-                    print("tiers: \(gigabytes) GB is offered \(offered) and listed \(await library.entries().map(\.id).joined(separator: ", "))")
+                    try Shots.capture(sheet, "tiers-\(name)-models" + suffix, in: options)
+                    print("tiers: \(name) is offered \(offered) and listed \(await library.entries().map(\.id).joined(separator: ", "))")
                     await close(controller)
                 }
                 if options.only.count == 1 { continue }
@@ -778,6 +797,66 @@ enum AskShots {
                     try await rows(controller, turn.id)
                     try Shots.capture(controller.window, "ask-plot-rows" + suffix, in: options)
                 }
+                await close(controller)
+            }
+            if wants("maps") {
+                // A map that was asked for: the model's map tool. Areas from a GEOMETRY column, points from a longitude and a
+                // latitude with their names, the map in a window of its own, and a result that has nothing to place.
+                let controller = try await window(environment, assistant: ready())
+                guard let session = controller.model.selectedTab?.session else { throw Shots.Failure(description: "no session") }
+                for statement in [AskShots.areasTable, AskShots.stationsTable] {
+                    if case .failed(let error) = await session.run(statement, onProgress: nil).status { throw Shots.Failure(description: "the places: \(error)") }
+                }
+                controller.model.refreshCatalog()
+                await controller.model.waitForCatalog()
+                controller.model.ask.usesToolSession = true
+                GeometryMapWindows.beforeShowing = { Shots.place($0) }
+                defer { GeometryMapWindows.beforeShowing = nil }
+                for (question, name, shapes) in [("Where do we deliver?", "ask-map-areas", 3), ("Where are our stations?", "ask-map-points", 8)] {
+                    let turn = try await ask(controller, question)
+                    guard turn.state == .finished, turn.dataBlocks.count == 1, let block = turn.dataBlocks.first, block.style == .map, block.map?.isShown == true,
+                          let view = controller.surfaces.ask?.turnView(turn.id)?.dataView(block.id) else { throw Shots.Failure(description: "no map in \(turn)") }
+                    let box = view.mapBoxForShots
+                    try await Shots.wait("the map of \(block.id)") { box.sceneForChecks != nil }
+                    guard let scene = box.sceneForChecks, scene.shapes.count == shapes, !view.showsRowsForShots, view.buttonsForShots == ["Map", "Columns"] else {
+                        throw Shots.Failure(description: "the map of \(question) is \(String(describing: box.sceneForChecks?.summary)), buttons \(view.buttonsForShots)")
+                    }
+                    controller.surfaces.ask?.scrollToLastTurn()
+                    await Shots.pause(0.6)
+                    try Shots.capture(controller.window, name + suffix, in: options)
+                    guard let kept = controller.model.ask.persisted.turns.flatMap(\.dataBlocks).first(where: { $0.id == block.id }), kept.style == .map, kept.map?.isShown == true else {
+                        throw Shots.Failure(description: "the map of \(block.id) is not kept with the conversation")
+                    }
+                    print("map shots: \(AskMaps.line(id: block.id, scene: scene)), names drawn \(box.mapViewForShots.renderer.drawnItemLabels), buttons \(view.buttonsForShots)")
+                    if name == "ask-map-points" {
+                        // The button on the map: the same points in a window of its own.
+                        box.openLargeForShots()
+                        guard let large = GeometryMapWindows.latest else { throw Shots.Failure(description: "the map's button opened no window") }
+                        guard large.title == scene.title else { throw Shots.Failure(description: "the window of the map is called \(large.title)") }
+                        await Shots.pause(0.6)
+                        try Shots.capture(large, "ask-map-window" + suffix, in: options)
+                        large.close()
+                        // Its switch off: the rows, in the map's place.
+                        view.setMapShown(false)
+                        try await rows(controller, turn.id)
+                        guard view.showsRowsForShots, view.buttonsForShots == ["Map", "Columns"] else { throw Shots.Failure(description: "the switch of the map does not show its rows") }
+                        controller.surfaces.ask?.scrollToLastTurn()
+                        await Shots.pause(0.4)
+                        try Shots.capture(controller.window, "ask-map-rows" + suffix, in: options)
+                    }
+                }
+                // Nothing to place: the rows are the answer, and one sentence says why there is no map.
+                let none = try await ask(controller, "Where are our customers?")
+                guard none.state == .finished, none.dataBlocks.count == 1, let block = none.dataBlocks.first, block.style == .table, block.map == nil,
+                      none.answer.contains(AskMaps.Failure.nothingToPlace.sentence),
+                      let view = controller.surfaces.ask?.turnView(none.id)?.dataView(block.id), view.buttonsForShots == ["Chart", "Columns"] else {
+                    throw Shots.Failure(description: "a result without positions is \(none)")
+                }
+                try await rows(controller, none.id)
+                controller.surfaces.ask?.scrollToLastTurn()
+                await Shots.pause(0.4)
+                try Shots.capture(controller.window, "ask-map-none" + suffix, in: options)
+                print("map shots: without positions the answer ends \"\(none.answer.suffix(110))\"")
                 await close(controller)
             }
             if wants("tabs") {

@@ -15,6 +15,7 @@ enum LoadIndicator {
     private(set) static var isOn = true
     private static var all: [() -> LoadBarsView?] = []
     private static var observer: NSObjectProtocol?
+    private static var followed: AppSettings?
 
     /// A set of bars for a window. It follows the setting from now on.
     static func bars() -> LoadBarsView {
@@ -28,10 +29,11 @@ enum LoadIndicator {
     /// The app's settings decide whether the bars are there, now and whenever they change.
     static func follow(_ settings: AppSettings) {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        followed = settings
         apply(settings.showsLoad)
         // (From whichever object over the same store: the Settings window may have its own.)
         observer = NotificationCenter.default.addObserver(forName: AppSettings.didChange, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { apply(settings.showsLoad) }
+            MainActor.assumeIsolated { if let followed { apply(followed.showsLoad) } }
         }
     }
 

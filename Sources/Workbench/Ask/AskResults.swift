@@ -108,7 +108,7 @@ public enum AskResults {
             self.canBeShown = canBeShown
             columns = lines[1].components(separatedBy: " | ").map { $0.replacingOccurrences(of: " \\([^()]*(\\([^()]*\\))?[^()]*\\)$", with: "", options: .regularExpression) }
             // (What `plot` says of the chart it drew, and a note of the app's about the result, stand under the rows and are none of them.)
-            rows = lines.dropFirst(2).prefix { !$0.hasPrefix("…") && !AskTools.isChartLine($0) && !AskTools.isNoteLine($0) }.map { $0.components(separatedBy: " | ").map(AskResults.plain) }
+            rows = lines.dropFirst(2).prefix { !$0.hasPrefix("…") && !AskTools.isChartLine($0) && !AskTools.isMapLine($0) && !AskTools.isNoteLine($0) }.map { $0.components(separatedBy: " | ").map(AskResults.plain) }
             if rows.isEmpty { return nil }
         }
     }

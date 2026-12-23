@@ -28,8 +28,12 @@ extension Shots {
         guard Surroundings.homeIsIsolated else { throw Failure(description: "behaviours: only with a home directory of its own (CFFIXED_USER_HOME, HOME)") }
         final class Beat: @unchecked Sendable { let lock = NSLock(); var at = Date(); var step = "starting" }
         let beat = Beat()
-        let pulse = Timer(timeInterval: 0.25, repeats: true) { _ in beat.lock.withLock { beat.at = Date() } }
-        RunLoop.main.add(pulse, forMode: .common)
+        // (The timer stays with the main actor: what ends it below is a timer's block, which may not carry one along.)
+        @MainActor final class Pulse { var timer: Timer? }
+        let pulse = Pulse()
+        let beating = Timer(timeInterval: 0.25, repeats: true) { _ in beat.lock.withLock { beat.at = Date() } }
+        pulse.timer = beating
+        RunLoop.main.add(beating, forMode: .common)
         Thread.detachNewThread {
             while true {
                 Thread.sleep(forTimeInterval: 1)
@@ -480,7 +484,7 @@ extension Shots {
             expect(coordinator.windows.count == windowsBefore, "a window was opened while the app quit")
             expect(saved == windowsBefore, "the session has \(saved) windows after a quit with \(windowsBefore)")
             expect(shown.isEmpty, "something showed while the app quit: \(shown)")
-            pulse.invalidate()
+            pulse.timer?.invalidate()
             if failures.isEmpty { print("behaviours: PASSED") } else { print("shots: FAILED: behaviours: " + failures.joined(separator: "; ")) }
             fflush(stdout)
             exit(failures.isEmpty ? 0 : 1)

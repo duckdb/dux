@@ -215,7 +215,7 @@ private func cells(_ handle: ResultHandle?, rows: Int = 5) async -> [[String?]] 
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        defer { process.terminate(); process.waitUntilExit() }
+        defer { process.terminate(); process.waitForExit() }
         // Until the client has the file.
         for _ in 0..<Int(TestTiming.patience * 50) where !FileManager.default.fileExists(atPath: file.path) { try await Task.sleep(nanoseconds: 20_000_000) }
         try await Task.sleep(nanoseconds: 300_000_000)

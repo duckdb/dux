@@ -202,7 +202,7 @@ private func barsOnScreen(_ turn: AskTurn) -> [String] {
         var query = AskStep(id: "c1", kind: .query, title: "Ran a query", sql: "FROM t")
         query.written = "SELECT * FROM t"
         let other = query.jsonRecord
-        #expect(Set(other.keys) == ["kind", "title", "sql", "written", "outcome", "seen", "isError", "isRepair", "superseded", "tool", "chart"] && other["tool"] is NSNull && other["chart"] is NSNull && other["written"] as? String == "SELECT * FROM t")
+        #expect(Set(other.keys) == ["kind", "title", "sql", "written", "outcome", "seen", "isError", "isRepair", "superseded", "tool", "chart", "map"] && other["tool"] is NSNull && other["chart"] is NSNull && other["map"] is NSNull && other["written"] as? String == "SELECT * FROM t")
         #expect(JSONSerialization.isValidJSONObject([record, other]))
         await window.close()
     }

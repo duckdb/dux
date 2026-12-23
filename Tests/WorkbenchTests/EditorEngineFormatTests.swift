@@ -34,7 +34,7 @@ private func standIn(_ statement: String, _ options: SQLFormatOptions) -> String
 }
 
 @Suite struct EditorEngineFormatting {
-    let formatter = EngineFormatter(syntax: editorSyntax, raw: standIn)
+    let formatter = EngineFormatter(syntax: editorSyntax, raw: { standIn($0, $1) })
     let options = SQLFormatOptions()
 
     private func live(_ marked: String) -> String {
@@ -95,7 +95,7 @@ private func standIn(_ statement: String, _ options: SQLFormatOptions) -> String
         #expect(live("select key, first from t |") == "SELECT key, first\nFROM t |")
         #expect(live("select replace(a, 'x', 'y') from t |") == "SELECT replace(a, 'x', 'y')\nFROM t |")
         // ... and by DuckDB's own word, where it has one.
-        let withRoles = EngineFormatter(syntax: editorSyntax, raw: standIn, roles: { statement in
+        let withRoles = EngineFormatter(syntax: editorSyntax, raw: { standIn($0, $1) }, roles: { statement in
             editorSyntax.tokens(in: statement).map { SemanticToken(role: ["select", "from"].contains((statement as NSString).substring(with: NSRange($0.range)).lowercased()) ? .keyword : .column, range: $0.range) }
         })
         #expect(withRoles.formatLive("select a as b from t ", caret: 21, options: options)?.text == "SELECT a as b\nFROM t ")

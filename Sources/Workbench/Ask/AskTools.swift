@@ -381,6 +381,13 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
                  parameters: [ToolParameter("sql", "One SELECT (or FROM) statement: the rows to draw."),
                               ToolParameter("chart", "A Vega-Lite spec without data: mark, encoding. Left out: the app chooses.",
                                             required: false, schema: AskCharts.schema)]),
+        ToolSpec(name: ToolName.map, summary: "Like run_query, and shows the rows to the person on a map of the world. For where things are: places, routes, areas.",
+                 parameters: [ToolParameter("sql", "One SELECT (or FROM) statement: one row for each place, with a GEOMETRY column or with longitude and latitude as numbers."),
+                              ToolParameter("lon", "The longitude column, when the places are two numbers. Left out: found by its name.", required: false),
+                              ToolParameter("lat", "The latitude column.", required: false),
+                              ToolParameter("geometry", "The GEOMETRY column, when there are several.", required: false),
+                              ToolParameter("label", "A column whose text names each place on the map.", required: false),
+                              ToolParameter("size", "A number column: larger dots for larger values.", required: false)]),
         ToolSpec(name: ToolName.proposeStatement, summary: "Shows the person a statement that changes something (CREATE, INSERT, UPDATE, DELETE, COPY, ATTACH, INSTALL), with a button to run it. You cannot run it yourself.",
                  parameters: [ToolParameter("sql", "One statement."), ToolParameter("reason", "One sentence: what it does.")]),
         ToolSpec(name: ToolName.searchDocumentation, summary: "Searches the DuckDB documentation on this Mac: SQL syntax, functions, file formats, extensions.",
@@ -390,7 +397,15 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
                  parameters: [ToolParameter("path", "The archive's path.")]),
     ]
 
-    public var tools: [ToolSpec] { AskTools.specs.filter { knowledge != nil || ($0.name != ToolName.searchDocumentation && $0.name != ToolName.readDocumentation) } }
+    public var tools: [ToolSpec] {
+        AskTools.specs.filter { spec in
+            if spec.name == ToolName.map { return drawsMaps }
+            return knowledge != nil || (spec.name != ToolName.searchDocumentation && spec.name != ToolName.readDocumentation)
+        }
+    }
+    /// Whether the model is given the `map` tool. The program that shows the answers says so
+    /// (`AskConversationModel.drawsMaps`): one whose window does not draw a map block says no.
+    public var drawsMaps = true
 
     private let instance: Instance?
     let session: Session?
@@ -452,6 +467,8 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
     public var adviceSeconds: TimeInterval = 2
     /// The most seconds the read of a table's first rows may take for the sample values of the schema (`schemaDigest`); a test sets it high.
     public var sampleSeconds: TimeInterval = 2
+    /// The sample values the conversation's earlier questions were told; `nil`: each digest reads its own.
+    public var sampleMemory: AskSampleMemory?
     /// The most rows and characters of a result that the model is shown.
     public var shownRows = 20, shownCharacters = 2_400
     /// A cell as the model reads it. A file's path is never cut (a model that sees half a
@@ -709,13 +726,15 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
             return await onTable(name) { source in await self.query("SUMMARIZE FROM \(source)", columns: ["column_name", "column_type", "min", "max", "approx_unique", "null_percentage"]) }
         // (The model's own statements: a bare SELECT * FROM runs, is shown and is kept FROM-first, AskIdiom.swift. The
         // result says so, `ranArguments`: the model then reads its own call as it ran. The three calls that carry a
-        // statement of the model's: run_query, plot and propose_statement.)
-        case ToolName.runQuery, ToolName.plot, ToolName.proposeStatement:
+        // statement of the model's: run_query, plot, map and propose_statement.)
+        case ToolName.runQuery, ToolName.plot, ToolName.map, ToolName.proposeStatement:
             let written = call.arguments["sql"] ?? "", ran = AskSQL.idiomatic(written, syntax: syntax)
             var result: ToolResult
             switch call.name {
             case ToolName.runQuery: result = await query(ran, callID: call.id)
             case ToolName.plot: result = await plot(ran, chart: call.arguments["chart"], callID: call.id)
+            // (Where no map is drawn the tool is not offered; a call of it all the same is a query.)
+            case ToolName.map: result = drawsMaps ? await map(ran, request: AskMaps.Request(arguments: call.arguments), callID: call.id) : await query(ran, callID: call.id)
             default: result = await propose(ran)
             }
             if ran != written { result.ranArguments = call.arguments.merging(["sql": ran]) { $1 } }
@@ -1052,6 +1071,56 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
         return ToolResult(text: ran.text + "\n" + drawn + AskCharts.line(id: id, scene: scene) + ". The person sees the chart where your answer has {{result:\(id)}}.", resultID: id)
     }
 
+    /// The maps `map` drew, by the result they are of: the conversation shows them where the answer names the result.
+    private var maps: [String: AskMap] = [:]
+    public func map(_ id: String) -> AskMap? { lock.withLock { maps[id] } }
+    /// Why the last map that was asked for in this turn was not drawn, as one sentence; `nil` once one was drawn.
+    public var mapProblem: String? { lock.withLock { noMap } }
+    private var noMap: String?
+
+    /// A statement whose rows are shown on the map of the world. The statement is `run_query`'s in every respect
+    /// (`query`). What the map is drawn from is decided here (`AskMaps.plan`: the columns the call names, else the
+    /// result's GEOMETRY column, else its longitude and latitude) and the shapes are read once, so that what cannot
+    /// be drawn is known now: a column that is not there, numbers that are not degrees. That goes back in one
+    /// sentence with what to do about it. A result that was cut at the row limit is drawn, and the model is told
+    /// that the map shows the first rows only.
+    func map(_ sql: String, request: AskMaps.Request, callID: String) async -> ToolResult {
+        lock.withLock { noMap = nil }
+        let ran = await query(sql, callID: callID)
+        guard !ran.isError else { return ran }
+        guard let id = ran.resultID, let rows = rows(id) else {
+            lock.withLock { noMap = AskMaps.Failure.noRows.sentence }
+            return ToolResult(text: ran.text + "\n" + AskMaps.Failure.noRows.sentence + " " + AskMaps.Failure.noRows.advice, resultID: ran.resultID)
+        }
+        let cut = rows.isCut && !(rows.handle.isComplete && AskCharts.limitsItself(sql, to: policy.rowLimit))
+        do {
+            guard rows.handle.rowCount > 0 else { throw AskMaps.Failure.noRows }
+            let planned = try await AskMaps.plan(for: rows.handle, request: request)
+            let scene = try await AskMaps.scene(of: rows.handle, map: planned, isCut: cut)
+            lock.withLock { maps[id] = planned; noMap = nil }
+            // (Under the rows, on a line of its own: `isMapLine` tells it from them.)
+            let notes = scene.notes.isEmpty ? "" : " " + scene.notes.joined(separator: " ")
+            return ToolResult(text: ran.text + "\nDrawn as " + AskMaps.line(id: id, scene: scene) + "." + notes + " The person sees the map where your answer has {{result:\(id)}}.", resultID: id)
+        } catch {
+            let failure = error as? AskMaps.Failure
+            let sentence = failure?.sentence ?? "No map was drawn: " + error.localizedDescription
+            lock.withLock { noMap = sentence }
+            let columns = " The statement's columns are: " + AskMaps.columnWords(rows.handle.columns) + "."
+            // A call that named the wrong columns is repaired like a chart that does not fit: nothing of it stays.
+            if failure?.isOfTheCall == true {
+                take(id)?.handle.dispose()
+                return ToolResult(text: sentence + columns + " " + (failure?.advice ?? ""), isError: true)
+            }
+            // The statement worked and its rows are a result like any other: only the map is not there.
+            return ToolResult(text: ran.text + "\n" + sentence + columns + " " + (failure?.advice ?? ""), resultID: id)
+        }
+    }
+
+    /// The line `map` puts under a result's rows for the model: what was drawn, or why nothing was. It is not one of the rows (AskResults.Known).
+    static func isMapLine(_ line: String) -> Bool {
+        line.hasPrefix("Drawn as map ") || line.hasPrefix("No map was drawn")
+    }
+
     /// A note the app puts under a result's rows for the model ("Note: ...": what the result shows by itself, a third look at
     /// the same data, files of a pattern that are different tables). It is not one of the rows (AskResults.Known).
     static func isNoteLine(_ line: String) -> Bool { line.hasPrefix("Note: ") }
@@ -1342,16 +1411,25 @@ public final class AskTools: ToolExecutor, @unchecked Sendable {
     }
 
     private func search(_ query: String) async -> ToolResult {
-        guard let knowledge else { return ToolResult(text: "The documentation is not installed.", isError: true) }
+        // (The app's own passages first: what a map is drawn from is not in DuckDB's documentation.)
+        let own = drawsMaps ? AskNotes.search(query) : []
+        guard let knowledge else {
+            if own.isEmpty { return ToolResult(text: "The documentation is not installed.", isError: true) }
+            return ToolResult(text: own.map { "[\($0.id)] \($0.heading): \($0.text)" }.joined(separator: "\n"))
+        }
         // Whole passages (they are at most 1,500 characters): a model that sees half an example invents the other half.
-        let found = await knowledge.search(query, limit: 3, excerptCharacters: 1_600)
+        let found = own + (await knowledge.search(query, limit: 3 - own.count, excerptCharacters: 1_600))
         if found.isEmpty { return ToolResult(text: "Nothing in the documentation matches \"\(query)\". Try other words.") }
         return ToolResult(text: found.map { "[\($0.id)] \($0.heading): \($0.text)" }.joined(separator: "\n"))
     }
 
     private func read(_ id: String) async -> ToolResult {
-        guard let knowledge else { return ToolResult(text: "The documentation is not installed.", isError: true) }
-        guard let passage = await knowledge.read(id.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))) else {
+        let wanted = id.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
+        let own = drawsMaps ? AskNotes.read(wanted) : nil
+        guard knowledge != nil || own != nil else { return ToolResult(text: "The documentation is not installed.", isError: true) }
+        var known: DocPassage?
+        if let knowledge { known = await knowledge.read(wanted) }
+        guard let passage = known ?? own else {
             return ToolResult(text: "There is no passage with the id \(id). Use an id that search_documentation gave.", isError: true)
         }
         return ToolResult(text: "\(passage.heading)\n" + (passage.text.count > 1_800 ? String(passage.text.prefix(1_800)) + "…" : passage.text))

@@ -1,20 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The tests of the part of dux for Windows that looks for updates: a program that runs them and says what
-       failed (scripts\build-windows.ps1 test-updates). No packages and no test framework: .NET alone. It is
-       built from the app's own files (Windows\DUX\Updates, the part without the window) and the feed tool's. -->
+  <!-- The tests of the parts of the window for Windows that need no window: looking for updates, and which icon a
+       surface gets. A program that runs them and says what failed (scripts\build-windows.ps1 test-updates). No
+       packages and no test framework: .NET alone. It is built from the app's own files (Windows\DUX\Updates,
+       the part without the window, and IconChoice.cs) and the feed tool's. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- (For Windows, as the app is: what is tested of it calls the system.) -->
+    <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>Dux.Tests</RootNamespace>
     <AssemblyName>dux-tests</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <!-- (The app is for Windows only; so is what is tested of it.) -->
-    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- (The icon files, for the tests of which picture of one the title bar takes.) -->
+    <Content Include="..\DUX\Assets\*.ico" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\DUX\IconChoice.cs" Link="IconChoice.cs" />
     <Compile Include="..\DUX\Updates\UpdateFeed.cs" Link="UpdateFeed.cs" />
     <Compile Include="..\DUX\Updates\Updater.cs" Link="Updater.cs" />
     <Compile Include="..\UpdateFeed\FeedWriter.cs" Link="FeedWriter.cs" />

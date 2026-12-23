@@ -32,7 +32,7 @@ import Workbench
             return view.subviews.lazy.compactMap { table(in: $0) }.first
         }
         let rows = try #require(table(in: grid.view))
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + TestTiming.patience
         while grid.cache?.isLoaded(row: 0) != true && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
 
         func cell(row: Int = 0, column: Int) throws -> GridCellView {
@@ -68,7 +68,7 @@ import Workbench
 
         // Two open cells share the same row. Closing the taller tree leaves the other one open.
         try click(column: 3)
-        let variantDeadline = ContinuousClock.now + .seconds(10)
+        let variantDeadline = ContinuousClock.now + TestTiming.patience
         while try cell(column: 3).lines.first?.label.plainText != "a", .now < variantDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -106,7 +106,7 @@ import Workbench
         grid.show(slot)
         grid.view.layoutSubtreeIfNeeded()
         func loaded() async throws {
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + TestTiming.patience
             while grid.cache?.isLoaded(row: 0) != true && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
             grid.view.layoutSubtreeIfNeeded()
         }
@@ -158,7 +158,7 @@ import Workbench
         defer { window.orderOut(nil) }
         func show(_ result: ResultHandle) async throws {
             grid.show(ResultSlot(result))
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + TestTiming.patience
             while grid.cache?.isLoaded(row: 0) != true && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
             grid.view.layoutSubtreeIfNeeded()
         }

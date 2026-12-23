@@ -10,6 +10,7 @@ import AssistantLlama
 import ClientIdentity
 import DuckDBEngine
 import Foundation
+import SystemLoad
 import Workbench
 
 extension Core {
@@ -29,7 +30,7 @@ extension Core {
 
     /// What every part of the window follows: the appearance that was chosen.
     func aroundState() -> [String: Any] {
-        ["appearance": Core.outline.app.appearance.rawValue, "confirmClose": Core.outline.app.confirmClose]
+        ["appearance": Core.outline.app.appearance.rawValue, "confirmClose": Core.outline.app.confirmClose, "showsLoad": Core.outline.app.showsLoad]
     }
 
     // MARK: the menu
@@ -43,21 +44,25 @@ extension Core {
         var disabled: [String] = ["duckdb.version"]
         if mode != "sql" {
             disabled += ["query.run", "query.runAll", "query.cancel", "query.livePreview", "query.format", "query.formatAll", "query.selectStatement",
-                         "query.rename", "query.definition", "query.applyFix", "query.renameTab", "query.nextTab", "query.previousTab",
-                         "file.closeTab", "edit.find", "edit.replace", "view.bigger", "view.smaller", "view.defaultSize"]
+                         "query.rename", "query.definition", "query.applyFix", "query.nextTab", "query.previousTab",
+                         "file.closeTab", "edit.find", "edit.replace", "edit.useSelection", "view.bigger", "view.smaller", "view.defaultSize"]
         } else {
             if model.tabs.count < 2 { disabled += ["query.nextTab", "query.previousTab", "file.closeTab"] }
             if model.selectedTab?.isRunning != true { disabled.append("query.cancel") }
         }
-        if mode == "terminal" { disabled += ["file.newTab", "file.attach", "view.sidebar"] }
+        // (Clear is the terminal's, as on the Mac.)
+        if mode == "terminal" { disabled += ["file.newTab", "file.attach", "view.sidebar", "query.renameTab"] } else { disabled.append("view.clear") }
         if model.closedTabs.isEmpty || mode == "terminal" { disabled.append("file.reopenTab") }
         if model.phase != .open { disabled.append("file.attach") }
         disabled += historyDisabled()
         if setup == nil { disabled.append("duckdb.models") }
         var titles: [String: String] = ["duckdb.version": "DuckDB " + (engine.libraryVersion.hasPrefix("v") ? String(engine.libraryVersion.dropFirst()) : engine.libraryVersion), "file.newTab": mode == "ask" ? "New Conversation" : "New Query Tab"]
+        // (As on the Mac: with a conversation in front the command names it.)
+        if mode == "ask" { titles["query.renameTab"] = "Rename Conversation…" }
         if let shown = sidebarState()["shown"] as? Bool { titles["view.sidebar"] = shown ? "Hide Sidebar" : "Show Sidebar" }
+        let recent = filesMenu(disabled: &disabled, titles: &titles)
         explorer.menu(titles: &titles, disabled: &disabled)
-        return ["menus": AppCommands.menu(Core.features), "checked": checked, "disabled": disabled, "titles": titles]
+        return ["menus": AppCommands.menu(Core.features), "checked": checked, "disabled": disabled, "titles": titles, "recent": recent, "clearRecent": "Clear Menu"]
     }
 
     /// A command of the menu that is the core's to do; the window does the others (a dialog, a picker, the editor).
@@ -76,8 +81,13 @@ extension Core {
             guard mode == "sql", count > 1 else { return ["done": false] }
             model.select((model.selectedIndex + (id == "query.nextTab" ? 1 : count - 1)) % count)
         case "query.renameTab":
-            guard let tab = model.selectedTab, let title = command["title"] as? String else { return ["done": false] }
-            model.rename(tab, to: title)
+            guard let title = command["title"] as? String, mode != "terminal" else { return ["done": false] }
+            if mode == "ask" {
+                model.rename(model.ask, to: title)
+            } else {
+                guard let tab = model.selectedTab else { return ["done": false] }
+                model.rename(tab, to: title)
+            }
         case "view.hideQueryLog":
             Core.outline.ask.hidesQueryLog.toggle()
         case "query.livePreview":
@@ -110,10 +120,8 @@ extension Core {
     // MARK: closing
 
     /// The question before the window is closed while DuckDB runs in its terminal; nothing when there is none to ask.
-    private func closeQuestion() -> [String: Any] {
-        guard CloseQuestion.shouldAskBeforeClosing(sessionIsRunning: terminalIsRunning, confirmClose: Core.outline.app.confirmClose) else { return [:] }
-        return ["title": CloseQuestion.closeTitle, "text": CloseQuestion.closeText, "confirm": "Close", "doNotAsk": CloseQuestion.doNotAskAgain]
-    }
+    /// (And the questions that follow it: SessionCore.swift.)
+    private func closeQuestion() -> [String: Any] { nextCloseQuestion() }
 
     // MARK: the commands
 
@@ -167,7 +175,7 @@ extension Core {
         case "about":
             return aboutState()
         case "models":
-            guard let setup else { return ["unavailable": unavailable ?? "This copy of \(Core.appName) has no model to ask: its window is the SQL editor and the terminal."] }
+            guard let setup else { return ["unavailable": unavailable ?? "Ask is not available in this copy of \(Core.appName). The SQL editor and the terminal work without it."] }
             return ModelsOutline.list(setup, platform: Core.platform, message: importProblem)
         case "modelAction":
             guard let setup else { return ["done": false] }
@@ -197,9 +205,7 @@ extension Core {
         case "closeQuestion":
             return closeQuestion()
         case "closeAnswered":
-            let settings = Core.outline.app
-            let wanted = CloseQuestion.confirmCloseSetting(after: (goAhead: flag("goAhead"), doNotAskAgain: flag("doNotAskAgain")), current: settings.confirmClose)
-            if wanted != settings.confirmClose { settings.confirmClose = wanted }
+            closeAnswered(kind: text("kind"), answer: text("answer"), doNotAskAgain: flag("doNotAskAgain"))
             return [:]
         default:
             return nil
@@ -220,6 +226,9 @@ enum Preferences {
         return .standard
     }()
 
+    /// What another window's program wrote is read before this one goes by it, or adds to it.
+    static func fresh() { _ = store.synchronize() }
+
     /// What was set is written to the disk now.
     static func keep() { _ = store.synchronize() }
 }
@@ -239,11 +248,14 @@ enum WindowsHelp {
 
     static func figures(home: String, environment: [String: String], duckdb: String) -> [String: String] {
         let entries = LlamaCatalogue.models.map(\.entry)
+        // The model a computer with the least memory that is offered one gets where it is computed on the processor:
+        // the smallest, which every computer can be told about (what a graphics card takes differs from one to the next).
         let memory = UInt64(ModelChoice.minimumTier.rawValue) << 30
-        let model = ModelChoice.recommended(among: entries, physicalMemory: memory)
-        let small = entries.first { ModelChoice.isBelowMinimum($0) }
+        let hardware = ModelHardware(physicalMemory: memory, cores: ModelChoice.measuredCores, compute: .processor)
+        let model = ModelChoice.recommended(among: entries, on: hardware)
         let archive = AskArchive.Limits()
         let support = LlamaRuntime.supportDirectory(home: home, environment: environment)
+        let load = LoadTuning()
         var values: [String: String] = [
             "app": Core.appName,
             "version": UserAgent.version.map { "version " + $0 } ?? "this build",
@@ -258,6 +270,8 @@ enum WindowsHelp {
             "ask.seconds": String(Int(LlamaAssistant.defaultAgentSeconds)),
             "ask.statement-seconds": String(Int(AskPolicy.timeBudget)),
             "chart.rows": Words.count(AskCharts.maxRows),
+            "map.rows": Words.count(AskMaps.maxRows),
+            "closed.count": String(SessionSnapshot.closedWindowLimit),
             "archive.files": Words.count(archive.files),
             "archive.size": ByteText.size(archive.bytes),
             "preview.rows": Words.count(WorkbenchSettings.defaultPreviewRowLimit),
@@ -265,22 +279,18 @@ enum WindowsHelp {
             "text.default": String(Int(AppSettings.defaultFontSize)),
             "text.smallest": String(Int(AppSettings.fontSizes.lowerBound)),
             "text.largest": String(Int(AppSettings.fontSizes.upperBound)),
+            // The load bars.
+            "load.disk-rate": LoadWords.rate(load.diskReferenceRate),
+            "load.minute": "\(Int((Double(load.historyCapacity) * load.sampleInterval).rounded())) seconds",
+            "load.per-second": Words.count(Int((1 / load.sampleInterval).rounded())),
+            "load.warning": "\(Int((load.warningShare * 100).rounded()))%",
             "folder.support": shown(support, environment: environment),
             "folder.caches": shown(support.appendingPathComponent("Cache", isDirectory: true), environment: environment),
             "duckdb.version": duckdb.hasPrefix("v") ? String(duckdb.dropFirst()) : duckdb,
         ]
-        var larger: [String] = []
-        var offeredBefore = model?.id
-        for tier in MemoryTier.allCases where tier > ModelChoice.minimumTier {
-            guard let offered = ModelChoice.recommended(among: entries, physicalMemory: UInt64(tier.rawValue) << 30), offered.id != offeredBefore else { continue }
-            offeredBefore = offered.id
-            larger.append("\(offered.name) from \(tier.title) (a download of \(ByteText.size(offered.downloadBytes)), about \(ByteText.size(offered.memoryBytes)) of memory)")
-        }
+        // The models larger than that one, by name: the list has them where they can run.
+        let larger = entries.filter { !$0.isImported && $0.memoryBytes > (model?.memoryBytes ?? 0) }.sorted { $0.memoryBytes < $1.memoryBytes }.map(\.name)
         if !larger.isEmpty { values["model.larger"] = larger.count > 2 ? larger.dropLast().joined(separator: ", ") + " and " + larger[larger.count - 1] : larger.joined(separator: " and ") }
-        if let small {
-            values["model.small.name"] = small.name
-            values["model.small.download"] = ByteText.size(small.downloadBytes)
-        }
         return values
     }
 }
@@ -289,6 +299,11 @@ enum WindowsHelp {
 /// app's own, fetched from the address the file gives (a server on this computer). The file is JSON:
 /// `{"address": "http://127.0.0.1:8123/", "memoryGB": 16, "models": [{"id", "name", "publisher", "licence", "summary",
 /// "bytes", "memoryBytes", "tier", "file", "sha256"}]}`. The library, its downloads and their checks are the real ones.
+/// The computer of such a list is one whose graphics processor takes whole models, whatever this one is, so that a
+/// scene shows the same on every machine; `"compute": "processor"` makes it one that computes on the processor,
+/// `"compute": "unknown"` one whose helper for graphics cards has not loaded a model yet, and `"found": {"device": …,
+/// "offloaded": 25, "layers": 33, "memory": bytes, "model": bytes of the model's file}` one whose helper said that when
+/// it last loaded a model (`LlamaAcceleration`; without "device", no card). `"cores"`: the processor's, else this computer's.
 enum ScriptedModels {
     static func library(directory: URL, environment: [String: String]) -> LlamaModelLibrary? {
         guard let path = environment["DUX_MODEL_CATALOGUE"], !path.isEmpty, let data = FileManager.default.contents(atPath: path),
@@ -309,7 +324,17 @@ enum ScriptedModels {
         settings.retryDelay = 0
         settings.progressInterval = 0.1
         let memory = (object["memoryGB"] as? NSNumber).map { UInt64($0.intValue) << 30 } ?? ProcessInfo.processInfo.physicalMemory
-        return LlamaModelLibrary(directory: directory, physicalMemory: memory, catalogue: models, downloadSettings: settings)
+        // ("compute": "processor", or "unknown": the helper for graphics cards has not loaded a model yet; "found":
+        // what that helper said when it last loaded one, as it keeps it; nothing: a graphics processor that takes
+        // every model.)
+        var compute = ModelCompute.sharedGraphics
+        if let found = object["found"], let data = try? JSONSerialization.data(withJSONObject: found), let said = try? JSONDecoder().decode(LlamaAcceleration.self, from: data) {
+            compute = LlamaRuntime.compute(build: .processor, graphics: .chosen, remembered: said)
+        } else if let named = object["compute"] as? String {
+            compute = named == "processor" ? .processor : (named == "unknown" ? .undetermined : .sharedGraphics)
+        }
+        let cores = (object["cores"] as? NSNumber)?.intValue ?? ProcessInfo.processInfo.activeProcessorCount
+        return LlamaModelLibrary(directory: directory, physicalMemory: memory, compute: compute, cores: cores, catalogue: models, downloadSettings: settings)
     }
 }
 #endif

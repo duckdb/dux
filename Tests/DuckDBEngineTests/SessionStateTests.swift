@@ -10,8 +10,10 @@ func commandLineClient() -> URL? {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let bundled = root.appendingPathComponent("build/dux.app/Contents/Helpers/duckdb")
     if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }
-    let versions = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("build/duckdb"), includingPropertiesForKeys: nil)) ?? []
-    return versions.map { $0.appendingPathComponent("duckdb") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    // By path: the folder may be a link to where the client was fetched, and a listing by URL does not follow one.
+    let directory = root.appendingPathComponent("build/duckdb")
+    let versions = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    return versions.sorted().map { directory.appendingPathComponent($0).appendingPathComponent("duckdb") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
 }
 
 /// Runs the client in `directory` with a home of its own there; what it wrote to standard output.
@@ -27,7 +29,7 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
     process.standardOutput = out; process.standardError = err; process.standardInput = FileHandle.nullDevice
     try process.run()
     let output = out.fileHandleForReading.readDataToEndOfFile(), errors = err.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    process.waitForExit()
     return (String(decoding: output, as: UTF8.self), String(decoding: errors, as: UTF8.self))
 }
 
@@ -389,7 +391,9 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
 
     @Test func theMockFollows() async throws {
         let engine = MockEngine()
-        engine.latency = 0.15
+        // The restore is held until the preview has been asked for: however slow this machine is, it is under way then.
+        let (held, release) = AsyncStream<Void>.makeStream()
+        engine.restoreHold = { for await _ in held { break } }
         let instance = try await engine.open(.memory, options: InstanceOptions())
         let session = try instance.newSession()
         #expect(session.currentDatabase == "memory")
@@ -398,8 +402,10 @@ func runClient(_ client: URL, in directory: URL, arguments: [String]) throws -> 
                                  currentDatabase: "sales", currentSchema: "main", variables: [.init(name: "v", type: "INTEGER", text: "1")])
         let task = Task { await instance.restore(state, remote: .ask) }
         while !instance.isRestoring { try await Task.sleep(nanoseconds: 2_000_000) }
-        guard case .notPreviewable(.restoringAttachments) = await session.preview("SELECT * FROM customers", policy: .patient) else { Issue.record("the mock previewed during a restore"); return }
+        let previewed = await session.preview("SELECT * FROM customers", policy: .patient)
+        release.yield()
         let report = await task.value
+        guard case .notPreviewable(.restoringAttachments) = previewed else { Issue.record("the mock previewed during a restore"); return }
         #expect(report.items.map(\.outcome) == [.restored, .failed("The file /data/missing.duckdb is not there any more."), .needsConsent])
         #expect(await session.restore(state).failed.isEmpty)
         #expect(session.currentDatabase == "sales")

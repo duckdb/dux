@@ -1,0 +1,31 @@
+# The window's icons follow the surfaces they are on, each its own setting of Windows, and change with it while
+# the window is open: the taskbar's button follows "Windows mode", the title bar follows the window ("app mode").
+# On a light surface the dark disc (`light`), on a dark one the yellow disc (`dark`). The pictures are of the
+# whole screen, with the taskbar in them: the taskbar takes a moment to draw its button anew.
+size 800 540
+mode SQL
+theme light
+icon taskbar light
+icon titlebar light
+sleep 1500
+screen icons-light
+# Windows dark, apps light: only the taskbar's icon changes.
+theme dark windows
+icon taskbar dark
+icon titlebar light
+sleep 1500
+screen icons-windows-dark-apps-light
+theme dark apps
+icon taskbar dark
+icon titlebar dark
+sleep 1500
+screen icons-dark
+# Windows light, apps dark.
+theme light windows
+icon taskbar light
+icon titlebar dark
+sleep 1500
+screen icons-windows-light-apps-dark
+theme light
+icon taskbar light
+icon titlebar light

@@ -39,7 +39,7 @@ wait Models.Primary.slow 10 ^Download$
 gone Models.Bar.slow
 # One that arrives at once is checked and then in use (no other was chosen).
 clickat Models.Primary.quick
-wait Models.Status.quick 20 ^In use$
+wait Models.Status.quick 20 ^In use · will run on\b
 wait Models.Secondary.quick 5 ^Delete$
 # One that breaks off half way says so, keeps what arrived, and goes on from there.
 clickat Models.Primary.breaks
@@ -58,7 +58,7 @@ wait Models.Status.damaged 20 ^The downloaded file was damaged and has been remo
 wait Models.Primary.damaged 5 ^Try Again$
 # Use: the other model answers from now on.
 clickat Models.Primary.breaks
-wait Models.Status.breaks 10 ^In use$
+wait Models.Status.breaks 10 ^In use · will run on\b
 wait Models.Status.quick 10 ^Ready$
 # Delete removes a model's file.
 clickat Models.Secondary.quick

@@ -94,6 +94,14 @@ import Testing
         #expect(described["notice"] == nil && described["name"] as? String == "Column Explorer" && described["reading"] as? String == "Reading the columns")
     }
 
+    /// The explorer of an answer's result opens at its button: as high as its cards, to a limit.
+    @Test func theExplorerOfAnAnswersResultIsAsHighAsItsCardsToALimit() {
+        #expect(ExplorerOutline.popoverWidth == 290)
+        #expect(ExplorerOutline.popoverHeight(columns: 1) == 230 && ExplorerOutline.popoverHeight(columns: 2) == 350)
+        #expect(ExplorerOutline.popoverHeight(columns: 3) == 460 && ExplorerOutline.popoverHeight(columns: 200) == 460 && ExplorerOutline.popoverHeight(columns: 0) == 110)
+        #expect(ExplorerOutline.answerButton == "Columns" && ExplorerOutline.answerTip == "Show the Column Explorer of this result")
+    }
+
     @Test func itIsBesideAResultWhenItIsWantedThereIsRoomAndThereAreRows() {
         func shown(wanted: Bool = true, width: Double = 900, waiting: Bool = false, was: Bool = false, result: Bool = true) -> Bool {
             ExplorerOutline.isShown(wanted: wanted, areaWidth: width, isWaitingForResult: waiting, wasShown: was, hasResultToExplain: result)

@@ -1,0 +1,60 @@
+# A crash loses nothing that was typed. A question is asked and answered, a query is typed and not run, and the
+# app's program is ended at once (as a crash or the Task Manager ends it: nothing is asked, nothing is written
+# on the way out). Started again, the window is back on its database with the conversation and the text.
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type What is the revenue per city?
+key Enter
+wait Ask.Caption.r2 60 ^4 rows
+gone Ask.Stop
+mode SQL
+clickat Sql.Editor
+focused Sql.Editor
+type SELECT city, sum(amount) FROM orders GROUP BY ALL; -- typed, never run
+sleep 2500
+kill
+launch
+attach 30
+wait Window.Title 10 ^shop$
+wait Sql.Editor 20 ^SELECT city, sum\(amount\)\s+FROM orders\s+GROUP BY ALL; -- typed, never run$
+shot kept-kill-sql-light
+clickat Sql.Editor
+key Ctrl+Enter
+wait Sql.Status 20 ^Run · 4 rows
+mode Ask
+wait Ask.Question.1 20 revenue per city
+shot kept-kill-ask-light
+theme dark
+shot kept-kill-ask-dark
+theme light
+# Once more, ended while the text is still being typed: what was typed up to a moment before is there.
+mode SQL
+clickat Sql.Editor
+key Ctrl+T
+type SELECT 'typed just before the end';
+sleep 1800
+kill
+launch
+attach 30
+wait Sql.Tabs 10 Query 2
+wait Sql.Editor 20 ^SELECT 'typed just before the end';$
+# What was attached to the window is attached again when it comes back (Settings > Data > Reattach databases
+# from the last session).
+clickat Sql.Editor
+key Ctrl+T
+type ATTACH '{data}/extra.duckdb' AS extra;
+key Ctrl+Enter
+wait Sql.Status 20 ^Run
+key Ctrl+T
+type CREATE TABLE extra.kept AS SELECT 1 AS one;
+key Ctrl+Enter
+wait Sidebar.Item.extra.main.kept 20 Table kept
+sleep 2500
+kill
+launch
+attach 30
+wait Window.Title 10 ^shop$
+wait Sidebar.Item.extra.main.kept 30 Table kept
+wait Sidebar.Item.shop.main.orders 10 Table orders

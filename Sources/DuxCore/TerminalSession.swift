@@ -2,6 +2,7 @@
 // the terminal emulation the Mac app uses as well (SwiftTerm's engine, without its views). The window asks
 // for the screen as lines of runs of text with their colours, and sends what is typed.
 #if os(Windows)
+import AppBasics
 import Foundation
 import SwiftTerm
 import WinSDK
@@ -66,6 +67,28 @@ final class TerminalSession: TerminalDelegate {
     func type(_ text: String) {
         // (Enter and Backspace as terminals send them.)
         console?.write(Array(text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r").replacingOccurrences(of: "\u{8}", with: "\u{7f}").utf8))
+    }
+
+    /// The program reads its keys itself (it is at a line editor's prompt); `nil`: not known, or no program runs.
+    var readsKeysItself: Bool? { isRunning ? console?.readsKeysItself : nil }
+
+    /// View > Clear, by the rule the Mac's terminal follows (`TerminalClear`). At its prompt the client is typed
+    /// Ctrl-L: it empties the screen and draws its prompt again. While a statement runs it reads no key, so the
+    /// screen is emptied without it, and what the statement prints afterwards stays. Here the screen is the
+    /// pseudo-console's first and the window's after it, so it is the console's screen that is emptied; the
+    /// window's only when no program is left to print on it.
+    func clear() {
+        let running = isRunning
+        // (When the console cannot be asked, the program is taken to be at its prompt, where it mostly is.)
+        let way = TerminalClear.way(isRunning: running, readsKeysItself: readsKeysItself ?? true)
+        switch way {
+        case .byTheProgram:
+            terminal.feed(text: way.fed)
+            console?.write(way.typed)
+        case .byTheWindow:
+            if running, console?.emptyScreen() == true { terminal.feed(text: TerminalClear.forgetsLinesAbove) } else { terminal.feed(text: way.fed) }
+        }
+        onChange?()
     }
 
     /// A key that is no character: "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "delete", "f1"…"f12".

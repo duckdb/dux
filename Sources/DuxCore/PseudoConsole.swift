@@ -9,6 +9,7 @@ final class PseudoConsole: @unchecked Sendable {
     private var input: HANDLE?
     private var output: HANDLE?
     private var process: HANDLE?
+    private var processId: DWORD = 0
     private let lock = NSLock()
     private var closed = false
     private var arrived: [UInt8] = []
@@ -77,10 +78,14 @@ final class PseudoConsole: @unchecked Sendable {
         }
         CloseHandle(information.hThread)
         process = information.hProcess
+        processId = information.dwProcessId
         input = inWrite
         output = outRead
-        let reading = outRead, waiting = information.hProcess
+        // (A handle names an object of the system's and points at no memory: the threads get the number, which
+        // may go from one thread to another.)
+        let readingNumber = UInt(bitPattern: outRead), waitingNumber = UInt(bitPattern: information.hProcess)
         Thread.detachNewThread { [weak self] in
+            let reading = HANDLE(bitPattern: readingNumber)
             var buffer = [UInt8](repeating: 0, count: 16384)
             while true {
                 var count: DWORD = 0
@@ -91,6 +96,7 @@ final class PseudoConsole: @unchecked Sendable {
             }
         }
         Thread.detachNewThread { [weak self] in
+            let waiting = HANDLE(bitPattern: waitingNumber)
             WaitForSingleObject(waiting, 0xFFFF_FFFF)
             var code: DWORD = 0
             GetExitCodeProcess(waiting, &code)
@@ -109,6 +115,63 @@ final class PseudoConsole: @unchecked Sendable {
         guard let input, !bytes.isEmpty else { return }
         var written: DWORD = 0
         _ = bytes.withUnsafeBufferPointer { WriteFile(input, $0.baseAddress, DWORD($0.count), &written, nil) }
+    }
+
+    // MARK: the console, asked from inside
+
+    /// Does something with the program's console as one of the programs on it: its input and its screen. A
+    /// pseudo-console's owner has two pipes and nothing else, so for the moment of the question this process
+    /// joins the console the program is on, and leaves it again. `nil`: the program has ended, or the console
+    /// could not be joined. (While it is joined, a Ctrl+C typed on that console is not this process's to die of;
+    /// and what the system then takes for this process's standard handles is put back.)
+    private func inConsole<T>(_ body: (_ input: HANDLE, _ screen: HANDLE) -> T?) -> T? {
+        guard isRunning, processId != 0 else { return nil }
+        let standard: [DWORD] = [DWORD(bitPattern: -10), DWORD(bitPattern: -11), DWORD(bitPattern: -12)]
+        let kept = standard.map { GetStdHandle($0) }
+        SetConsoleCtrlHandler(nil, true)
+        defer { SetConsoleCtrlHandler(nil, false) }
+        guard AttachConsole(processId) else { return nil }
+        defer {
+            FreeConsole()
+            for (which, handle) in zip(standard, kept) { SetStdHandle(which, handle) }
+        }
+        let invalid = HANDLE(bitPattern: -1)
+        func open(_ name: String) -> HANDLE? {
+            let handle = name.wide.withUnsafeBufferPointer { CreateFileW($0.baseAddress, 0xC000_0000 /* read and write */, 3 /* shared */, nil, 3 /* OPEN_EXISTING */, 0, nil) }
+            return handle == invalid ? nil : handle
+        }
+        guard let input = open("CONIN$") else { return nil }
+        defer { CloseHandle(input) }
+        guard let screen = open("CONOUT$") else { return nil }
+        defer { CloseHandle(screen) }
+        return body(input, screen)
+    }
+
+    /// The program reads its keys one by one (a line editor at its prompt), not lines that the console collects
+    /// for it: what the console's input is set to at this moment, as the Mac asks its terminal. DuckDB's client
+    /// sets the console so while it waits at its prompt and gives it back while a statement runs. `nil`: not known.
+    var readsKeysItself: Bool? {
+        inConsole { input, _ -> Bool? in
+            var mode: DWORD = 0
+            guard GetConsoleMode(input, &mode) else { return nil }
+            return mode & 0x0002 /* ENABLE_LINE_INPUT */ == 0
+        }
+    }
+
+    /// Empties the console's own screen and puts its cursor at the beginning, as `cls` does; the pseudo-console
+    /// then says so through its pipe, like everything that changes on it. (Emptied only in the window, the
+    /// console's screen would still have the lines, and would draw them again when it is next resized.)
+    func emptyScreen() -> Bool {
+        inConsole { _, screen -> Bool? in
+            var information = CONSOLE_SCREEN_BUFFER_INFO()
+            guard GetConsoleScreenBufferInfo(screen, &information) else { return false }
+            let cells = DWORD(Int(information.dwSize.X) * Int(information.dwSize.Y))
+            let home = COORD(X: 0, Y: 0)
+            var done: DWORD = 0
+            guard FillConsoleOutputCharacterW(screen, WCHAR(0x20), cells, home, &done),
+                  FillConsoleOutputAttribute(screen, information.wAttributes, cells, home, &done) else { return false }
+            return SetConsoleCursorPosition(screen, home)
+        } ?? false
     }
 
     func resize(columns: Int, rows: Int) {

@@ -66,6 +66,75 @@ private struct Folders {
         for entry in entries { #expect(entry.memoryBytes > entry.downloadBytes && entry.licence == "Apache 2.0" && !entry.summary.isEmpty, "\(entry.id)") }
     }
 
+    /// Which model is offered, by what the helper computes on. Memory alone says how large a model can be; how
+    /// long an answer takes is the processor's or the graphics processor's doing, and the offer goes by that.
+    @Test func theOfferGoesByHowFastAModelWillAnswer() {
+        let entries = LlamaCatalogue.models.map(\.entry)
+        let gigabyte: UInt64 = 1 << 30
+        func graphics(_ memory: UInt64?, _ layers: ModelCompute.Layers = .all) -> ModelCompute { .graphics(.init(name: "A graphics card", memory: memory.map { $0 * gigabyte }, layers: layers)) }
+        struct Case { var name: String; var memory: UInt64; var cores: Int; var compute: ModelCompute; var offered: String?; var slow: [String] }
+        let cases = [
+            // A Mac with Apple silicon: as it always was, and nothing is slow.
+            Case(name: "Mac, 16 GB", memory: 16, cores: 10, compute: .sharedGraphics, offered: "qwen3.5-9b", slow: []),
+            Case(name: "Mac, 36 GB", memory: 36, cores: 14, compute: .sharedGraphics, offered: "qwen3.5-27b", slow: []),
+            Case(name: "Mac, 64 GB", memory: 64, cores: 16, compute: .sharedGraphics, offered: "qwen3.5-35b-a3b", slow: []),
+            // The processor only: the smallest model, however much memory there is; every other one that can run is slow.
+            Case(name: "processor, 16 GB", memory: 16, cores: 8, compute: .processor, offered: "qwen3.5-4b", slow: ["qwen3.5-9b"]),
+            Case(name: "processor, 64 GB, 12 cores", memory: 64, cores: 12, compute: .processor, offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"]),
+            // Fewer cores than the speed was measured with: the smallest is still the offer, and is slow as well.
+            Case(name: "processor, 16 GB, 4 cores", memory: 16, cores: 4, compute: .processor, offered: "qwen3.5-4b", slow: ["qwen3.5-9b", "qwen3.5-4b"]),
+            // Memory stays the bound: below 16 GB nothing is offered, as before.
+            Case(name: "processor, 8 GB", memory: 8, cores: 8, compute: .processor, offered: nil, slow: []),
+            Case(name: "Mac, 8 GB", memory: 8, cores: 8, compute: .sharedGraphics, offered: nil, slow: []),
+            // A graphics processor that was given no layer is the processor.
+            Case(name: "no layers on the card", memory: 64, cores: 12, compute: graphics(24, .none), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"]),
+            // A card with memory of its own: only what it can take whole. 6 GB take the 4B, 12 GB the 9B, 24 GB the 27B.
+            Case(name: "card with 6 GB, 32 GB", memory: 32, cores: 8, compute: graphics(6), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"]),
+            Case(name: "card with 12 GB, 32 GB", memory: 32, cores: 8, compute: graphics(12), offered: "qwen3.5-9b", slow: ["qwen3.5-35b-a3b", "qwen3.5-27b"]),
+            Case(name: "card with 24 GB, 64 GB", memory: 64, cores: 16, compute: graphics(24), offered: "qwen3.5-27b", slow: ["qwen3.5-35b-a3b"]),
+            // The card's memory does not lift the bound of the computer's: 16 GB are offered the 9B at most.
+            Case(name: "card with 24 GB, 16 GB", memory: 16, cores: 8, compute: graphics(24), offered: "qwen3.5-9b", slow: []),
+            // A card that takes a part of a model only, its memory unknown: as the processor, and said to be partly on it.
+            Case(name: "some layers on a card", memory: 32, cores: 8, compute: graphics(nil, .some), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b", "qwen3.5-4b"]),
+        ]
+        for one in cases {
+            let hardware = ModelHardware(physicalMemory: one.memory * gigabyte, cores: one.cores, compute: one.compute)
+            #expect(ModelChoice.recommended(among: entries, on: hardware)?.id == one.offered, "\(one.name)")
+            #expect(entries.filter { ModelChoice.slowness(of: $0, among: entries, on: hardware) != nil }.map(\.id) == one.slow, "\(one.name)")
+            // Whatever is offered can run in the computer's memory.
+            if let offered = ModelChoice.recommended(among: entries, on: hardware) { #expect(ModelChoice.fits(offered, physicalMemory: hardware.physicalMemory), "\(one.name)") }
+        }
+        let card = ModelHardware(physicalMemory: 32 * gigabyte, cores: 8, compute: graphics(6))
+        #expect(ModelChoice.slowness(of: entries[2], among: entries, on: card) == .partly)
+        #expect(ModelChoice.slowness(of: entries[2], among: entries, on: ModelHardware(physicalMemory: 32 * gigabyte, cores: 8, compute: .processor)) == .processor)
+        // A model the person brought: nothing is known of it, so nothing is said, and it is never the offer.
+        let own = ModelEntry(id: "own", name: "Own", publisher: "", licence: "", downloadBytes: 1 << 30, memoryBytes: 2 << 30, recommendedTier: .gb8, contextTokens: 8_192, isImported: true)
+        let processor = ModelHardware(physicalMemory: 64 * gigabyte, cores: 12, compute: .processor)
+        #expect(ModelChoice.slowness(of: own, among: entries + [own], on: processor) == nil && ModelChoice.recommended(among: entries + [own], on: processor)?.id == "qwen3.5-4b")
+        // What a helper says of its layers.
+        #expect(ModelCompute.Layers(onGraphics: 0, of: 33) == .none && ModelCompute.Layers(onGraphics: 12, of: 33) == .some && ModelCompute.Layers(onGraphics: 33, of: 33) == .all)
+        #expect(ModelCompute.processor.isProcessorOnly && graphics(8, .none).isProcessorOnly && !graphics(8, .some).isProcessorOnly && !ModelCompute.sharedGraphics.isProcessorOnly)
+    }
+
+    /// What the helper of this build computes on, until a running helper says it itself.
+    @Test func theBuildSaysWhatItsHelperComputesOn() {
+        func layers(_ value: String?) -> ModelCompute.Layers? {
+            guard case .graphics(let graphics) = LlamaRuntime.compute(environment: value.map { ["DUCKDB_APP_GPU_LAYERS": $0] } ?? [:]) else { return nil }
+            return graphics.layers
+        }
+        // No layer for the graphics processor is the processor, on every system.
+        #expect(LlamaRuntime.compute(environment: ["DUCKDB_APP_GPU_LAYERS": "0"]) == .processor)
+        #if os(macOS) && arch(arm64)
+        // Apple silicon: the whole model, in the memory the computer has.
+        guard case .graphics(let graphics) = LlamaRuntime.compute(environment: [:]) else { Issue.record("this Mac has no graphics processor"); return }
+        #expect(graphics.layers == .all && graphics.memory == nil && graphics.name?.isEmpty == false)
+        #expect(layers("12") == .some && layers("99") == .all)
+        #elseif !canImport(Metal)
+        #expect(LlamaRuntime.compute(environment: [:]) == .processor)
+        #expect(layers("12") == .some && layers("99") == .all)
+        #endif
+    }
+
     /// Which model the start page offers, by the memory of the Mac: the 9B from 16 GB, as it always was; the 27B from
     /// 32 GB; the 35B-A3B from 48 GB; nothing below 16 GB.
     @Test func eachMemorySizeIsOfferedItsModel() {
@@ -75,7 +144,7 @@ private struct Folders {
         for (gigabytes, id) in offered {
             // (A Mac reports a little less than it is sold as.)
             for memory in [gigabytes << 30, (gigabytes << 30) - 200_000_000] {
-                #expect(ModelChoice.recommended(among: entries, physicalMemory: memory)?.id == id, "\(gigabytes) GB")
+                #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: memory))?.id == id, "\(gigabytes) GB")
             }
         }
         // What is offered leaves the system its share: at most two thirds of the memory of the smallest Mac it is offered on.
@@ -256,6 +325,192 @@ private struct Folders {
         return setup
     }
 
+    /// A computer whose helper computes on the processor: the smallest model is the offer and says what it is, the
+    /// larger ones say that they will be slow, and nothing else about them changes (they can be downloaded and used).
+    @Test func whereTheProcessorComputesTheSmallestModelIsOfferedAndTheLargerOnesSaySo() async throws {
+        let folders = try Folders()
+        defer { folders.remove() }
+        let setup = await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: 64 << 30, compute: .processor, cores: 12), settings())
+        #expect(setup.rows.map(\.id) == ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b", "qwen3.5-4b"] && setup.offer?.id == "qwen3.5-4b" && setup.smallMacNote == nil)
+        for row in setup.rows.dropLast() {
+            #expect(row.slow == .processor && !row.isRecommended && row.fits && row.status == "Will be slow on this computer", "\(row.id)")
+            #expect(row.summary == "Answers better than a smaller model, but slowly: dux computes models on the processor of this Mac, not on a graphics processor.", "\(row.id)")
+            #expect(row.controls().primary?.isEnabled == true && !row.controls().isProblem, "\(row.id)")
+        }
+        let small = try #require(setup.rows.last)
+        #expect(small.isRecommended && small.slow == nil && small.status.isEmpty)
+        #expect(small.summary == "The quickest model on this Mac. It gets queries wrong more often than the larger ones.")
+        // In the words of the window for Windows.
+        #expect(AppPlatform.windows([]).here(setup.rows[0].status) == "Will be slow on this computer" && AppPlatform.windows([]).here(small.summary).hasPrefix("The quickest model on this computer."))
+        // The same computer with a graphics processor that takes whole models: the catalogue's words, as they were.
+        let fast = await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: 64 << 30, compute: .sharedGraphics, cores: 12), settings())
+        #expect(fast.offer?.id == "qwen3.5-35b-a3b" && fast.rows.allSatisfy { $0.slow == nil && $0.summary == $0.entry.summary })
+        #expect(fast.rows.last?.status == "Below the recommended minimum: expect wrong answers" && fast.rows.dropLast().allSatisfy(\.status.isEmpty))
+        // With little memory nothing is offered there either, and the model that does not fit says that, not that it is slow.
+        let little = await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: 8 << 30, compute: .processor, cores: 8), settings())
+        #expect(little.offer == nil && little.smallMacNote != nil && little.rows.first?.status == "Needs more memory than this Mac has")
+    }
+
+    /// Where a helper finds out what it computes on when it loads a model (Windows), the advice goes by what it
+    /// found: the card with the memory it said it had, and how much of the loaded model went on it. A fact about
+    /// the model that was loaded, a bound for the others, and beyond that the card's memory against what a model
+    /// needs. Nothing is claimed that was not found: before the first loading, and of a card whose memory is not known.
+    @Test func theAdviceGoesByWhatTheHelperFoundOnAGraphicsCard() throws {
+        let entries = LlamaCatalogue.models.map(\.entry)
+        let small = try #require(entries.first { $0.id == "qwen3.5-4b" }), nine = try #require(entries.first { $0.id == "qwen3.5-9b" })
+        let gigabyte: UInt64 = 1 << 30
+        let features = "system_info: n_threads = 8 | CPU : SSE3 = 1 | AVX2 = 1 |"
+        /// What the helper for graphics cards says after loading a model on a card that has so much free.
+        func found(_ free: Int?, _ some: Int, of all: Int = 33, model: ModelEntry? = nil) -> LlamaAcceleration {
+            var found = LlamaAcceleration.read(["x: using device Vulkan0 (A Card) (unknown id) - " + (free.map { "\($0) MiB free" } ?? "unknown"), "load_tensors: offloaded \(some)/\(all) layers to GPU", features], forGraphics: true)
+            found.model = (model ?? small).downloadBytes
+            return found
+        }
+        func compute(_ remembered: LlamaAcceleration?) -> ModelCompute { LlamaRuntime.compute(build: .processor, graphics: .chosen, remembered: remembered) }
+        struct Case { var name: String; var memory: UInt64 = 32; var cores = 8; var compute: ModelCompute; var offered: String; var slow: [String: ModelChoice.Slow] }
+        let none = LlamaAcceleration.read(["ggml_vulkan: No devices found.", features], forGraphics: true)
+        let larger: [String: ModelChoice.Slow] = ["qwen3.5-35b-a3b": .partly, "qwen3.5-27b": .partly, "qwen3.5-9b": .partly]
+        let cases = [
+            // No card: the helper said so. The processor's advice, as a fact.
+            Case(name: "no card", compute: compute(none), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b": .processor, "qwen3.5-27b": .processor, "qwen3.5-9b": .processor]),
+            // Never loaded: the processor's advice, and of the larger ones that it is not known.
+            Case(name: "never loaded", compute: compute(nil), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b": .unknown, "qwen3.5-27b": .unknown, "qwen3.5-9b": .unknown]),
+            Case(name: "never loaded, 4 cores", cores: 4, compute: compute(nil), offered: "qwen3.5-4b", slow: ["qwen3.5-9b": .unknown, "qwen3.5-4b": .unknown].merging(["qwen3.5-35b-a3b": .unknown, "qwen3.5-27b": .unknown]) { a, _ in a }),
+            // 6 GB (a laptop's card), the smallest model whole on it: it is the offer, and no larger one fits the card.
+            Case(name: "6 GB", compute: compute(found(5_862, 33)), offered: "qwen3.5-4b", slow: larger),
+            // The same card took only a part of the smallest: still the offer and no slower than the processor alone
+            // (with the cores the speed was measured on); with fewer cores it is said to be partly on the card.
+            Case(name: "6 GB, 25 of 33", compute: compute(found(5_862, 25)), offered: "qwen3.5-4b", slow: larger),
+            Case(name: "6 GB, 25 of 33, 4 cores", cores: 4, compute: compute(found(5_862, 25)), offered: "qwen3.5-4b", slow: larger.merging(["qwen3.5-4b": .partly]) { a, _ in a }),
+            // 12 GB: the 9B fits whole, by the card's memory (it was the 4B that was loaded).
+            Case(name: "12 GB", compute: compute(found(11_962, 33)), offered: "qwen3.5-9b", slow: ["qwen3.5-35b-a3b": .partly, "qwen3.5-27b": .partly]),
+            // … and when it was the 9B that was loaded and only a part of it went on the card, that is what holds.
+            Case(name: "12 GB, the 9B partly", compute: compute(found(11_962, 30, of: 41, model: nine)), offered: "qwen3.5-4b", slow: larger),
+            // 24 GB: the 27B.
+            Case(name: "24 GB", memory: 64, cores: 16, compute: compute(found(23_028, 33)), offered: "qwen3.5-27b", slow: ["qwen3.5-35b-a3b": .partly]),
+            // The computer's memory stays the bound.
+            Case(name: "24 GB, 16 GB of memory", memory: 16, compute: compute(found(23_028, 33)), offered: "qwen3.5-9b", slow: [:]),
+            // A card that did not say its memory: the loaded model is known, the larger ones are not.
+            Case(name: "memory not said", compute: compute(found(nil, 33)), offered: "qwen3.5-4b", slow: ["qwen3.5-35b-a3b": .unknown, "qwen3.5-27b": .unknown, "qwen3.5-9b": .unknown]),
+            Case(name: "memory not said, partly", compute: compute(found(nil, 25)), offered: "qwen3.5-4b", slow: larger),
+            // What an earlier version kept (no memory, no model): a card is in use, and nothing more is known.
+            Case(name: "kept by an earlier version", compute: compute(LlamaAcceleration(device: "A Card", offloaded: 33, layers: 33)), offered: "qwen3.5-4b",
+                 slow: ["qwen3.5-35b-a3b": .unknown, "qwen3.5-27b": .unknown, "qwen3.5-9b": .unknown]),
+        ]
+        for one in cases {
+            let hardware = ModelHardware(physicalMemory: one.memory * gigabyte, cores: one.cores, compute: one.compute)
+            #expect(ModelChoice.recommended(among: entries, on: hardware)?.id == one.offered, "\(one.name)")
+            var slow: [String: ModelChoice.Slow] = [:]
+            for entry in entries { slow[entry.id] = ModelChoice.slowness(of: entry, among: entries, on: hardware) }
+            #expect(slow == one.slow, "\(one.name)")
+        }
+        // What is read and what it becomes.
+        #expect(found(5_862, 25).memory == 5_862 << 20 && found(nil, 25).memory == nil && none.memory == nil)
+        #expect(compute(found(5_862, 25)) == .graphics(.init(name: "A Card", memory: 5_862 << 20, seen: .init(fileBytes: small.downloadBytes, layers: .some))))
+        #expect(compute(none) == .processor && compute(nil) == .undetermined && ModelCompute.undetermined.isProcessorOnly)
+        #expect(ModelCompute.undetermined.expected == "will run on a graphics card if one can be used, otherwise on the processor")
+        // Only the helper for graphics cards that will be started is asked; no layers for a card is the processor.
+        #expect(LlamaRuntime.compute(build: .processor, graphics: .none, remembered: found(11_962, 33)) == .processor)
+        #expect(LlamaRuntime.compute(build: .sharedGraphics) == .sharedGraphics && LlamaRuntime.compute(build: .processor, graphics: .cannotStart) == .processor)
+        #expect(LlamaRuntime.compute(build: .sharedGraphics, layers: 0, graphics: .chosen, remembered: found(11_962, 33)) == .processor)
+
+        // The card's memory is what was free when the helper chose it: the most it ever said is kept.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("runs-on-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        found(5_862, 33).remember(in: folder, helper: "helper")
+        found(3_100, 20).remember(in: folder, helper: "helper")
+        let kept = try #require(LlamaAcceleration.remembered(in: folder, helper: "helper"))
+        #expect(kept.memory == 5_862 << 20 && kept.offloaded == 20 && kept.model == small.downloadBytes)
+        none.remember(in: folder, helper: "helper")
+        #expect(LlamaAcceleration.remembered(in: folder, helper: "helper")?.compute == .processor)
+    }
+
+    /// The rows of the list say it in words, and say something else as soon as the helper has found out: a
+    /// first loading that shows a card, and a later one that shows none.
+    @Test func theListSaysWhatIsKnownOfAGraphicsCardAndFollowsWhatTheHelperFinds() async throws {
+        let folders = try Folders()
+        defer { folders.remove() }
+        let library = LlamaModelLibrary(directory: folders.own, physicalMemory: 32 << 30, compute: .undetermined, cores: 8)
+        let setup = ModelSetupModel(library: library, settings: settings())
+        var changes = 0
+        setup.onChange = { changes += 1 }
+        setup.start()
+        func settled(_ what: String, _ condition: @escaping @MainActor () -> Bool) async throws {
+            for _ in 0..<400 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+            #expect(condition(), "\(what)")
+        }
+        try await settled("the list") { setup.isLoaded }
+        func row(_ id: String) throws -> ModelSetupModel.Row { try #require(setup.rows.first { $0.id == id }) }
+        let windows = AppPlatform.windows([])
+        // Before any loading: the processor's advice, and no claim that there is no graphics card.
+        let first = try row("qwen3.5-4b")
+        #expect(setup.offer?.id == "qwen3.5-4b" && first.slow == nil)
+        for id in ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"] {
+            #expect(try row(id).status == "May be slow on this computer", "\(id)")
+            #expect(try row(id).summary == "Answers better than a smaller model, but slowly unless a graphics card can take all of it. dux finds that out when it loads a model.", "\(id)")
+        }
+        #expect(windows.here(try row("qwen3.5-4b").summary) == "The quickest model on this computer. It gets queries wrong more often than the larger ones.")
+
+        // The first loading shows a card with 12 GB that took the whole of the smallest model: the list changes.
+        let small = first.entry
+        let before = changes
+        library.learn(compute: LlamaAcceleration(device: "A Card", offloaded: 33, layers: 33, memory: 11_962 << 20, model: small.downloadBytes).compute)
+        try await settled("the 9B to be the offer") { setup.offer?.id == "qwen3.5-9b" }
+        let nine = try row("qwen3.5-9b")
+        #expect(changes > before && nine.slow == nil && nine.summary == nine.entry.summary)
+        for id in ["qwen3.5-35b-a3b", "qwen3.5-27b"] {
+            #expect(try row(id).status == "Will be slow on this computer", "\(id)")
+            #expect(try row(id).summary == "Answers better than a smaller model, but slowly: it is larger than the memory of the graphics processor, so part of it is computed on the processor.", "\(id)")
+        }
+        // The same again changes nothing and tells nobody.
+        let told = changes
+        library.learn(compute: library.compute)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(changes == told)
+
+        // A later loading shows no card (the driver is gone, say): the processor's advice, now as a fact.
+        library.learn(compute: .processor)
+        try await settled("the 4B to be the offer again") { setup.offer?.id == "qwen3.5-4b" }
+        for id in ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"] {
+            #expect(try row(id).status == "Will be slow on this computer", "\(id)")
+            #expect(windows.here(try row(id).summary) == "Answers better than a smaller model, but slowly: dux computes models on the processor of this computer, not on a graphics processor.", "\(id)")
+        }
+
+        // A card with 6 GB that took 25 of the 33 layers of the smallest model: that model stays the offer and is
+        // not called slow; every larger one is partly on the processor, and says so.
+        let partly = "Answers better than a smaller model, but slowly: it is larger than the memory of the graphics processor, so part of it is computed on the processor."
+        library.learn(compute: LlamaAcceleration(device: "A Card", offloaded: 25, layers: 33, memory: 5_862 << 20, model: small.downloadBytes).compute)
+        try await settled("the larger models to be partly on the card") { setup.rows.first?.slow == .partly }
+        let six = try row("qwen3.5-4b")
+        #expect(setup.offer?.id == "qwen3.5-4b" && six.slow == nil && six.status.isEmpty)
+        for id in ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b"] {
+            #expect(try row(id).status == "Will be slow on this computer", "\(id)")
+            #expect(try row(id).summary == partly, "\(id)")
+        }
+        // A card with 24 GB: the 27B is the offer, the 9B is whole on it too, and only the largest is not.
+        library.learn(compute: LlamaAcceleration(device: "A Card", offloaded: 33, layers: 33, memory: 23_028 << 20, model: small.downloadBytes).compute)
+        try await settled("the 27B to be the offer") { setup.offer?.id == "qwen3.5-27b" }
+        let large = try row("qwen3.5-35b-a3b"), middle = try row("qwen3.5-9b")
+        #expect(large.status == "Will be slow on this computer" && large.summary == partly && middle.slow == nil && middle.status.isEmpty)
+    }
+
+    /// A model that was chosen stays chosen, whatever is offered now; with none chosen, the offered one is taken.
+    @Test func aChosenModelStaysWhenAnotherIsOffered() async {
+        let ids = MockModelLibrary.catalogue.map(\.id)
+        let library = MockModelLibrary(physicalMemory: 64 << 30, ready: Set(ids))
+        library.compute = .processor
+        let kept = settings()
+        kept.chosenModel = ids[1]
+        let setup = ModelSetupModel(library: library, settings: kept)
+        await setup.reload()
+        #expect(setup.recommended?.id == ids[0] && setup.activeModel?.id == ids[1] && kept.chosenModel == ids[1])
+        #expect(setup.rows.map(\.status) == ["Ready", "In use", "Ready"] && setup.rows.map(\.slow) == [nil, .processor, .processor])
+        let fresh = settings()
+        let first = ModelSetupModel(library: library, settings: fresh)
+        await first.reload()
+        #expect(first.activeModel?.id == ids[0] && fresh.chosenModel == ids[0])
+    }
+
     /// The memory sizes between and beyond the steps: what is offered, listed and said, and nothing fails at none or at an absurd amount.
     @Test func oddMemorySizesAreOfferedAndListedByTheSameRule() async throws {
         let folders = try Folders()
@@ -271,14 +526,14 @@ private struct Folders {
             (.max, "qwen3.5-35b-a3b", ["qwen3.5-35b-a3b", "qwen3.5-27b", "qwen3.5-9b", "qwen3.5-4b"]),
         ]
         for (memory, offered, listed) in cases {
-            #expect(ModelChoice.recommended(among: entries, physicalMemory: memory)?.id == offered, "\(memory)")
-            let setup = await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: memory), settings())
+            #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: memory))?.id == offered, "\(memory)")
+            let setup = await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: memory, compute: .sharedGraphics), settings())
             #expect(setup.rows.map(\.id) == listed && setup.offer?.id == offered && setup.activeModel == nil, "\(memory): \(setup.rows.map(\.id))")
             // Whatever is offered can run, and what cannot run cannot be downloaded.
             #expect(setup.rows.allSatisfy { !$0.isRecommended || $0.fits }, "\(memory)")
             #expect((setup.smallMacNote != nil) == (offered == nil) && !setup.memoryLine.isEmpty, "\(memory): \(setup.smallMacNote ?? "")")
         }
-        #expect(await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: 12 << 30), settings()).smallMacNote
+        #expect(await loaded(LlamaModelLibrary(directory: folders.own, physicalMemory: 12 << 30, compute: .sharedGraphics), settings()).smallMacNote
                 == "This Mac has 12 GB of memory. The models that answer reliably need 16 GB or more, so none is offered here. The SQL editor and the terminal work as always.")
     }
 
@@ -304,7 +559,7 @@ private struct Folders {
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(!library.hasTransfer(model.entry.id) && setup.rows.first { $0.id == model.entry.id }?.state == row.state)
         await setup.delete(model.entry.id)
-        for _ in 0..<200 where setup.rows.contains(where: { $0.id == model.entry.id }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        for _ in 0..<12_000 where setup.rows.contains(where: { $0.id == model.entry.id }) { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(setup.rows.map(\.id) == ["qwen3.5-9b", "qwen3.5-4b"] && !FileManager.default.fileExists(atPath: partial.path))
     }
 

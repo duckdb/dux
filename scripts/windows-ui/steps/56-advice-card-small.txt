@@ -1,0 +1,24 @@
+# The advice in the list of models on a computer whose graphics card has 6 GB and took 25 of the 33 layers of the
+# smallest model: that model stays the recommended one (it is no slower than on the processor alone), and every
+# larger one says that part of it is computed on the processor. Nothing is called fast that is not whole on the card.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+wait Menu.DuckDB 5 ^DuckDB$
+clickat Menu.DuckDB
+clickat Menu.duckdb.models
+wait Models.Title 10 ^Models$
+wait Models.Memory 5 ^This computer has 64 GB of memory\.$
+wait Models.Row.small 5 ^Small Model 4B$
+wait Models.Badge.small 5 ^Recommended for this computer$
+wait Models.Summary.small 5 ^The quickest model on this computer\.
+absent Models.Status.small
+absent Models.Badge.middle
+wait Models.Status.middle 5 ^Will be slow on this computer$
+wait Models.Summary.middle 5 ^Answers better than a smaller model, but slowly: it is larger than the memory of the graphics processor, so part of it is computed on the processor\.$
+wait Models.Status.large 5 ^Will be slow on this computer$
+wait Models.Status.largest 5 ^Will be slow on this computer$
+shot advice-card-6gb-light
+key Escape

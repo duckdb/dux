@@ -149,7 +149,8 @@ extension Shots {
             let key = "window " + window.model.title + ": "
             // (The caret goes into the tab about once a second for the window in front, and before anything is written.)
             window.rememberEditorState()
-            facts[key + "database"] = "\(window.reference.kind) \(window.model.location.fileURL?.lastPathComponent ?? "")"
+            // (The kind is written as the builds before this one wrote it, or the fact would differ between two builds.)
+            facts[key + "database"] = "\(String(describing: window.reference.kind)) \(window.model.location.fileURL?.lastPathComponent ?? "")"
             facts[key + "mode"] = "\(window.machine.mode), \(window.surfaces.surface)"
             facts[key + "frame"] = "\(Int(window.window.frame.width)) x \(Int(window.window.frame.height))"
             facts[key + "sidebar put away"] = "\(window.sidebarIsCollapsedForState)"

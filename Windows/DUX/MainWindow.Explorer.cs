@@ -96,6 +96,8 @@ public sealed partial class MainWindow
     /// <summary>The core said something about the statistics, or about a grid: the explorer follows.</summary>
     private void ExplorerHeard(JsonElement e)
     {
+        // (The explorer of an answer's result is the answer's own: TurnView.cs.)
+        if (e.Text("target").StartsWith("ask:")) { askPane.Explorer(e); return; }
         if (sqlExplorer.Visibility != Visibility.Visible) return;
         if (e.Text("event") == "explorer") sqlExplorer.Refresh();
         else if (e.Text("event") == "grid" && e.Text("target") == "sql") sqlExplorer.Highlight(sqlGrid.SelectedColumn);

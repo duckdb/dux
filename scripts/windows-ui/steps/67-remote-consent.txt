@@ -1,0 +1,59 @@
+# The bar that asks before a remote file is previewed. With "Preview remote files while typing" at "Ask first" a
+# query on a file from the web is not previewed and nothing is fetched (the server of the scene, on this computer,
+# writes down every request): a bar asks. "Not Now" leaves the statement alone until it is edited; "Allow"
+# previews it, and every other remote file in this window, without asking again.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+focus Setting.RemotePreviews
+key Down
+chosen Setting.RemotePreviews ^Ask first$
+key Escape
+gone Page.Title 5
+clickat Sql.Editor
+focused Sql.Editor
+clickat Sql.Format
+clickat Sql.FormatNever
+set Sql.Editor from 'http://127.0.0.1:8123/towns.csv'
+clickat Sql.Editor
+wait Sql.Consent 20 ^Preview reads from http://.$
+wait Sql.Status 5 ^Not previewed yet: reads from http://. Allow previews of remote files, or Ctrl\+Enter to run
+enabled Sql.Consent.Allow yes
+enabled Sql.Consent.NotNow yes
+nomatch {data}/remote-server.log towns
+shot remote-consent-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot remote-consent-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# Not Now: the bar goes, the line says why there is no preview, and nothing was fetched.
+clickat Sql.Consent.NotNow
+gone Sql.Consent 5
+wait Sql.Status 5 ^Not previewed: reads from http://, and remote previews ask first \(Settings\)\. Ctrl\+Enter to run
+focused Sql.Editor
+nomatch {data}/remote-server.log towns
+# The statement is edited: it asks again.
+key Ctrl+End
+type  where population > 500000
+key Escape
+wait Sql.Consent 20 ^Preview reads from http://.$
+nomatch {data}/remote-server.log towns
+# Allow: the file is fetched and previewed.
+clickat Sql.Consent.Allow
+gone Sql.Consent 5
+wait Sql.Status 30 ^Preview · 4 rows
+file {data}/remote-server.log 10 towns
+rows Sql.Grid 4
+focused Sql.Editor
+shot remote-allowed-light
+# Another query on a remote file, in this window: previewed without a question.
+set Sql.Editor select count(*) as towns from 'http://127.0.0.1:8123/towns.csv'
+clickat Sql.Editor
+wait Sql.Status 30 ^Preview · 1 row
+absent Sql.Consent
+clickat Sql.Format
+clickat Sql.FormatWhileTyping

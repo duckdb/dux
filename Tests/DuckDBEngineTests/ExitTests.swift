@@ -28,7 +28,7 @@ import Testing
             // Never a hang: a process that does not end is ended, and counts as a failure.
             let deadline = Date().addingTimeInterval(30)
             while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-            if process.isRunning { process.terminate(); process.waitUntilExit(); statuses.append(-1); continue }
+            if process.isRunning { process.terminate(); process.waitForExit(); statuses.append(-1); continue }
             statuses.append(process.terminationReason == .exit ? process.terminationStatus : -2)
         }
         #expect(statuses.allSatisfy { $0 == 0 }, "\(statuses)")
@@ -54,7 +54,7 @@ import Testing
         let deadline = Date().addingTimeInterval(60)
         while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         if process.isRunning { process.terminate() }
-        process.waitUntilExit()
+        process.waitForExit()
         let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         let milliseconds = said.split(separator: " ").compactMap { Int($0) }.first
         #expect(process.terminationReason == .exit && process.terminationStatus == 0, "\(said)")
@@ -76,7 +76,7 @@ import Testing
         // Never a hang: a process that does not end is ended, and counts as a failure.
         let deadline = Date().addingTimeInterval(30)
         while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if process.isRunning { process.terminate(); process.waitUntilExit(); return -1 }
+        if process.isRunning { process.terminate(); process.waitForExit(); return -1 }
         return process.terminationReason == .exit ? process.terminationStatus : -2
     }
 

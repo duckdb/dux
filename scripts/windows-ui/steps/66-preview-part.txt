@@ -1,0 +1,75 @@
+# The live preview of one part of a statement: a CTE, a subquery. The line of crumbs under the text says what the
+# preview is of; Ctrl+Shift+Down steps in towards the cursor, Ctrl+Shift+Up out again; a crumb and a click with
+# Ctrl choose a part; Esc goes back to the whole statement. The part is tinted in the text, the status line
+# names it, it stays while the cursor moves and while it is typed in, and a statement without parts has no crumbs.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+focused Sql.Editor
+clickat Sql.Format
+clickat Sql.FormatNever
+clickat Sql.Editor
+set Sql.Editor with big as (select city, population from '{data}/cities.csv' where population > 500000) select count(*) as n from big
+clickat Sql.Editor
+# (What is set is laid out as a pasted statement is: the CTE stands on lines of its own.)
+wait Sql.Editor 5 ^WITH big AS \(
+select Sql.Editor 30 0
+wait Sql.Status 20 ^Preview · 1 row
+wait Sql.PreviewOf 10 ^Preview of \[whole query\] › big$
+shot preview-whole-light
+# One step in: the rows of the CTE alone.
+key Ctrl+Shift+Down
+wait Sql.Status 20 ^Preview of CTE big · 4 rows · 2 columns
+wait Sql.PreviewOf 5 ^Preview of whole query › \[big\]$
+rows Sql.Grid 4
+focused Sql.Editor
+shot preview-part-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot preview-part-dark
+theme light
+wait Sql.EditorPaint 5 theme light
+# The cursor is free, and what is typed inside the part is previewed.
+select Sql.Editor 3 0
+wait Sql.PreviewOf 5 ^Preview of whole query › \[big\]$
+select Sql.Editor 45 0
+type , country
+wait Sql.Status 20 ^Preview of CTE big · 4 rows · 3 columns
+# Esc: the whole statement again (the first one closes the list of completions, if it is open).
+key Escape
+key Escape
+gone Sql.Completion 5
+wait Sql.PreviewOf 5 ^Preview of \[whole query\] › big$
+wait Sql.Status 20 ^Preview · 1 row
+# The crumb chooses the part, and the keyboard stays in the text; Ctrl+Shift+Up steps out.
+clickat Sql.Crumb.1
+wait Sql.Status 20 ^Preview of CTE big · 4 rows
+focused Sql.Editor
+key Ctrl+Shift+Up
+wait Sql.PreviewOf 5 ^Preview of \[whole query\] › big$
+wait Sql.Status 20 ^Preview · 1 row
+# A click with Ctrl inside the part chooses it (on its FROM: on an item of the select list it would be that item);
+# the first crumb is the whole query.
+ctrlclickat Sql.Editor 56
+wait Sql.PreviewOf 5 ^Preview of whole query › \[big\]$
+wait Sql.Status 20 ^Preview of CTE big · 4 rows
+clickat Sql.Crumb.0
+wait Sql.Status 20 ^Preview · 1 row
+# A subquery.
+set Sql.Editor select * from (select country, count(*) as towns from '{data}/cities.csv' group by all) where towns > 1
+clickat Sql.Editor
+select Sql.Editor 33 0
+wait Sql.Status 20 ^Preview · 2 rows
+wait Sql.PreviewOf 10 ^Preview of \[whole query\] › subquery$
+key Ctrl+Shift+Down
+wait Sql.Status 20 ^Preview of subquery · 4 rows
+wait Sql.PreviewOf 5 ^Preview of whole query › \[subquery\]$
+shot preview-subquery-light
+# A statement without parts: no crumbs.
+set Sql.Editor select 42 as answer
+clickat Sql.Editor
+wait Sql.Status 20 ^Preview · 1 row
+absent Sql.PreviewOf
+clickat Sql.Format
+clickat Sql.FormatWhileTyping

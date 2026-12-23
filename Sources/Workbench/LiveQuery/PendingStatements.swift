@@ -17,7 +17,7 @@ public struct ExecutionLedger: Sendable {
     /// which also ignores the case of keywords and comments).
     private let canonical: @Sendable (String) -> String
 
-    public init(canonical: @escaping @Sendable (String) -> String = ExecutionLedger.normalised) {
+    public init(canonical: @escaping @Sendable (String) -> String = { ExecutionLedger.normalised($0) }) {
         self.canonical = canonical
     }
 

@@ -146,15 +146,15 @@ public enum AskArchive {
         private let lock = NSLock()
         private var processes: [ArchiveTool] = []
         public init() {}
-        private var registered = false
+        /// What hears that the app leaves, from the first process on (kept: it listens for as long as this object is there).
+        private var listening: NSObjectProtocol?
         func add(_ process: ArchiveTool) {
             lock.withLock {
                 processes.append(process)
-                guard self === Running.shared, !registered else { return }
-                registered = true
+                guard self === Running.shared, listening == nil else { return }
                 atexit { AskArchive.Running.shared.endAll() }
                 // The app says so before it leaves (the name is AppKit's; this target is Foundation only).
-                NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in AskArchive.Running.shared.endAll() }
+                listening = NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in AskArchive.Running.shared.endAll() }
             }
         }
         func remove(_ process: ArchiveTool) { lock.withLock { processes.removeAll { $0 === process } } }

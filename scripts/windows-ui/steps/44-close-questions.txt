@@ -1,0 +1,97 @@
+# The questions before a window closes. The last window, with tables that are in memory: the app would end and
+# the tables with it, so it asks (Close, Save Database As…, Cancel). With another window open, closing is closing
+# that window only: Keep for Later or Discard. Kept, it comes back from File > Reopen Closed Window with its tabs
+# and says that its tables were in memory. Then, with scratch databases kept on disk (Settings > Data), a new
+# window's tables come back too.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+type CREATE TABLE notes AS SELECT 'in memory' AS place;
+key Ctrl+Enter
+wait Sidebar.Item.memory.main.notes 20 Table notes
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Close$
+wait SecondaryButton 5 ^Save Database As
+wait Close.DoNotAsk 5 Don.t ask again
+shot close-tables-light
+theme dark
+shot close-tables-dark
+theme light
+clickat CloseButton
+gone PrimaryButton
+wait Window.Title 5 ^Scratch 1$
+# A second window; the first is closed while it is there.
+key Ctrl+N
+copies 2 20
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Keep for Later$
+wait SecondaryButton 5 ^Discard$
+wait Close.SaveAs 5 ^Save Database As
+shot close-keep-light
+theme dark
+shot close-keep-dark
+theme light
+clickat PrimaryButton
+gone 20
+attach 20
+wait Window.Title 10 ^Scratch 2$
+# Settings > Data: scratch databases on disk, for the windows that are opened from now on.
+clickat Sql.Editor
+key Ctrl+Comma
+wait Page.Title 5 ^Settings$
+focus Setting.KeepScratchDatabasesOnDisk
+is Setting.KeepScratchDatabasesOnDisk off
+key Space
+is Setting.KeepScratchDatabasesOnDisk on
+is Setting.ReattachDatabases on
+# (The keyboard's way to a line brings it into sight.)
+key Shift+Tab
+key Tab
+shot close-settings-data-light
+key Escape
+gone Page.Title
+# File > Reopen Closed Window brings the first one back, with its text and a word about its tables.
+clickat App.More
+clickat Menu.File
+enabled Menu.file.reopenWindow yes
+clickat Menu.file.reopenWindow
+copies 2 20
+attach 20
+wait Window.Title 10 ^Scratch 1$
+wait Sql.Editor 20 ^CREATE TABLE notes AS\s+SELECT 'in memory' AS place;$
+wait Window.Notice 10 Scratch 1.s tables were in memory and were not kept
+shot close-reopened-light
+# A third window: its database is a file of the app's. Closed and kept, it comes back with its table.
+key Ctrl+N
+copies 3 20
+attach 20
+wait Window.Title 10 ^Scratch 3$
+wait Window.Subtitle 5 ^Unsaved database$
+clickat Sql.Editor
+type CREATE TABLE kept AS SELECT 'on disk' AS place;
+key Ctrl+Enter
+wait Sidebar.Item.scratch_3.main.kept 20 Table kept
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Keep for Later$
+wait Close.DoNotAsk 5 Don.t ask again
+clickat PrimaryButton
+gone 20
+copies 2
+attach 20
+clickat App.More
+clickat Menu.File
+clickat Menu.file.reopenWindow
+copies 3 20
+attach 20
+wait Window.Title 10 ^Scratch 3$
+wait Sidebar.Item.scratch_3.main.kept 20 Table kept
+absent Window.Notice
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Keep for Later$
+clickat SecondaryButton
+gone 20

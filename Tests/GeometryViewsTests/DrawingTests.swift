@@ -111,6 +111,40 @@ import Geometry
         #expect(view.renderer.projection == .mercator && view.renderer.note == nil)
     }
 
+    @Test func pointsHaveTheirNamesBesideThemTheirOwnSizeAndOneColour() throws {
+        let view = MapPanelView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), map: try TheMapPanel.smallMap())
+        view.renderer.showsLabels = false
+        view.renderer.showsGraticule = false
+        let places = [("West", -10.0, 20.0, 4.0), ("East", 10.0, 20.0, 12.0)]
+        view.show(places.map { MapPanelItem(geometry: Geometry(kind: .point, points: [GeoPoint($0.1, $0.2)]), label: $0.0, radius: $0.3, colorIndex: 0) })
+        let rep = try #require(view.picture(dark: false))
+        let scale = rep.pixelsWide / 400
+        let theme = GeometryTheme.standard(dark: false)
+        #expect(view.renderer.drawnItemLabels == 2)
+        // Both dots in the first colour (by its place the second would have the second colour); the larger one is larger.
+        let west = view.viewport.view(of: GeoPoint(-10, 20)), east = view.viewport.view(of: GeoPoint(10, 20))
+        #expect(TheMapPanel.close(pixel(rep, Int(west.x) * scale, Int(west.y) * scale), theme.shape(0)))
+        #expect(TheMapPanel.close(pixel(rep, Int(east.x) * scale, Int(east.y) * scale), theme.shape(0)))
+        #expect(TheMapPanel.close(pixel(rep, Int(east.x + 8) * scale, Int(east.y) * scale), theme.shape(0)))
+        #expect(!TheMapPanel.close(pixel(rep, Int(west.x + 8) * scale, Int(west.y) * scale), theme.shape(0)))
+        // To the right of the western dot its name is written: something there is neither land nor the dot.
+        var written = 0
+        for x in Int(west.x + 9)..<Int(west.x + 34) {
+            for y in Int(west.y - 5)..<Int(west.y + 5) where !TheMapPanel.close(pixel(rep, x * scale, y * scale), theme.land) { written += 1 }
+        }
+        #expect(written > 10)
+        // Under the pointer: the name of the point it is on, then where that is; away from every point, only where.
+        #expect(view.renderer.label(near: east, in: view.viewport) == "East" && view.renderer.label(near: GeoPoint(200, 40), in: view.viewport) == nil)
+        view.readOut(at: west)
+        #expect(view.readOutText?.hasPrefix("West  ·  ") == true)
+        view.readOut(at: GeoPoint(200, 40))
+        #expect(view.readOutText?.contains("West") == false)
+        // An item without these is drawn as it always was: by its place, the usual size, no name.
+        view.show([MapPanelItem(geometry: Geometry(kind: .point, points: [GeoPoint(0, 20)]))])
+        _ = view.picture(dark: false)
+        #expect(view.renderer.drawnItemLabels == 0)
+    }
+
     @Test func theViewFitsZoomsAndMoves() throws {
         let view = MapPanelView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), map: try TheMapPanel.smallMap())
         view.show([MapPanelItem(geometry: try WKTReader.read("LINESTRING (4 52, 6 53)"))])

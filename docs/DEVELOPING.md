@@ -4,8 +4,8 @@
 `dux.app`; menus, alerts, settings, the About panel (which also says "DuckDB User
 eXperience"), the Quick Look extension's name ("dux Preview"), the disk image and the download
 files say dux. From 0.1.14 to 0.3.0 the name was written in capitals: the bundle
-had the former name `DUX.app`, and the downloads were called accordingly (the disk image of a
-release is still published under the former name `DUX.dmg` as well, see "Releasing"). Nothing but
+had the former name `DUX.app`, and the downloads were called accordingly (links to the disk image
+under the former name `DUX.dmg` are served by `dux.dmg`, see "Releasing"). Nothing but
 the way the name is written changed after 0.3.0; what follows about the file name of an installed copy holds for both steps.
 Up to version 0.1.13 it was called DuckDB and the bundle `DuckDB.app`;
 everything that state hangs on kept that word and must keep it: the bundle identifier
@@ -958,6 +958,15 @@ SwiftTerm's history after February 2026. Two of its quirks are worked around in
 `TerminalWindow.swift` (the column count after a change of text size; the derived 256-colour
 palette, see "The window").
 
+Warnings. The package builds without one, in its own targets, and the workflows' test jobs keep it
+so: with `DUX_WARNINGS_AS_ERRORS=1` in the environment `Package.swift` gives every target of this
+package the compiler's switch that makes a warning an error (the packages it uses are not touched;
+theirs are not shown), and `scripts\build-windows.ps1` passes the same on to `dotnet` and to `wix`.
+To see what a job would say: `DUX_WARNINGS_AS_ERRORS=1 swift build --build-tests`. Without the
+variable a warning is a warning, also in the builds that are signed and released. What the linker
+says on a Mac with the Command Line Tools alone ("search path … not found", "linking with dylib …
+Testing … built for newer version") is the toolchain's and is not counted.
+
 Tests:
 
 ```sh
@@ -1280,7 +1289,8 @@ is left alone.
 - no drag and drop: Open… (a path to type, with completion), or a path typed alone into the
   field of Ask;
 - no Quick Look, no updater, no "Add to PATH", no font settings (the terminal's);
-- no map for geometries and no sketch of one in a cell;
+- no map for geometries, no sketch of one in a cell, and no maps in the answers of Ask (the
+  model is not offered the `map` tool);
 - no load bars under a result (the help's page on the editor describes the Mac's);
 - the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
   the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
@@ -1420,7 +1430,9 @@ own). The calls into Windows itself (`import WinSDK`) are only compiled on Windo
   `WorkbenchSettings`).
 - *A plan's depth*: at most 120 levels of a statement's plan are shown, 400 on a Mac
   (`OperatorTree.deepest`): a thread has 1 MB of stack there.
-- *A GPU for the helper* (`LLAMA_GPU=vulkan` or `cuda`) is written and has not been run.
+- *A GPU for the helper*: `LLAMA_GPU=vulkan` (x64) builds a second helper for graphics cards
+  (docs/WINDOWS.md); it has run on a machine without a card, where it computes on the
+  processor. `LLAMA_GPU=cuda` is written and has not been run.
 
 **The build** (`scripts/build-windows.ps1`, Windows PowerShell 5.1; the head of the script
 has the steps, the environment variables and what must be on the machine):
@@ -1438,7 +1450,7 @@ else is for the account: Swift installs into `%LocalAppData%\Programs\Swift`, an
 stays under `build\`. Git is needed for the documentation pack (`docs`), which is cut from
 the documentation's sources at the commit pinned in `scripts/build-docs-pack.sh` and comes
 out as the Mac's does. The helper is built for the processor only unless `LLAMA_GPU` says
-otherwise.
+otherwise (`vulkan`: a second helper for graphics cards beside it).
 
 `build\windows\duckdb-ask\` then holds `duckdb-ask.exe`, `duckdb.dll`, `llama-server.exe`,
 `extensions\`, `Assistant\` and the libraries the programs need that are not Windows' own:
@@ -1514,19 +1526,21 @@ Result, in `dist/` (not in git):
 | --- | --- |
 | `dux-<version>.dmg` | the disk image people download: signed, notarized, stapled |
 | `dux.dmg` | the same disk image, byte for byte (a copy made when the image is final), under a name that is the same in every release: `.../releases/latest/download/dux.dmg`, where the README's download button points |
-| `former-name/DUX.dmg` | the same disk image once more, under the former name of that file (0.1.14 to 0.3.0), for the links to it that are out in the world. In a folder of its own: the two names differ only in capitals, which a Mac's volume takes for one name (`release/fixed-names.sh`) |
 | `dux-<version>-macos.zip` | the app, notarized and stapled, as Sparkle downloads it |
 | `appcast-macos.xml` | the feed, with the archive's EdDSA signature |
 | `manifest-macos.json` | the archive's facts, and which DuckDB is inside and from where |
 | `release-macos.json` | summary: tag, files with SHA-256, notarization submission ids |
 
 **Nothing is uploaded.** Publishing is a separate step by hand: create the release named by
-`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach six files: the disk
-image under its names, `dux-<version>.dmg`, `dux.dmg` and `former-name/DUX.dmg` (the former name), then the
+`tag` in `release-macos.json` (the app's version: `v0.1.0`) and attach five files: the disk
+image under its two names, `dux-<version>.dmg` and `dux.dmg`, then the
 `-macos.zip`, `appcast-macos.xml` and `manifest-macos.json`. Without `dux.dmg` the download
-button of the README leads nowhere, and without the image under its former name the links of
-before do. (`gh release create <tag> dist/dux-<version>.dmg dist/dux.dmg dist/former-name/DUX.dmg
-dist/dux-<version>-macos.zip dist/appcast-macos.xml dist/manifest-macos.json`: gh names a file on the release by the last part of its path, so the former name arrives as it should.) The feed names
+button of the README leads nowhere, and so do the links to the former name of that file,
+`DUX.dmg` (0.1.14 to 0.3.0). There is no second copy under that name: on GitHub two names that
+differ only in capitals are one name, so a release cannot hold both, and an address is matched
+without regard to capitals as well, so `.../releases/latest/download/DUX.dmg` is served by
+`dux.dmg`. (`gh release create <tag> dist/dux-<version>.dmg dist/dux.dmg
+dist/dux-<version>-macos.zip dist/appcast-macos.xml dist/manifest-macos.json`.) The feed names
 the versioned zip only; `dux.dmg` is in no feed. Before publishing,
 `shasum -a 256 dist/dux.dmg dist/dux-<version>.dmg` must print the same hash
 twice, the one `release-macos.json` lists for each. The file names are chosen so that a
@@ -1569,14 +1583,18 @@ published one, or the version was released before. So the version and the build 
 a release are the two lines of `release/release.env` at the tag, and nothing else.
 
 The job that publishes makes the release of the tag when there is none (published, but not
-yet "latest"), uploads `dux-<version>-macos.zip`, `dux-<version>.dmg`, `dux.dmg`, the same
-image under its former name (`release-macos.json` says where a file is when it is not beside
-the others) and `appcast-macos.xml`, reads them back by checksum, and only then marks the release as the
+yet "latest"), uploads `dux-<version>-macos.zip`, `dux-<version>.dmg`, `dux.dmg`
+and `appcast-macos.xml`, reads them back by checksum, and only then marks the release as the
 latest: that is the moment installed copies are offered the update. A file that is already
 there with other content is never replaced. Files of another platform in the same release
 are not touched; a workflow of another platform that makes the same release must also make
 it with `--latest=false`, or the feed address serves a release without a feed until this
 job is done.
+`PUBLISH_MARK_LATEST=with-windows` makes this script wait in the same way for the Windows
+feed (`dux-update-windows.json`): the release is marked only when it is there, and
+otherwise `release/publish-github-windows.sh` marks it when it has put the Windows files
+there. `PUBLISH_MARK_LATEST=no` never marks it (`gh release edit <tag> --latest` does, by
+hand, when everything on the release was looked at).
 
 A signed run of `main` makes a *snapshot*: `release-macos.json` says `"snapshot": true`, the
 version and build are those of the last release, and `release/publish-github.sh` refuses
@@ -1738,11 +1756,17 @@ script.
 
 1. Raise `APP_VERSION` in `release/release.env` (`0.1.0` to `0.1.1`, `0.2.0`, ...: what
    changed for people decides which number moves) and raise `APP_BUILD` by one (`18` to
-   `19`; never set it back, also not when the first number of the version goes up). The
-   same version goes into `Sources/DuxTerminal/App/AppEnvironment.swift` (`dux` on Linux)
-   and `Windows/DUX/DUX.csproj`: the Linux and the Windows workflow refuse a tag otherwise.
-2. Write `release/notes/<APP_VERSION>.md` (plain text; shown in Sparkle's window). Without
-   one the notes say which DuckDB is inside and link to DuckDB's release page.
+   `19`; never set it back, also not when the first number of the version goes up).
+   Two places state the version once more. The window for Windows, because its build reads
+   it there: `<Version>` in `Windows/DUX/DUX.csproj` and `version` in
+   `Windows/DUX/app.manifest` (`X.Y.Z.0`); `release/tests` fails while they differ. And
+   `dux` on Linux: `version` in `Sources/DuxTerminal/App/AppEnvironment.swift`. Set all of
+   them to the same `APP_VERSION`: the Windows and the Linux workflow refuse a tag
+   otherwise. `APP_BUILD` is the fourth number of the Windows program and installer, and
+   what an installed copy there compares.
+2. Write `release/notes/<APP_VERSION>.md` (plain text; shown in Sparkle's window, in the
+   update's window on Windows, and on the release's page: one file for all platforms).
+   Without one the notes say which DuckDB is inside and link to DuckDB's release page.
 3. Commit, run `release/release-local.sh`. It first asks the published feed what the last
    release was (`release/check-published.sh`) and stops if the build is not above it or the
    version has been released before; `RELEASE_WITHOUT_FEED_CHECK=1` goes on when the feed
@@ -1801,8 +1825,20 @@ an argument: `--args -Appearance dark -TerminalFontSize 13 -ConfirmBeforeClosing
 What a Mac of another memory size is offered: `DuckDB --render-shots <dir> --ask --home <dir>
 --only tiers` draws the start page of Ask and the list of models as Macs with 16, 32, 48 and
 64 GB see them (`tiers-<size>gb-start-…png`, `tiers-<size>gb-models-…png`, light and dark),
+and as a computer with 64 GB whose helper computes on the processor sees them (`tiers-64gb-processor-…`),
 with the real catalogue and no model downloaded, and fails when a size is offered another
 model than `ModelChoice.recommended` says.
+
+Which model is offered is decided in one function of values, `ModelChoice.recommended(among:on:)`
+(`Sources/Assistant/Contract/Models.swift`), over a `ModelHardware`: the memory, the processor's
+cores, and what the helper computes on (`ModelCompute`: the processor, or a graphics processor with
+its name, its own memory where it has some, and how much of a model it is given). Memory is the
+upper bound; within it the offer goes by speed: the most capable model that runs whole on the
+graphics processor, and where none does (the builds for Windows and Linux compute on the processor),
+the smallest model. `ModelChoice.slowness(of:among:on:)` says which models the list marks as slow.
+`LlamaRuntime.compute` fills in `ModelCompute` from what the build and the system know; what a
+running helper reports about itself fits the same value. The table of computers the decision is
+tested for is `theOfferGoesByHowFastAModelWillAnswer` in `Tests/AssistantLlamaTests/LibraryTests.swift`.
 
 The pictures of the README (`docs/images/*.png`) are drawn the same way: `scripts/readme-pictures.sh`
 builds the app, runs `DuckDB --render-shots <dir> --readme` (`Sources/DuckDB/Window/ReadmeShots.swift`:

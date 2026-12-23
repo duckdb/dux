@@ -68,7 +68,7 @@ public final class WorkingLineView: NSView {
     }
 
     private let reduceMotion: () -> Bool
-    private let canBeSeen: (NSView) -> Bool
+    private let canBeSeen: @MainActor (NSView) -> Bool
     private let mark = NSView()
     private let bars: [CALayer] = (0..<3).map { _ in CALayer() }
     private let resting: NSTextField
@@ -80,7 +80,7 @@ public final class WorkingLineView: NSView {
     /// whether the view's window is on screen and not covered. Both are given by tests.
     public init(size: CGFloat = 12.5,
                 reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
-                canBeSeen: @escaping (NSView) -> Bool = { $0.window?.occlusionState.contains(.visible) ?? false }) {
+                canBeSeen: @escaping @MainActor (NSView) -> Bool = { $0.window?.occlusionState.contains(.visible) ?? false }) {
         self.reduceMotion = reduceMotion
         self.canBeSeen = canBeSeen
         func label(_ colour: NSColor) -> NSTextField {

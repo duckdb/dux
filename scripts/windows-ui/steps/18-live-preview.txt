@@ -1,6 +1,7 @@
 # The live preview: a query shows its rows while it is written, without Run; an error is marked where it is,
 # while it is written, and Alt+Enter applies the fix DuckDB proposes; a query on a table that a statement
 # above would make is not an error: the statement is marked as needed, and one button runs what is needed.
+# Keep Result keeps the preview on screen as a pinned card of the strip of earlier results.
 size 1200 800
 mode SQL
 clickat Sql.Editor
@@ -9,6 +10,20 @@ type from '{data}/cities.csv' where population > 500000
 wait Sql.Status 20 ^Preview · 4 rows
 rows Sql.Grid 4
 shot live-preview-light
+# A preview leaves no card in the strip of earlier results. Query > Keep Result (Ctrl+D) keeps the one on screen:
+# a pinned card, which stays when the text goes on; the same preview is not kept twice.
+absent Sql.Results.Latest
+key Ctrl+D
+wait Sql.Results.Card.0 5 , pinned
+count Sql.Results.Card. 1
+key Ctrl+D
+count Sql.Results.Card. 1
+shot live-kept-light
+theme dark
+wait Sql.EditorPaint 5 theme dark
+shot live-kept-dark
+theme light
+wait Sql.EditorPaint 5 theme light
 # A column that is not there: marked while typing, with the fix.
 type  and contry = 'Germany'
 wait Sql.EditorError 20 ^Alt\+Enter: Change to country.*contry

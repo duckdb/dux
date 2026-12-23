@@ -150,8 +150,8 @@ internal sealed class HelpPage : Grid, IPage
             }
             if (hits.Count == 0)
             {
-                var none = new ListViewItem { Content = Ui.Caption("Nothing in the help has these words."), IsEnabled = false };
-                Ui.Name(none, "Help.NoHits", "Nothing in the help has these words.");
+                var none = new ListViewItem { Content = Ui.Caption("No help page contains these words."), IsEnabled = false };
+                Ui.Name(none, "Help.NoHits", "No help page contains these words.");
                 list.Items.Add(none);
             }
             else list.SelectedIndex = 0;

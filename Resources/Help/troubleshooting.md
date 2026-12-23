@@ -49,7 +49,7 @@ A window whose database file was moved keeps its query tabs and offers {{ui:Loca
 - The app writes its messages to the system log. Open Console, and search for messages of the process DuckDB (the app's program inside the bundle has that name).
 - `{{log.quit}}` records when the app was opened and how it was quit. It holds no queries and no data.
 
-The model's helper keeps no log.
+The model's helper writes what it says while it starts and loads a model to `{{folder.support}}/Assistant/llama-server.log`; the start before is kept beside it as `llama-server.previous.log`. When a model does not load, the reason is in that file. It holds no questions and no answers.
 
 ## Reporting a problem {#report}
 

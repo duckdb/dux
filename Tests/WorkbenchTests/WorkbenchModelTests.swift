@@ -28,9 +28,10 @@ func temporaryDirectory() -> URL {
     return url
 }
 
+/// (As long as a test waits for anything, `TestTiming.patience`: ten seconds were not enough on a busy machine.)
 @MainActor
 func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<2_000 {
+    for _ in 0..<Int(TestTiming.patience * 200) {
         if condition() { return }
         try await Task.sleep(nanoseconds: 5_000_000)
     }
@@ -358,6 +359,12 @@ func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
         #expect(tab.paneState().remoteConsent == nil)
         tab.text += " "
         #expect(tab.paneState().remoteConsent == "https://")
+        // "Allow" holds for the window: "Ask first" becomes "On" there; "Off" stays off, and without the answer nothing changes.
+        var policy = PreviewPolicy.standard
+        policy.remotePreviews = .ask
+        #expect(policy.allowingRemotePreviews(true).remotePreviews == .on && policy.allowingRemotePreviews(false).remotePreviews == .ask)
+        policy.remotePreviews = .off
+        #expect(policy.allowingRemotePreviews(true).remotePreviews == .off)
 
         let error = SQLError(kind: .binding, type: "Binder", message: "Referenced column \"x\" not found\nCandidates: y", range: 7..<8)
         tab.previewChanged(.error(error, statement: statement))
@@ -692,11 +699,11 @@ func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
         let entry = ResultEntry(sql: sql, kind: .select, origin: .run, date: Date(), elapsed: 0, content: .message("done"), trace: nil, bytes: 0)
         let clock = ContinuousClock(), start = clock.now
         var asked = 0
-        while asked < 200, clock.now - start < .seconds(2) {
+        while asked < 200, clock.now - start < .seconds(TestTiming.bound(2)) {
             #expect(entry.title == "SELECT range")
             asked += 1
         }
-        #expect(asked == 200, "the title of a long statement was worked out \(asked) times in two seconds")
+        #expect(asked == 200, "the title of a long statement was worked out \(asked) times in \(TestTiming.bound(2)) seconds")
     }
 
     @Test func titlesComeFromATitleCommentOrTheStatement() {

@@ -104,7 +104,8 @@ public final class LlamaAssistant: Assistant, @unchecked Sendable {
             let endpoint: LlamaEndpoint
             do {
                 let wasRunning = await helper.isRunning
-                endpoint = try await helper.ready(model: model.file, context: model.contextTokens, holding: true) { yield(.status("Loading \(model.name)…")) }
+                let words = LlamaLoading.words(for: model.file, name: model.name)
+                endpoint = try await helper.ready(model: model.file, context: model.contextTokens, holding: true) { seconds in if let text = words(seconds) { yield(.status(text)) } }
                 if !wasRunning { loadSeconds = await helper.lastLoadSeconds }
             } catch {
                 await helper.end()
@@ -117,8 +118,15 @@ public final class LlamaAssistant: Assistant, @unchecked Sendable {
             var streamedWords = 0
             var isWords: Bool?
             do {
+                var reading = false
                 for try await piece in LlamaClient.chat(chat, at: endpoint) {
+                    if case .reading(let done, let total, let seconds) = piece {
+                        if let words = LlamaReading.words(done: done, of: total, seconds: seconds) { yield(.status(words)); reading = true }
+                        continue
+                    }
+                    if reading { yield(.status("Writing a query…")); reading = false }
                     switch piece {
+                    case .reading: break
                     case .reasoning(let text): yield(.thinking(text))
                     case .toolCall: break
                     case .content(let text):

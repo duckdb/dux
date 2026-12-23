@@ -177,7 +177,12 @@ public final class TabStore: @unchecked Sendable {
     /// folder can be read, and a hash of its whole path, so that two files of one name in
     /// different folders do not share their tabs. Symbolic links are resolved.
     public static func key(forFile file: URL) -> String {
+        // (On Windows a file's name is the same file in any case: one database, one key, however its path was typed.)
+        #if os(Windows)
+        let path = file.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        #else
         let path = file.resolvingSymlinksInPath().standardizedFileURL.path
+        #endif
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325          // FNV-1a: stable across runs, unlike Hasher
         for byte in path.utf8 {
             hash ^= UInt64(byte)

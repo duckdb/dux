@@ -20,6 +20,7 @@ internal sealed class ModelsList : StackPanel
     private sealed class Parts
     {
         public TextBlock Status = new();
+        public TextBlock Summary = new(), Badge = new();
         public ProgressBar Bar = new();
         public Button Primary = new(), Secondary = new();
         public string PrimaryAction = "", SecondaryAction = "";
@@ -142,9 +143,16 @@ internal sealed class ModelsList : StackPanel
         var name = new TextBlock { Text = row.Text("name"), Style = Ui.Style("BodyStrongTextBlockStyle") };
         Ui.Name(name, "Models.Row." + id, row.Text("name"));
         head.Children.Add(name);
-        if (row.Flag("recommended")) head.Children.Add(Ui.Caption(row.Text("badge"), Ui.Brush("AccentTextFillColorPrimaryBrush")));
+        // (Which model is recommended, and what is said of each, can change while the list is open: once the model's
+        // helper has found out what it computes on. Both are parts of the line that stay and say what holds now.)
+        parts.Badge = Ui.Caption("", Ui.Brush("AccentTextFillColorPrimaryBrush"));
+        AutomationProperties.SetAutomationId(parts.Badge, "Models.Badge." + id);
+        head.Children.Add(parts.Badge);
         words.Children.Add(head);
-        if (row.Text("summary").Length > 0) words.Children.Add(new TextBlock { Text = row.Text("summary"), TextWrapping = TextWrapping.Wrap });
+        parts.Summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(parts.Summary, "Models.Summary." + id);
+        AutomationProperties.SetLiveSetting(parts.Summary, AutomationLiveSetting.Polite);
+        words.Children.Add(parts.Summary);
         words.Children.Add(Ui.Caption(row.Text("facts")));
         words.Children.Add(Ui.Caption(row.Text("terms"), Ui.Tertiary));
         parts.Status = Ui.Caption("");
@@ -172,6 +180,12 @@ internal sealed class ModelsList : StackPanel
     private void Update(JsonElement row)
     {
         if (!rows.TryGetValue(row.Text("id"), out var parts)) return;
+        var badge = row.Flag("recommended") ? row.Text("badge") : "";
+        if (parts.Badge.Text != badge) { parts.Badge.Text = badge; AutomationProperties.SetName(parts.Badge, badge); }
+        parts.Badge.Visibility = badge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var summary = row.Text("summary");
+        if (parts.Summary.Text != summary) { parts.Summary.Text = summary; AutomationProperties.SetName(parts.Summary, summary); }
+        parts.Summary.Visibility = summary.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var status = row.Text("status");
         if (parts.Status.Text != status) { parts.Status.Text = status; AutomationProperties.SetName(parts.Status, status); }
         parts.Status.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

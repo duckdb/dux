@@ -386,9 +386,7 @@ final class QueryAreaViewController: NSViewController, QueryTabStripDelegate, Qu
     /// this window once "Allow" was answered.
     var remotePreviewsAllowed = false { didSet { applyPolicy() } }
     var previewPolicy: PreviewPolicy {
-        var policy = settings.previewPolicy
-        if remotePreviewsAllowed, policy.remotePreviews == .ask { policy.remotePreviews = .on }
-        return policy
+        settings.previewPolicy.allowingRemotePreviews(remotePreviewsAllowed)
     }
 
     func applyPolicy() {

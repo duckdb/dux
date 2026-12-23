@@ -36,6 +36,14 @@ public final class MockEngine: Engine, @unchecked Sendable {
     }
     private let latencyLock = NSLock()
     private var latencySeconds: TimeInterval = 0.02
+    /// A hold on putting a state back: when set, an instance's `restore` waits for it to return once it has said
+    /// that it is restoring and before it attaches anything. A test that wants to do something while a restore is
+    /// under way sets it and lets it return when it is done, instead of hoping that the restore takes long enough.
+    public var restoreHold: (@Sendable () async -> Void)? {
+        get { latencyLock.withLock { hold } }
+        set { latencyLock.withLock { hold = newValue } }
+    }
+    private var hold: (@Sendable () async -> Void)?
 
     public let libraryVersion = "2.0.1"
     public let syntax: SQLSyntax
@@ -244,6 +252,7 @@ final class MockInstance: Instance, @unchecked Sendable {
         func tell(_ event: RestoreEvent) { for listener in lock.withLock({ Array(restoreListeners.values) }) { listener.yield(event) } }
         lock.withLock { restoring += 1 }
         tell(.started(attachments: state.attachments.map(\.name)))
+        await engine.restoreHold?()
         var report = RestoreReport()
         func done(_ item: RestoreItem) { report.items.append(item); tell(.item(item)) }
         for name in state.extensions { done(RestoreItem(kind: .extension, name: name, outcome: .restored)) }

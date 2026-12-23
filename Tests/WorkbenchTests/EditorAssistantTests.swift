@@ -251,7 +251,7 @@ import DuckDBEngine
         await desk.move(to: 11)
         for _ in 0..<4 { await desk.backspace() }
         await desk.type("nme")
-        await desk.key(.dismiss)
+        desk.key(.dismiss)
         await desk.pause(1)
         let mark = try #require(desk.session.liveError)
         #expect((desk.text as NSString).substring(with: mark.range) == "nme")
@@ -275,6 +275,71 @@ import DuckDBEngine
         #expect(desk.session.liveError == nil)
         await desk.pause()
         guard case .result? = desk.previews.last else { Issue.record("\(desk.previews)"); return }
+        await desk.close()
+    }
+
+    /// A part of a statement is previewed alone: a step in towards the cursor and out again, a crumb, a click
+    /// with the key held, Esc. What is chosen stays while the cursor moves and while its statement is edited, and
+    /// is given up by an edit outside it.
+    @Test func aPartOfAStatementIsPreviewedAlone() async throws {
+        let desk = try await AssistedDesk(setup: ["CREATE TABLE ships (name VARCHAR, tonnage INTEGER)", "INSERT INTO ships VALUES ('Batavia', 650), ('Halve Maen', 80)"])
+        var targets: [PreviewTargetInfo?] = []
+        desk.assistant.onTargetChange = { targets.append($0) }
+        func columns() -> [String]? { if case .result(let handle, _, _)? = desk.previews.last { return handle.columns.map(\.name) } else { return nil } }
+        func titles() -> [String] { desk.assistant.crumbs.map(\.title) }
+        let text = "WITH heavy AS (SELECT name FROM ships WHERE tonnage > 100) SELECT count(*) AS n FROM heavy;\nSELECT 42 AS answer;"
+        await desk.paste(text)
+        // The cursor in the CTE: the whole statement is previewed, the crumbs name it and the part the cursor is in.
+        await desk.move(to: 20)
+        await desk.pause()
+        #expect(columns() == ["n"] && titles() == ["whole query", "heavy"] && desk.assistant.hasPreviewParts)
+        #expect(desk.assistant.liveQuery.target?.isWholeStatement == true && desk.assistant.targetedPart == nil)
+        // One step in: the CTE alone. Its rows are the preview, and it is the part that is marked.
+        #expect(desk.assistant.narrowPreview(inwards: true))
+        await desk.pause()
+        #expect(columns() == ["name"] && desk.assistant.liveQuery.target?.kind == .cte && desk.assistant.liveQuery.target?.name == "heavy")
+        #expect(desk.assistant.targetedPart == NSRange(location: 15, length: 42) && targets.last??.title == "heavy")
+        // (There is nothing further in; the cursor is free, and typing inside the statement keeps the part.)
+        #expect(!desk.assistant.narrowPreview(inwards: true))
+        await desk.move(to: 75)
+        await desk.pause()
+        #expect(columns() == ["name"] && titles() == ["whole query", "heavy"])
+        await desk.move(to: 26)
+        await desk.type(", tonnage")
+        await desk.pause()
+        #expect(columns() == ["name", "tonnage"] && desk.assistant.liveQuery.target?.kind == .cte)
+        // One step out, and in again by the crumb.
+        await desk.move(to: 20)
+        #expect(desk.assistant.narrowPreview(inwards: false))
+        await desk.pause()
+        #expect(columns() == ["n"] && desk.assistant.targetedPart == nil && !desk.assistant.narrowPreview(inwards: false))
+        desk.assistant.chooseCrumb(1)
+        await desk.pause()
+        #expect(columns() == ["name", "tonnage"])
+        // Esc: the whole statement under the cursor again.
+        #expect(desk.assistant.cancel() && !desk.assistant.targeting.isNarrowed)
+        await desk.pause()
+        #expect(columns() == ["n"] && !desk.assistant.cancel())
+        // A click with the key held, in the CTE's body, from another statement: chosen, wherever the cursor is.
+        // On an item of the select list it is that item; elsewhere the innermost part.
+        await desk.move(to: desk.text.utf16.count - 11)
+        await desk.pause()
+        #expect(columns() == ["answer"] && titles() == ["whole query"])
+        #expect(desk.assistant.choosePreview(at: 30))
+        await desk.pause()
+        #expect(columns() == ["tonnage"] && desk.assistant.liveQuery.target?.kind == .expression)
+        #expect(desk.assistant.choosePreview(at: 37))
+        await desk.pause()
+        #expect(columns() == ["name", "tonnage"] && titles() == ["whole query", "heavy"])
+        // An edit outside its statement gives it up: the preview follows what is typed.
+        await desk.type("1")
+        await desk.pause()
+        #expect(columns() == ["answer"] && !desk.assistant.targeting.isNarrowed)
+        // What was the target is chosen again (a tab that comes back).
+        let kept = PreviewTargetInfo(kind: .cte, name: "heavy", range: NSRange(location: 15, length: 51), statementIndex: 0)
+        #expect(desk.assistant.selectPreviewTarget(kept))
+        await desk.pause()
+        #expect(columns() == ["name", "tonnage"] && desk.assistant.targetedPart?.location == 15)
         await desk.close()
     }
 

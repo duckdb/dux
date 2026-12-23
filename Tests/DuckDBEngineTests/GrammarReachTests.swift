@@ -39,7 +39,7 @@ import Testing
             #expect(syntax.semanticTokens(in: text).isEmpty)
             let context = syntax.context(in: text, at: (text as NSString).length)
             #expect(context.expected.isEmpty)
-            #expect(Date().timeIntervalSince(started) < 1.5, "\(Date().timeIntervalSince(started)) s for \(text.prefix(40))")
+            #expect(Date().timeIntervalSince(started) < TestTiming.bound(1.5), "\(Date().timeIntervalSince(started)) s for \(text.prefix(40))")
             // What does not ask the grammar is as it was: the tokens.
             #expect(!syntax.tokens(in: text).isEmpty)
         }

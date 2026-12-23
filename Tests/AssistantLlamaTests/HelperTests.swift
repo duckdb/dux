@@ -5,6 +5,7 @@
 import Assistant
 @testable import AssistantLlama
 import Foundation
+import TestServer
 import Testing
 
 @Suite struct TheHelperAndItsProtocol {
@@ -29,11 +30,16 @@ import Testing
     }
 
     @Test func theWholeModelGoesOnTheGPUUnlessALayerCountIsGiven() async throws {
-        // The app: all layers, as it always was.
+        // The app: all layers, as it always was. (On Windows the helper is left to say how many fit the card's memory.)
         let rig = try Rig()
         _ = await rig.events(request())
         let launch = try #require(rig.launches.first)
-        #expect(launch[try #require(launch.firstIndex(of: "-ngl")) + 1] == "99")
+        #if os(Windows)
+        let all = "auto"
+        #else
+        let all = "99"
+        #endif
+        #expect(launch[try #require(launch.firstIndex(of: "-ngl")) + 1] == all)
         await rig.close()
         // `duckdb-ask --gpu-layers 0` (DUCKDB_APP_GPU_LAYERS): the processor only.
         let onProcessor = try Rig(gpuLayers: 0)
@@ -144,6 +150,63 @@ import Testing
         await rig.close()
     }
 
+    /// Two helpers and one port: the second is given the port the first listens on, and does not get to it (the
+    /// stand-in for it waits half a minute before it finds the port taken, as a helper may that is slow to start). What
+    /// answers on that port meanwhile is the first one, which says that it is ready, but not to this key.
+    @Test func aPortThatAnotherHelperAnswersOnIsNotTakenForThisOne() async throws {
+        let first = try Rig(answers: ["```sql\nSELECT 'first' AS helper\n```"])
+        #expect(await first.events(request()).last == .statement("SELECT 'first' AS helper"))
+        let taken = try #require(first.ports.first)
+        // (The ports as they were handed out: a helper that is ended this early may not have written down its start.)
+        let handed = Box<[Int]>([])
+        let second = try Rig(answers: ["```sql\nSELECT 'second' AS helper\n```"], pickPort: {
+            let port = handed.value.isEmpty ? taken : LlamaHelper.freePort()
+            if let port { handed.change { $0.append(port) } }
+            return port
+        }, more: ["FAKE_LLAMA_LATE": String(taken)])
+        let began = Date()
+        #expect(await second.events(request()).last == .statement("SELECT 'second' AS helper"))
+        // (Not after the half minute: at the first answer that the key did not prove.)
+        #expect(Date().timeIntervalSince(began) < 20)
+        #expect(handed.value.count == 2 && handed.value.first == taken && handed.value.last != taken && second.ports.last == handed.value.last)
+        #expect(await second.helper.starts == 2)
+        // The collision did happen: the first helper was asked with the second one's key, once, and for nothing
+        // but who it is. No question went to it, and it answers its own as before.
+        #expect(first.refused == ["/v1/models"])
+        #expect(first.requests.count == 1 && second.requests.count == 1)
+        #expect(await first.events(request()).last == .statement("SELECT 'first' AS helper"))
+        #expect(await second.events(request()).last == .statement("SELECT 'second' AS helper"))
+        #expect(await first.helper.starts == 1)
+        #expect(await second.helper.starts == 2)
+        await second.close()
+        await first.close()
+    }
+
+    /// The same with a program that is no helper at all and says yes to whatever it is asked.
+    @Test func aPortThatAProgramSayingYesToEverythingAnswersOnIsNotTakenForTheHelper() async throws {
+        let stranger = try LoopbackServer()
+        let asked = Box<[String]>([])
+        Thread.detachNewThread {
+            stranger.serve { connection in
+                guard let request = connection.request() else { return }
+                asked.change { $0.append(request.path) }
+                connection.reply(200, body: Data(#"{"status":"ok"}"#.utf8))
+            }
+        }
+        let handed = Box<[Int]>([])
+        let rig = try Rig(pickPort: {
+            let port = handed.value.isEmpty ? stranger.port : LlamaHelper.freePort()
+            if let port { handed.change { $0.append(port) } }
+            return port
+        }, more: ["FAKE_LLAMA_LATE": String(stranger.port)])
+        #expect(await rig.events(request()).last == .statement("SELECT 42 AS answer"))
+        #expect(handed.value.count == 2 && handed.value.first == stranger.port && handed.value.last != stranger.port && rig.ports.last == handed.value.last)
+        #expect(await rig.helper.starts == 2)
+        #expect(asked.value == ["/health", "/v1/models"])
+        await rig.close()
+        stranger.stop()
+    }
+
     @Test func aHelperThatDiesUnderAQuestionIsStartedAgainOnce() async throws {
         let rig = try Rig(mode: "die-once")
         let events = await rig.events(request())
@@ -186,7 +249,7 @@ import Testing
         #expect(await waitUntil { rig.requests.count == 1 })
         began.change { $0 = Date() }
         task.cancel()
-        #expect(await waitUntil(3) { rig.notes.contains { $0["disconnected"] as? Bool == true } })
+        #expect(await waitUntil { rig.notes.contains { $0["disconnected"] as? Bool == true } })
         #expect(Date().timeIntervalSince(began.value ?? Date()) < 2)
         let events = await task.value
         #expect(!events.contains { if case .statement = $0 { return true } else { return false } })
@@ -236,8 +299,8 @@ import Testing
         let took = Date().timeIntervalSince(began)
         // (Nothing is waited for: two signals and a pipe closed. Half a second is for a machine that is busy; the wait it replaces was a second, two while the app runs.)
         #expect(took < 0.5, "leaving took \(took) s")
-        #expect(await waitUntil(3) { !isAlive(pid) || Self.isZombie(pid) }, "the helper is still there")
-        #expect(await waitUntil(3) { watchers().isEmpty }, "the watcher is still there: \(watchers())")
+        #expect(await waitUntil { !isAlive(pid) || Self.isZombie(pid) }, "the helper is still there")
+        #expect(await waitUntil { watchers().isEmpty }, "the watcher is still there: \(watchers())")
         // (Its number is not handed out again while this process has not taken note of its end, which stopping does.)
         await rig.close()
     }
@@ -253,11 +316,11 @@ import Testing
         let watchers = { Self.children(of: getpid()).filter { $0.command.contains("kill \"$0\"") && $0.command.hasSuffix(" \(pid)") } }
         let stopping = Task.detached { await rig.helper.stop() }
         // (The stop has taken the watcher and is in its wait.)
-        #expect(await waitUntil(1.5) { watchers().isEmpty })
+        #expect(await waitUntil { watchers().isEmpty })
         #expect(isAlive(pid) && !Self.isZombie(pid))
         let began = Date()
         rig.helper.endForExit()
-        #expect(await waitUntil(1) { !isAlive(pid) || Self.isZombie(pid) }, "the helper is still there")
+        #expect(await waitUntil { !isAlive(pid) || Self.isZombie(pid) }, "the helper is still there")
         // (Before the helper was kept in reach of the exit, it lived until the stop's own two seconds were over.)
         #expect(Date().timeIntervalSince(began) < 1)
         await stopping.value
@@ -272,7 +335,7 @@ import Testing
         ps.standardOutput = output
         guard (try? ps.run()) != nil else { return [] }
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        ps.waitUntilExit()
+        ps.waitForExit()
         return text.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
             guard parts.count == 4, let pid = Int32(parts[0]), Int32(parts[1]) == parent, !parts[2].hasPrefix("Z") else { return nil }
@@ -291,7 +354,7 @@ import Testing
         ps.standardOutput = output
         guard (try? ps.run()) != nil else { return false }
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        ps.waitUntilExit()
+        ps.waitForExit()
         return text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("Z")
         #endif
     }
@@ -341,6 +404,190 @@ import Testing
         #expect((await rig.helper.lastLoadSeconds ?? 0) >= 0.5)
         await rig.close()
     }
+
+    // A model that takes longer to load than a helper may be silent: it says that it is loading, and is waited for.
+    @Test func aLoadThatTakesLongIsWaitedForWhileTheHelperSaysItIsLoading() async throws {
+        // (The limit of silence is three seconds here, and the load takes six.)
+        let rig = try Rig(mode: "slow", startTimeout: 3, loadSeconds: 6)
+        let events = await rig.events(request())
+        #expect(events.last == .statement("SELECT 42 AS answer"), "\(events) \(rig.helper.logTail)")
+        // Where it computes, as it said itself: kept, and in the log in plain words.
+        #expect(await rig.helper.acceleration?.processor == "AVX2")
+        #expect((try? String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8))?.contains("the model runs on the processor (AVX2)") == true)
+        #expect((await rig.helper.lastLoadSeconds ?? 0) >= 5.9)
+        // What is said meanwhile: the name at first, then the size of the file and the time so far.
+        #expect(events.first == .status("Loading Test Model…"))
+        #expect(events.contains(.status("Loading Test Model · 1 KB · 3 s")), "\(events)")
+        // The log: what the app noted, and what the helper wrote.
+        let log = try String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8)
+        #expect(log.contains("[app]") && log.contains("starting the model's helper") && log.contains("model.gguf") && log.contains("listening on") && log.contains("ready after"), "\(log)")
+        await rig.close()
+    }
+
+    @Test func aHelperThatGivesNoSignOfItselfIsGivenUp() async throws {
+        let rig = try Rig(mode: "stall", startTimeout: 1)
+        let began = Date()
+        let events = await rig.events(request())
+        guard case .failed(.runtime(let text)) = events.last else { Issue.record("\(events)"); return }
+        #expect(text.hasPrefix("The model's helper started but gave no sign of itself for 1 seconds.") && text.contains("llama-server.log"), "\(text)")
+        #expect(Date().timeIntervalSince(began) < 15)
+        #expect(await rig.helper.isRunning == false)
+        let log = try String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8)
+        #expect(log.contains("given up after"), "\(log)")
+        await rig.close()
+    }
+
+    @Test func aHelperThatDiesWhileItLoadsIsSaidWithHowItEnded() async throws {
+        let rig = try Rig(mode: "dies", startTimeout: 10)
+        let events = await rig.events(request())
+        guard case .failed(.runtime(let text)) = events.last else { Issue.record("\(events)"); return }
+        #expect(text == "The model's helper stopped while it was starting (status 3): llama_model_load: something went wrong half way", "\(text)")
+        let log = try String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8)
+        #expect(log.contains("ended while starting") && log.contains("something went wrong half way"), "\(log)")
+        await rig.close()
+    }
+
+    #if !os(Windows)
+    @Test func whenTheHelperForTheGraphicsCardDoesNotComeUpThePlainOneIsUsed() async throws {
+        let rig = try Rig(executable: URL(fileURLWithPath: "/usr/bin/false"), startTimeout: 10, plain: Rig.fake)
+        let events = await rig.events(request())
+        #expect(events.last == .statement("SELECT 42 AS answer"), "\(events)")
+        #expect(await rig.helper.usesPlain)
+        #expect(await rig.helper.acceleration?.why == "the helper for the graphics card did not start")
+        let log = try String(contentsOf: try #require(rig.helper.logFile), encoding: .utf8)
+        #expect(log.contains("program: \(Rig.fake.path)") && log.contains("did not come up"), "\(log)")
+        // (And it stays the helper: the next question does not try the other one again.)
+        await rig.helper.stop()
+        _ = await rig.events(request())
+        #expect(await rig.helper.starts == 3)
+        await rig.close()
+    }
+    #endif
+
+    @Test func whereTheModelComputesIsReadFromWhatTheHelperSays() {
+        let processor = "0.00.007.505 I cmn  common_param: system_info: n_threads = 8 (n_threads_batch = 8) / 16 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | AVX512 = 0 | LLAMAFILE = 1 | REPACK = 1 |"
+        let arm = "system_info: n_threads = 12 (n_threads_batch = 12) / 12 | CPU : NEON = 1 | ARM_FMA = 1 | DOTPROD = 1 | LLAMAFILE = 1 | REPACK = 1 |"
+        let card = "0.00.310.112 I llama_model_load_from_file_impl: using device Vulkan0 (NVIDIA GeForce RTX 4050 Laptop GPU) (unknown id) - 5862 MiB free"
+        let chip = "llama_model_load_from_file_impl: using device Vulkan0 (Intel(R) Arc(TM) Graphics) (0000:00:02.0) - 7921 MiB free"
+
+        // A graphics card, with part of the model and with all of it.
+        var found = LlamaAcceleration.read([processor, card, "load_tensors: offloading 24 repeating layers to GPU", "load_tensors: offloaded 25/33 layers to GPU"], forGraphics: true)
+        #expect(found == LlamaAcceleration(device: "NVIDIA GeForce RTX 4050 Laptop GPU", offloaded: 25, layers: 33, processor: "AVX2", memory: 5_862 << 20))
+        #expect(found.words == "runs on NVIDIA GeForce RTX 4050 Laptop GPU, 25 of 33 layers" && found.usesGraphics)
+        found = LlamaAcceleration.read([chip, "load_tensors: offloaded 33/33 layers to GPU"], forGraphics: true)
+        #expect(found.words == "runs on Intel(R) Arc(TM) Graphics, 33 of 33 layers")
+        #expect(LlamaAcceleration.read(["x: using device MTL0 (Apple M3 Max) (unknown id) - 27647 MiB free", "load_tensors: offloaded 29/29 layers to GPU"], forGraphics: true).words
+                == "runs on Apple M3 Max, 29 of 29 layers")
+
+        // The plain helper: the processor, and which of its instructions.
+        found = LlamaAcceleration.read(["warning: no usable GPU found, --gpu-layers option will be ignored", processor])
+        #expect(found == LlamaAcceleration(processor: "AVX2") && found.words == "runs on the processor (AVX2)" && !found.usesGraphics)
+        #expect(LlamaAcceleration.read([arm]).words == "runs on the processor (NEON with dot product)")
+        #expect(LlamaAcceleration.read([processor.replacingOccurrences(of: "AVX512 = 0", with: "AVX512 = 1")]).words == "runs on the processor (AVX512)")
+        #expect(LlamaAcceleration.read([]).words == "runs on the processor")
+
+        // A helper for a graphics card that computes on the processor says why: no card, a card with none of the
+        // layers, and the plain helper in the place of one that did not start.
+        #expect(LlamaAcceleration.read(["ggml_vulkan: No devices found.", processor], forGraphics: true).words
+                == "runs on the processor (AVX2): no graphics card it can use was found")
+        #expect(LlamaAcceleration.read([processor], forGraphics: true).words == "runs on the processor (AVX2): no graphics card it can use was found")
+        found = LlamaAcceleration.read([processor, card, "load_tensors: offloaded 0/33 layers to GPU"], forGraphics: true)
+        #expect(found.words == "runs on the processor (AVX2): none of the model's layers went to NVIDIA GeForce RTX 4050 Laptop GPU" && found.device == nil)
+        #expect(LlamaAcceleration.read([processor], fellBack: true).words == "runs on the processor (AVX2): the helper for the graphics card did not start")
+
+        // Only these lines of the thousands are kept.
+        #expect(LlamaAcceleration.isOfInterest(card) && LlamaAcceleration.isOfInterest(processor) && LlamaAcceleration.isOfInterest("load_tensors: offloaded 0/33 layers to GPU"))
+        #expect(!LlamaAcceleration.isOfInterest("llama_model_loader: - kv   3: general.name str = Pond"))
+    }
+
+    /// Before a helper has loaded the model, the list of models says where it is expected to compute, as an
+    /// expectation: from what the system names (a Mac), from what the helper for graphics cards found the last
+    /// time (Windows), or both ways it can go.
+    @Test func whereTheModelWillComputeIsSaidAsAnExpectation() throws {
+        // What the build and the system say: a Mac's graphics processor, part of a model on one, the processor.
+        let chip = ModelCompute.graphics(.init(name: "Apple M3 Max"))
+        #expect(chip.expected == "will run on Apple M3 Max" && LlamaRuntime.expectation(compute: chip) == "will run on Apple M3 Max")
+        #expect(ModelCompute.graphics(.init(name: "Apple M3 Max", layers: .some)).expected == "will run partly on Apple M3 Max, the rest on the processor")
+        #expect(ModelCompute.sharedGraphics.expected == "will run on the graphics processor")
+        #expect(ModelCompute.processor.expected == "will run on the processor" && ModelCompute.graphics(.init(name: "Apple M3 Max", layers: .none)).expected == "will run on the processor")
+        #expect(LlamaRuntime.expectation(compute: .processor) == "will run on the processor")
+        // No layers for a graphics card, whatever there is: the processor.
+        #expect(LlamaRuntime.expectation(compute: chip, layers: 0) == "will run on the processor")
+        #expect(LlamaRuntime.expectation(compute: .processor, layers: 0, graphics: .chosen) == "will run on the processor")
+
+        // The helper for graphics cards. This computer has nothing it could start with: the processor, and why.
+        #expect(LlamaRuntime.expectation(compute: .processor, graphics: .cannotStart) == "will run on the processor: no graphics card it can use was found")
+        // It will be started and has never loaded a model here: it may find a card, or not.
+        #expect(LlamaRuntime.expectation(compute: .processor, graphics: .chosen) == "will run on a graphics card if one can be used, otherwise on the processor")
+        // It has: what it found then is expected again, without the layers, which were one model's.
+        let card = LlamaAcceleration(device: "NVIDIA GeForce RTX 4050 Laptop GPU", offloaded: 25, layers: 33, processor: "AVX2")
+        #expect(card.expected() == "will run on NVIDIA GeForce RTX 4050 Laptop GPU, 25 of 33 layers")
+        #expect(LlamaRuntime.expectation(compute: .processor, graphics: .chosen, remembered: card) == "will run on NVIDIA GeForce RTX 4050 Laptop GPU")
+        let none = LlamaAcceleration(processor: "AVX2", why: "no graphics card it can use was found")
+        #expect(LlamaRuntime.expectation(compute: .processor, graphics: .chosen, remembered: none) == "will run on the processor (AVX2): no graphics card it can use was found")
+        // (Not asked of the plain helper: what the other one found is not this one's.)
+        #expect(LlamaRuntime.expectation(compute: .processor, graphics: .none, remembered: card) == "will run on the processor")
+
+        // What a helper found is kept beside its log, under its name, for the next launch.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("runs-on-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(LlamaAcceleration.remembered(in: folder, helper: LlamaRuntime.graphicsHelperName) == nil)
+        card.remember(in: folder, helper: LlamaRuntime.graphicsHelperName)
+        #expect(LlamaAcceleration.remembered(in: folder, helper: LlamaRuntime.graphicsHelperName) == card)
+        #expect(LlamaAcceleration.remembered(in: folder, helper: "llama-server.exe") == nil)
+        none.remember(in: folder, helper: LlamaRuntime.graphicsHelperName)
+        #expect(LlamaAcceleration.remembered(in: folder, helper: LlamaRuntime.graphicsHelperName) == none)
+        try Data("not what was written".utf8).write(to: try #require(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first))
+        #expect(LlamaAcceleration.remembered(in: folder, helper: LlamaRuntime.graphicsHelperName) == nil)
+    }
+
+    @Test func howManyThreadsTheHelperIsGiven() {
+        // Twelve cores of one kind: all of them. Eight cores, each with two halves, are eight entries: eight.
+        #expect(LlamaThreads.choose(classes: Array(repeating: 0, count: 12))?.count == 12)
+        // Six fast and eight efficient cores: the six. Two fast and eight efficient: all ten.
+        #expect(LlamaThreads.choose(classes: Array(repeating: 1, count: 6) + Array(repeating: 0, count: 8))?.count == 6)
+        #expect(LlamaThreads.choose(classes: [1, 1] + Array(repeating: 0, count: 8))?.count == 10)
+        #expect(LlamaThreads.choose(classes: []) == nil)
+        #expect(LlamaThreads.choose(classes: [1, 1] + Array(repeating: 0, count: 8))?.words.contains("too few fast ones") == true)
+    }
+
+    @Test func aModelTheMemoryHasRoomForIsKeptLonger() {
+        var configuration = LlamaHelperConfiguration(executable: Rig.fake, idleSeconds: 300)
+        let gigabyte: UInt64 = 1 << 30
+        #expect(LlamaHelper.idle(configuration, modelBytes: 3 << 30, memory: 16 * gigabyte) == 300)
+        configuration.roomyIdleSeconds = 1_800
+        #expect(LlamaHelper.idle(configuration, modelBytes: 3 << 30, memory: 16 * gigabyte) == 1_800)
+        #expect(LlamaHelper.idle(configuration, modelBytes: 6 << 30, memory: 16 * gigabyte) == 300)
+        #expect(LlamaHelper.idle(configuration, modelBytes: 0, memory: 16 * gigabyte) == 300)
+    }
+
+    @Test func aLoadThatNeverEndsIsGivenUpAtTheCeiling() async throws {
+        let rig = try Rig(mode: "slow", startTimeout: 10, loadCeiling: 2, loadSeconds: 600)
+        let events = await rig.events(request())
+        guard case .failed(.runtime(let text)) = events.last else { Issue.record("\(events)"); return }
+        #expect(text.hasPrefix("The model took too long to load"), "\(text)")
+        #expect(await rig.helper.isRunning == false)
+        await rig.close()
+    }
+
+    @Test func whatIsSaidWhileTheModelReadsALongPrompt() async throws {
+        let rig = try Rig(mode: "reads")
+        let events = await rig.events(request())
+        #expect(events.contains(.status("Reading the question · 50 %")) && events.contains(.status("Reading the question · 100 %")), "\(events)")
+        #expect(events.last == .statement("SELECT 42 AS answer"))
+        #expect(LlamaReading.words(done: 10, of: 2_000, seconds: 1) == nil && LlamaReading.words(done: 0, of: 0, seconds: 9) == nil)
+        #expect(LlamaLoading.words(model: "Q", bytes: 5_680_522_464, seconds: 75).hasPrefix("Loading Q · ") && LlamaLoading.words(model: "Q", bytes: 5_680_522_464, seconds: 75).hasSuffix(" · 1 min 15 s"))
+        await rig.close()
+    }
+
+    #if os(Windows)
+    @Test func howAHelperEndedIsSaidWithItsNumber() {
+        #expect(LlamaHelper.ending(Int32(bitPattern: 0xC000_001D)).contains("0xC000001D") && LlamaHelper.ending(Int32(bitPattern: 0xC000_001D)).contains("processor"))
+        #expect(LlamaHelper.ending(Int32(bitPattern: 0xC000_0135)).contains("0xC0000135") && LlamaHelper.ending(Int32(bitPattern: 0xC000_0135)).contains("missing"))
+        #expect(LlamaHelper.ending(1) == " (status 1)")
+        #expect(LlamaHelper.missingInstructions() == nil)
+    }
+    #endif
 
     @Test func aRequestWithoutTheKeyIsRefused() async throws {
         let rig = try Rig()

@@ -12,7 +12,7 @@ extension WorkbenchCoordinator {
     /// under Application Support, and the bundled client for Terminal mode.
     static func forApp(settings: AppSettings, environment: SessionEnvironment) -> WorkbenchCoordinator {
         let workbenchSettings = WorkbenchSettings()
-        return WorkbenchCoordinator(appSettings: settings, settings: workbenchSettings) {
+        return WorkbenchCoordinator(appSettings: settings, settings: workbenchSettings) { [environment] in
             // Everything the windows keep on disk is in folders named after the bundle
             // identifier, so that a copy of the app under another identifier (a preview build)
             // shares nothing with the installed one: Caches/<id>/results and /tmp, and the

@@ -63,7 +63,7 @@ private enum TheApp {
     static let settings: [SettingsPane: Set<String>] = {
         let store = UserDefaults(suiteName: untouchedSuite)!
         let rows = WorkbenchSettingsRows(settings: WorkbenchSettings(store: store), askSettings: AskSettings(store: store))
-        func names(in view: NSView) -> [String] {
+        @MainActor func names(in view: NSView) -> [String] {
             var own: [String] = []
             if let button = view as? NSButton, !(view is NSPopUpButton), !button.title.isEmpty { own.append(button.title) }
             if let field = view as? NSTextField, !field.isEditable, !field.stringValue.isEmpty { own.append(field.stringValue) }
@@ -198,7 +198,7 @@ private enum TheApp {
         let values = TheApp.values.values
         // The model the help speaks of: the one a Mac with the least memory that is offered a model gets.
         let catalogue = LlamaCatalogue.models.map(\.entry)
-        let model = try #require(ModelChoice.recommended(among: catalogue, physicalMemory: UInt64(ModelChoice.minimumTier.rawValue) << 30))
+        let model = try #require(ModelChoice.recommended(among: catalogue, on: .sharedGraphics(physicalMemory: UInt64(ModelChoice.minimumTier.rawValue) << 30)))
         // And the larger ones, each with the memory from which it is offered, its download and what it needs.
         let larger = try #require(values["model.larger"])
         for entry in catalogue where ModelChoice.isLarger(entry) {

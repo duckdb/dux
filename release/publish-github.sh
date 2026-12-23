@@ -9,6 +9,7 @@
 #   GH_REPO          owner/name of the repository the release is in
 #   GH_TOKEN         a token that may write the repository's contents (gh reads it)
 #   RELEASE_COMMIT   optional: the commit the files must have been built from
+#   PUBLISH_MARK_LATEST   yes (default) | with-windows | no: see step 5
 #
 # What it does, in this order, and stops at the first thing that is not right:
 #   1. reads release-macos.json (release/release-local.sh wrote it): it must be of this tag,
@@ -24,6 +25,12 @@
 #   5. marks the release as the latest: from here on the feed address
 #      (.../releases/latest/download/appcast-macos.xml) serves this release's feed and
 #      installed copies are offered the update. PUBLISH_MARK_LATEST=no leaves that out.
+#      PUBLISH_MARK_LATEST=with-windows marks it only when the Windows feed
+#      (dux-update-windows.json) is on the release too: "latest" is one mark for both
+#      platforms, and a release that is the latest without the Windows files answers every
+#      installed Windows copy that asks for updates, and the README's links to the Windows
+#      installers, with "not found". When they are not there yet the release is left as it
+#      is, and release/publish-github-windows.sh marks it when it has put them there.
 #
 # Only the files named in release-macos.json are touched; whatever else the release holds
 # (another platform's files) is left alone.
@@ -36,6 +43,9 @@ DIR="${1:?usage: publish-github.sh <folder>}"
 : "${GH_REPO:?set GH_REPO (owner/name)}"
 [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "RELEASE_TAG must be vX.Y.Z, got '$RELEASE_TAG'"
 [[ "$GH_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "GH_REPO must be owner/name"
+MARK="${PUBLISH_MARK_LATEST:-yes}"
+case "$MARK" in yes|with-windows|no) ;; *) fail "PUBLISH_MARK_LATEST is yes, with-windows or no" ;; esac
+WINDOWS_FEED_NAME=dux-update-windows.json
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUMMARY="$DIR/release-macos.json"
 [ -f "$SUMMARY" ] || fail "$SUMMARY not found"
@@ -44,10 +54,7 @@ PY="$(command -v python3)" || fail "python3 not found"
 
 # ---- 1. the files
 step "checking the files against release-macos.json"
-# Prints: the version, then one line "<sha256> <name> <where it is in the folder>" per file to
-# upload, the feed last. (A file is put on the release under its name; one that the summary
-# gives a "path" is in a folder of its own, like the disk image under its former name, which
-# cannot be beside the one whose name differs from it only in capitals.)
+# Prints: the version, then one line "<sha256> <name>" per file to upload, the feed last.
 LIST="$("$PY" -I - "$SUMMARY" "$DIR" "$RELEASE_TAG" "${RELEASE_COMMIT:-}" <<'PY'
 import hashlib, json, os, re, sys
 summary_path, folder, tag, commit = sys.argv[1:5]
@@ -63,8 +70,12 @@ if commit and s.get("commit") != commit: stop("the files were built from %s, the
 version = s.get("version", "")
 if tag != "v" + version: stop("version %s does not belong to tag %s" % (version, tag))
 feed = s.get("feedUrl", "").rsplit("/", 1)[-1]
-# The disk image under its fixed name, and once more under the former name of that file (links to it are out in the world).
-wanted = ["dux-%s-macos.zip" % version, "dux-%s.dmg" % version, "dux.dmg", "DUX.dmg", feed]   # DUX.dmg: the former name
+# The disk image under its fixed name once, as dux.dmg. Not under the former name of that file,
+# DUX.dmg, as well: on GitHub names that differ only in capitals are one name, the second upload
+# is refused, and the links to the former name are served by dux.dmg (release/fixed-names.sh).
+wanted = ["dux-%s-macos.zip" % version, "dux-%s.dmg" % version, "dux.dmg", feed]
+if len(set(name.lower() for name in wanted)) != len(wanted):
+    stop("two files to upload have one name when capitals are ignored: %s" % ", ".join(wanted))
 have = {f["name"]: f for f in s.get("files", [])}
 for kind in ("app", "dmg"):
     if (s.get("notarization", {}).get(kind) or {}).get("status") != "Accepted":
@@ -73,19 +84,16 @@ print(version)
 for name in wanted:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or name not in have:
         stop("release-macos.json does not list %s" % name)
-    where = have[name].get("path", name)
-    if not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*", where) or where.rsplit("/", 1)[-1] != name:
-        stop("release-macos.json says %s is at %r" % (name, where))
-    path = os.path.join(folder, where)
+    path = os.path.join(folder, name)
     if not os.path.isfile(path): stop("%s is not there" % path)
-    if name not in os.listdir(os.path.dirname(path)): stop("%s is not written that way in its folder" % path)
+    if name not in os.listdir(folder): stop("%s is not written that way in its folder" % path)
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     if h.hexdigest() != have[name]["sha256"] or os.path.getsize(path) != have[name]["bytes"]:
         stop("%s is not the file release-macos.json describes" % name)
-    print("%s %s %s" % (have[name]["sha256"], name, where))
+    print("%s %s" % (have[name]["sha256"], name))
 PY
 )"
 VERSION="$(printf '%s\n' "$LIST" | sed -n 1p)"
@@ -97,8 +105,12 @@ NOTES="$HERE/notes/$VERSION.md"
 # What the release of the tag holds: "<state> <name> <digest>" per asset, after a first line
 # "release <draft: true|false>". Nothing when there is no such release.
 release_state() {
-  gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
-    --jq '"release \(.draft)", (.assets[] | "\(.state) \(.name) \(.digest // "none")")' 2>/dev/null || true
+  # (Without a release the answer is an error, and gh prints the error's text where the answer
+  # would be: only an answer that came is passed on.)
+  local answer
+  answer="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
+    --jq '"release \(.draft)", (.assets[] | "\(.state) \(.name) \(.digest // "none")")' 2>/dev/null)" || return 0
+  printf '%s\n' "$answer"
 }
 
 # ---- 2. the release
@@ -124,14 +136,14 @@ fi
 # ---- 3. upload
 step "uploading"
 UPLOAD=()
-while read -r sha name where; do
+while read -r sha name; do
   there="$(printf '%s\n' "$STATE" | awk -v n="$name" '$1 == "uploaded" && $2 == n {print $3}')"
   if [ "$there" = "sha256:$sha" ]; then
     echo "$name is there already, the same file"
   elif [ -n "$there" ]; then
     fail "$name is on the release with other content ($there): a released file is never replaced. Release a new version instead."
   else
-    UPLOAD+=("$DIR/$where")
+    UPLOAD+=("$DIR/$name")
   fi
 done <<< "$FILES"
 # One by one, in the order of the list: the feed names the archive, so it goes last.
@@ -145,15 +157,21 @@ done
 # ---- 4. read back
 step "reading the release back"
 STATE="$(release_state)"
-while read -r sha name where; do
+while read -r sha name; do
   there="$(printf '%s\n' "$STATE" | awk -v n="$name" '$1 == "uploaded" && $2 == n {print $3}')"
   [ "$there" = "sha256:$sha" ] || fail "$name on the release is ${there:-missing}, expected sha256:$sha"
   echo "$name  sha256:$sha"
 done <<< "$FILES"
 
 # ---- 5. the latest release
-if [ "${PUBLISH_MARK_LATEST:-yes}" = "no" ]; then
+WINDOWS_FEED="$(printf '%s\n' "$STATE" | awk -v n="$WINDOWS_FEED_NAME" '$1 == "uploaded" && $2 == n {print $2}')"
+if [ "$MARK" = "no" ]; then
   step "PUBLISH_MARK_LATEST=no: the release is not marked as the latest; updates are not offered yet"
+elif [ "$MARK" = "with-windows" ] && [ -z "$WINDOWS_FEED" ]; then
+  step "the release is NOT marked as the latest yet: $WINDOWS_FEED_NAME is not on it"
+  echo "The Windows workflow marks it when it has put the Windows files there. Should there be"
+  echo "no Windows release of this tag, mark it by hand:"
+  echo "  gh release edit $RELEASE_TAG --repo $GH_REPO --latest"
 else
   step "marking $RELEASE_TAG as the latest release"
   gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --latest

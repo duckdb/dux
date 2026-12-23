@@ -31,6 +31,10 @@ focused Setting.TerminalFontSize
 number Setting.TerminalFontSize 14
 key Up
 number Setting.TerminalFontSize 15
+# When dux opens: the windows and tabs of last time, as it comes.
+key Tab
+focused Setting.RestoreWindowsAtLaunch
+chosen Setting.RestoreWindowsAtLaunch ^Restore windows and tabs from last time$
 # New windows open in the terminal; no question before a running session is closed.
 key Tab
 focused Setting.NewWindowMode
@@ -42,6 +46,10 @@ focused Setting.ConfirmBeforeClosing
 is Setting.ConfirmBeforeClosing on
 key Space
 is Setting.ConfirmBeforeClosing off
+# The load bars of the status line are shown as it comes (scene 50 switches them off).
+key Tab
+focused Setting.ShowLoadIndicator
+is Setting.ShowLoadIndicator on
 # (This copy was not installed: it does not update itself, and its switch says so.)
 enabled Setting.SUEnableAutomaticChecks no
 # The Ask section: the list of models with nothing downloaded, the query log's switch, the unpacked files.
@@ -106,6 +114,13 @@ key Tab
 focused Setting.AutoCloseBracketsAndQuotes
 key Tab
 focused Settings.Help.data
+# Data: databases of the last session are attached again; a new database is in memory, as it comes.
+key Tab
+focused Setting.ReattachDatabases
+is Setting.ReattachDatabases on
+key Tab
+focused Setting.KeepScratchDatabasesOnDisk
+is Setting.KeepScratchDatabasesOnDisk off
 key Tab
 focused Setting.ShowColumnExplorer
 is Setting.ShowColumnExplorer on

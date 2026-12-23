@@ -81,11 +81,15 @@ let qaSoak = ProcessInfo.processInfo.environment["QA_SOAK"] == "1"
         await controller.settle()
         held?.dispose(); held = nil
         controller.attach(session: nil)
-        // The janitor drops tables behind the statements.
-        try await Task.sleep(nanoseconds: 500_000_000)
-        let tables = await session.run("SELECT count(*) FROM duckdb_tables() WHERE database_name = '__duckdb_app_results'", onProgress: nil)
+        // The janitor drops tables behind the statements: looked at until only the question's own tables are left
+        // (after a fixed half second it had not caught up on a busy machine), for as long as a test waits.
         var count = -1
-        if case .result(let handle) = tables.status { count = Int(try await handle.page(offset: 0, count: 1).text(row: 0, column: 0) ?? "") ?? -1; handle.dispose() }
+        for _ in 0..<Int(TestTiming.patience * 10) {
+            let tables = await session.run("SELECT count(*) FROM duckdb_tables() WHERE database_name = '__duckdb_app_results'", onProgress: nil)
+            if case .result(let handle) = tables.status { count = Int(try await handle.page(offset: 0, count: 1).text(row: 0, column: 0) ?? "") ?? -1; handle.dispose() }
+            if count >= 0 && count <= 2 { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
         let bytes = instance.resultStoreByteSize
         let after = QAHeld.now()
         let calls = controller.engineCalls

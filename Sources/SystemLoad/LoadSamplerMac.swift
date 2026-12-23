@@ -2,9 +2,8 @@
 // for its processor time, its memory and its storage transfer.
 //
 // Public interfaces only (libproc's proc_pid_rusage and proc_listchildpids, both in the SDK's libproc.h), no
-// other program is run, and nothing is asked about any process that is not the app's. The system has no public
-// way to ask how many bytes a process moved over the network, so that is not read here: the network numbers are
-// the app's own count (TransferCounter). Nothing that is read leaves the process.
+// other program is run, and nothing is asked about any process that is not the app's. Nothing that is
+// read leaves the process.
 #if os(macOS)
 import Darwin
 import Foundation
@@ -20,11 +19,9 @@ public struct MacLoadSampler: Sendable {
     private let physicalMemory: UInt64
     /// Processor times come in the units of the machine's clock (not nanoseconds on Apple silicon).
     private let secondsPerTick: Double
-    private let counter: TransferCounter?
 
-    public init(root: Int32 = getpid(), counter: TransferCounter? = .shared) {
+    public init(root: Int32 = getpid()) {
         self.root = root
-        self.counter = counter
         cores = ProcessInfo.processInfo.activeProcessorCount
         physicalMemory = ProcessInfo.processInfo.physicalMemory
         var timebase = mach_timebase_info_data_t()
@@ -85,10 +82,7 @@ public struct MacLoadSampler: Sendable {
                 depth += 1
             }
         }
-        let transferred = counter?.totals
-        return LoadSample(time: Self.now(), processes: processes, ownProcesses: own,
-                          networkBytesReceived: transferred?.received, networkBytesSent: transferred?.sent,
-                          cores: cores, physicalMemory: physicalMemory)
+        return LoadSample(time: Self.now(), processes: processes, ownProcesses: own, cores: cores, physicalMemory: physicalMemory)
     }
 }
 #endif

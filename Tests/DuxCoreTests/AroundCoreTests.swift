@@ -132,5 +132,34 @@ extension CoreTests {
         // No client runs in the terminal: nothing to ask before closing.
         #expect(core.call(["cmd": "closeQuestion"]).isEmpty)
     }
+
+    /// The last window, with tables that are in memory, asks before it closes. "Close" is the answer for this
+    /// closing: the question does not come again. Cancel and Save Database As… take the closing back.
+    @Test func theQuestionAboutTablesInMemoryIsAskedOnceForAClosing() async throws {
+        let core = try Fixture.started()
+        try await Fixture.wait("the database to open") { (core.state()["phase"] as? String) == "open" }
+        _ = core.call(["cmd": "newTab"])
+        try await Fixture.run(core, "CREATE TABLE asked_once AS SELECT 1 AS n;")
+        func kind() -> String? { core.call(["cmd": "closeQuestion"])["kind"] as? String }
+        func answer(_ answer: String) { _ = core.call(["cmd": "closeAnswered", "kind": "tables", "answer": answer, "doNotAskAgain": false]) }
+        try await Fixture.wait("the question about the tables") { kind() == "tables" }
+        let question = core.call(["cmd": "closeQuestion"])
+        #expect(question["title"] as? String == FileWords.tablesInMemoryTitle(names: [core.model.title]))
+        #expect(question["confirm"] as? String == "Close" && question["saveAs"] as? String == FileWords.saveAs && question["doNotAsk"] as? String == FileWords.doNotAskAgain)
+        // Cancel: the window stays, and the next closing asks again. The same while the database is being saved.
+        answer("cancel")
+        #expect(kind() == "tables")
+        answer("saveAs")
+        #expect(kind() == "tables")
+        // Close: nothing is left to ask, however often the window asks the core.
+        answer("go")
+        #expect(core.call(["cmd": "closeQuestion"]).isEmpty && core.call(["cmd": "closeQuestion"]).isEmpty)
+        // (It was an answer for that closing, not "Don't ask again": a closing that is taken back asks the next time.)
+        answer("cancel")
+        #expect(kind() == "tables" && Core.outline.workbench.confirmLosingTables)
+        try await Fixture.run(core, "DROP TABLE asked_once;")
+        try await Fixture.wait("the question to go with the table") { kind() == nil }
+        _ = core.call(["cmd": "closeTab"])
+    }
 }
 #endif

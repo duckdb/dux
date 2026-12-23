@@ -1,0 +1,45 @@
+# Where the model computes, in Settings > Ask > Models, with the model that is on this computer (the smallest of
+# the list, Qwen3.5 4B: the one that is recommended where no graphics card takes a model). Before the first
+# question no helper has loaded the model: the line behind "In use" says what is expected, as an expectation.
+# Then a question is asked and Settings opened again at once: once the helper has loaded the model the line says
+# where it does run, in the helper's own words, and it changes while Settings is open.
+size 1200 800
+mode Ask
+wait Ask.Input 30 .*
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+wait Models.Status.qwen3.5-4b 20 ^In use · will run on\b
+text Models.Status.qwen3.5-4b
+# (What the list says of a larger model goes by the same finding: it is written into the log before and after.)
+text Models.Summary.qwen3.5-9b
+# (The keyboard's way to a line brings the list into sight.)
+focus Setting.AskHideQueryLog
+key Shift+Tab
+key Tab
+shot model-where-expected-light
+theme dark
+shot model-where-expected-dark
+theme light
+key Escape
+gone Page.Title
+clickat Ask.Input
+focused Ask.Input
+type How many orders are there?
+key Enter
+wait Ask.Stop 30 Stop
+key Ctrl+Comma
+wait Page.Title 10 ^Settings$
+text Models.Status.qwen3.5-4b
+wait Models.Status.qwen3.5-4b 600 ^In use · runs on\b
+text Models.Status.qwen3.5-4b
+text Models.Summary.qwen3.5-9b
+focus Setting.AskHideQueryLog
+key Shift+Tab
+key Tab
+shot model-where-loaded-light
+theme dark
+shot model-where-loaded-dark
+theme light
+key Escape
+gone Page.Title
+gone Ask.Stop 900

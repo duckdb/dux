@@ -33,7 +33,7 @@ key Ctrl+F
 focused Help.Search
 key Ctrl+A
 type xylophone
-wait Help.NoHits 5 Nothing
+wait Help.NoHits 5 ^No help page contains these words
 # Esc clears the search first: the topics are back.
 key Escape
 wait Help.Topic.shortcuts 5 ^Keyboard shortcuts$

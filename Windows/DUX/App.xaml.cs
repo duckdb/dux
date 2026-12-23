@@ -29,7 +29,11 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow(System.Environment.GetCommandLineArgs().Skip(1).ToArray());
+        var arguments = System.Environment.GetCommandLineArgs().Skip(1).ToArray();
+        // (Every window is a copy of the program. One that is started while others run and has only files for
+        // them, or a database that a window has open, gives them to that window and ends: the core decides.)
+        if (!Core.Launch(arguments)) { Exit(); return; }
+        window = new MainWindow(arguments);
         window.Activate();
     }
 }

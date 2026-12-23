@@ -533,8 +533,8 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
         guard !losing.isEmpty, settings.confirmLosingTables else { return true }
         let names = losing.map(\.model.title)
         let alert = NSAlert()
-        alert.messageText = names.count == 1 ? "\(names[0])’s tables are in memory" : "\(names.count) scratch databases have tables in memory"
-        alert.informativeText = "They are gone when \(AppIdentity.name) quits; Save Database As… keeps them in a file. Windows, query tabs and their texts come back the next time either way."
+        alert.messageText = FileWords.tablesInMemoryTitle(names: names)
+        alert.informativeText = FileWords.tablesInMemoryText(app: AppIdentity.name)
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Save Database As…")
@@ -812,9 +812,9 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
     /// A database file that does not exist yet: DuckDB creates it when it is opened.
     @objc func newDatabaseFile(_ sender: Any?) {
         let panel = NSSavePanel()
-        panel.message = "Create a DuckDB database file"
-        panel.prompt = "Create"
-        panel.nameFieldStringValue = "database.duckdb"
+        panel.message = FileWords.newDatabaseMessage
+        panel.prompt = FileWords.newDatabasePrompt
+        panel.nameFieldStringValue = FileWords.newDatabaseName
         if let type = UTType(filenameExtension: "duckdb") { panel.allowedContentTypes = [type] }
         panel.allowsOtherFileTypes = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -823,8 +823,8 @@ final class WorkbenchCoordinator: NSObject, NSMenuItemValidation, NSMenuDelegate
             existing.window.makeKeyAndOrderFront(nil)
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "“\(url.lastPathComponent)” is open"
-            alert.informativeText = "A database that is open in a window cannot be replaced by a new one. Close its window first, or choose another name."
+            alert.messageText = FileWords.isOpenTitle(name: url.lastPathComponent)
+            alert.informativeText = FileWords.isOpenText
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: existing.window)
             return

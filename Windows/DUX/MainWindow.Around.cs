@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     private TextBox? lastText;
     private ModelsList? modelsShown;
     private Action? aboutThemed;
-    private bool closeAnswered, askingToClose, aroundKeys;
+    private bool aroundKeys;
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 
     /// <summary>Closes the window as its own button does (the question before closing, the core's end).</summary>
@@ -90,6 +90,8 @@ public sealed partial class MainWindow
                         if (id == "query.older") { ClosePage(); args.Handled = true; }
                         return;
                     }
+                    // (In the terminal the keys of the Query menu are the client's: Ctrl+D ends its input.)
+                    if (mode == "terminal" && id.StartsWith("query.")) return;
                     Do(id);
                     args.Handled = true;
                 };
@@ -152,6 +154,14 @@ public sealed partial class MainWindow
                     continue;
                 }
                 var id = item.Text("id");
+                if (id == "file.openRecent")
+                {
+                    var recent = new MenuFlyoutSubItem { Text = item.Text("title"), IsEnabled = !grey.Contains(id) && page == null };
+                    Ui.Name(recent, "Menu." + id, item.Text("title"));
+                    FillRecent(recent, state);
+                    into.Insert(at++, recent);
+                    continue;
+                }
                 if (id == "app.updates")
                 {
                     // Check for Updates…, whether to check by itself, why not, and the version: the updater's own.
@@ -165,6 +175,8 @@ public sealed partial class MainWindow
                 MenuFlyoutItem entry = ticks ? new ToggleMenuFlyoutItem { IsChecked = ticked.Contains(id) } : new MenuFlyoutItem();
                 entry.Text = title;
                 entry.IsEnabled = !grey.Contains(id) && (page == null || WorksOverPage(id));
+                // (As on the Mac: there has to be a selection to use.)
+                if (id == "edit.useSelection" && !editor.HasSelectionForFind) entry.IsEnabled = false;
                 var keys = string.Join(", ", item.Part("keys")!.Value.EnumerateArray().Select(k => k.GetString()));
                 if (keys.Length > 0) entry.KeyboardAcceleratorTextOverride = keys;
                 Ui.Name(entry, "Menu." + id, title);
@@ -209,10 +221,18 @@ public sealed partial class MainWindow
                 if (mode == "ask") askPane.FocusInput(); else editor.FocusBox();
                 break;
             case "file.newTerminalWindow": case "file.reopenTab": case "view.hideQueryLog": case "query.nextTab": case "query.previousTab": case "query.livePreview":
-            case "query.older": case "query.newer": case "query.latest": case "query.clearResults": case "query.clearAll":
+            case "query.keep": case "query.older": case "query.newer": case "query.latest": case "query.clearResults": case "query.clearAll":
                 Core.Call("command", ("id", id));
                 break;
             case "file.open": ChooseFile(); break;
+            case "file.newDatabaseFile": NewDatabaseFile(); break;
+            case "file.saveAs": case "file.save":
+                // (As on the Mac: Save Database… is for a database that has no file; one that has is saved as it goes.)
+                if (id == "file.save" && !Core.Call("state").Part("files")!.Value.Flag("isScratch")) break;
+                SaveDatabaseAs();
+                break;
+            case "file.reopenWindow": Core.Call("reopenWindow"); break;
+            case "file.reopenSession": Core.Call("reopenSession"); break;
             case "file.attach": sidebarPane.Attach(Core.Call("sidebarAction", ("id", "attach"))); break;
             case "file.closeTab": if (mode == "sql") Core.Call(summaryShown ? "summaryClose" : "closeTab"); break;
             case "file.closeWindow": CloseAsThePersonDoes(); break;
@@ -225,6 +245,8 @@ public sealed partial class MainWindow
             case "edit.selectAll": box?.Focus(FocusState.Programmatic); box?.SelectAll(); break;
             case "edit.find": if (mode == "sql") editor.OpenFind(false); break;
             case "edit.replace": if (mode == "sql") editor.OpenFind(true); break;
+            case "edit.useSelection": if (mode == "sql") { editor.UseSelectionForFind(); editor.FocusBox(); } break;
+            case "view.clear": if (mode == "terminal") terminal.Clear(); break;
             case "query.run": if (RunText.Text != "Cancel") editor.Run(false); editor.FocusBox(); break;
             case "query.runAll": if (RunText.Text != "Cancel") editor.Run(true); editor.FocusBox(); break;
             case "query.cancel": Core.Call("cancel"); break;
@@ -261,6 +283,8 @@ public sealed partial class MainWindow
     internal static async void Browse(string address)
     {
         if (!address.StartsWith("https://")) return;
+        // (A scene that works the window by its keys opens no browser on the desktop it shares: the address is written down.)
+        if (Environment.GetEnvironmentVariable("DUX_NO_BROWSER") is { Length: > 0 }) { App.Say("browse: " + address); return; }
         try { await Launcher.LaunchUriAsync(new Uri(address)); } catch (Exception) { }
     }
 
@@ -276,6 +300,8 @@ public sealed partial class MainWindow
 
     private async void RenameTab()
     {
+        // (With a conversation in front the command is "Rename Conversation…", as on the Mac.)
+        if (mode == "ask") { askPane.RenameConversation(); return; }
         if (mode != "sql" || summaryShown) return;
         var state = Core.Call("state");
         var tabs = state.Part("tabs")!.Value.EnumerateArray().ToList();
@@ -398,34 +424,7 @@ public sealed partial class MainWindow
 
     // MARK: closing
 
-    /// <summary>True: the person is being asked whether to close while DuckDB runs in the terminal; the window stays until the answer.</summary>
-    private bool AsksBeforeClosing()
-    {
-        if (closeAnswered) return false;
-        if (askingToClose) return true;
-        var question = Core.Call("closeQuestion");
-        if (question.Text("title").Length == 0) return false;
-        askingToClose = true;
-        AskToClose(question);
-        return true;
-    }
-
-    private async void AskToClose(JsonElement question)
-    {
-        var again = new CheckBox { Content = question.Text("doNotAsk") };
-        Ui.Name(again, "Close.DoNotAsk", question.Text("doNotAsk"));
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(new TextBlock { Text = question.Text("text"), TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(again);
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Ui.Theme, Title = question.Text("title"), Content = panel, PrimaryButtonText = question.Text("confirm"), CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
-        var goes = false;
-        try { goes = await dialog.ShowAsync() == ContentDialogResult.Primary; } catch (Exception) { }
-        askingToClose = false;
-        Core.Call("closeAnswered", ("goAhead", goes), ("doNotAskAgain", again.IsChecked == true));
-        if (!goes) return;
-        closeAnswered = true;
-        CloseAsThePersonDoes();
-    }
+    // (The questions before the window closes are in MainWindow.Files.cs.)
 }
 
 /// <summary>A page that is shown over the mode's view.</summary>

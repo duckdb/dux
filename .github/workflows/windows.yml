@@ -30,9 +30,11 @@ permissions:
   contents: read
 
 # A newer push to a pull request replaces the run before it. Runs of main and of a tag are
-# never cancelled: a release that is half way must finish or fail on its own.
+# never cancelled: a release that is half way must finish or fail on its own. The kind of
+# run is part of the group, because only one run of a group can wait: without it a merge
+# into main would replace a run started by hand that is still waiting its turn.
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -72,6 +74,13 @@ jobs:
     env:
       # What scripts/build-windows.ps1 builds for.
       ARCH: ${{ matrix.arch }}
+      # A warning in what is ours stops the build here: in the Swift targets of this package
+      # (Package.swift reads the variable), in the C# projects and in the installer's source
+      # (scripts/build-windows.ps1). Not llama.cpp's. Only in this job: what is built to be
+      # signed and released is built as on a developer's machine.
+      DUX_WARNINGS_AS_ERRORS: "1"
+      # x64 gets the second helper, for graphics cards (llama-server-vulkan.exe), as the release does.
+      LLAMA_GPU: ${{ matrix.arch == 'amd64' && 'vulkan' || 'off' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -263,8 +272,11 @@ jobs:
               foreach ($p in $all) { if ($p.ParentProcessId -eq $parent -and -not $mine.ContainsKey($p.ProcessId)) { $mine[$p.ProcessId] = $p; $queue.Enqueue($p.ProcessId) } }
             }
             foreach ($p in $all) { if ($p.ExecutablePath -and $p.ExecutablePath.StartsWith($workspace, [StringComparison]::OrdinalIgnoreCase)) { $mine[$p.ProcessId] = $p } }
+            # (For the summary page, which names the test process that did not end by this list:
+            # scripts/windows-test-report.ps1. The output of the tests does not have it.)
+            [IO.File]::AppendAllLines($stopped, [string[]]@($mine.Values | Sort-Object CreationDate | ForEach-Object { "process`t{0}`t{1}`t{2:HH:mm:ss}`t{3}`t{4}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.ThreadCount, $_.Name }))
             $say = { param($text) [Console]::Out.WriteLine($text) }
-            & $say "::error::The tests did not end within $minutes minutes. They are stopped; the summary page names the tests that had no result."
+            & $say "::error::The tests did not end within $minutes minutes. They are stopped; the summary page names the test process that did not end."
             & $say "##[group]What was running when the time was up (the last of these that is a test process is where the tests stopped)"
             foreach ($p in ($mine.Values | Sort-Object CreationDate)) {
               $command = "$($p.CommandLine)"
@@ -465,6 +477,9 @@ jobs:
     timeout-minutes: 120
     env:
       ARCH: ${{ matrix.arch }}
+      # x64 gets the second helper, for graphics cards (llama-server-vulkan.exe): built with the Vulkan SDK
+      # that scripts/build-inputs.lock pins, which the script downloads, checks and unpacks.
+      LLAMA_GPU: ${{ matrix.arch == 'amd64' && 'vulkan' || 'off' }}
       # The number of this build, the program's fourth number: the same one the job `sign`
       # gives the installer, which the script refuses to make from an app of another number.
       # (The job `test` gives none, to the app and to the installer alike.)

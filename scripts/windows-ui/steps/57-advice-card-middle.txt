@@ -1,0 +1,24 @@
+# The advice in the list of models on a computer whose graphics card has 12 GB and took the whole of the smallest
+# model: the next larger model fits into the card's memory and is the recommended one, with the words the list has
+# for it; the two that do not fit say that part of them is computed on the processor.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+key F10
+wait Menu.DuckDB 5 ^DuckDB$
+clickat Menu.DuckDB
+clickat Menu.duckdb.models
+wait Models.Title 10 ^Models$
+wait Models.Memory 5 ^This computer has 64 GB of memory\.$
+wait Models.Row.small 5 ^Small Model 4B$
+wait Models.Badge.middle 5 ^Recommended for this computer$
+wait Models.Summary.middle 5 ^The model of the scene that a card with 12 GB takes whole\.$
+absent Models.Status.middle
+absent Models.Badge.small
+wait Models.Status.small 5 ^Below the recommended minimum: expect wrong answers$
+wait Models.Status.large 5 ^Will be slow on this computer$
+wait Models.Summary.large 5 ^Answers better than a smaller model, but slowly: it is larger than the memory of the graphics processor, so part of it is computed on the processor\.$
+wait Models.Status.largest 5 ^Will be slow on this computer$
+shot advice-card-12gb-light
+key Escape

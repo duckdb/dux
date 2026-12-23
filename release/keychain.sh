@@ -45,7 +45,14 @@ case "${1:-}" in
     security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >&2
     security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$MACOS_CERT_PASSWORD" \
       -T /usr/bin/codesign -T /usr/bin/security >&2
-    security import "$INTERMEDIATE" -k "$KEYCHAIN" >&2
+    # A .p12 that was exported with its chain has brought the intermediate along already: importing
+    # it once more fails with "The specified item already exists in the keychain", which is fine.
+    if ! SAID="$(security import "$INTERMEDIATE" -k "$KEYCHAIN" 2>&1)"; then
+      case "$SAID" in
+        *"already exists"*) ;;
+        *) printf '%s\n' "$SAID" >&2; exit 1 ;;
+      esac
+    fi
     # Lets codesign use the key without a prompt (there is nobody to answer one).
     security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
     # On the search list, before what is there, so that codesign finds the identity and its chain.

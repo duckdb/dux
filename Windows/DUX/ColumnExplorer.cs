@@ -32,6 +32,10 @@ internal sealed class ColumnExplorer : UserControl
     private const double HistogramHeight = 42, CardMargin = 8, CardPadding = 10;
 
     private readonly string id;
+    /// <summary>The result of an answer this explorer is about ("ask:r3"); null for the one beside the editor's result.</summary>
+    private readonly string? target;
+    /// <summary>The core says that the result of this explorer is gone (its rows are no longer kept).</summary>
+    public event Action? Gone;
     private readonly TextBlock title, basis, notice;
     private readonly ProgressRing ring;
     private readonly Button retry;
@@ -42,9 +46,10 @@ internal sealed class ColumnExplorer : UserControl
     private bool reporting;
     private (int First, int Count) reported = (-1, 0);
 
-    public ColumnExplorer(string id)
+    public ColumnExplorer(string id, string? target = null)
     {
         this.id = id;
+        this.target = target;
         IsTabStop = false;
         AutomationProperties.SetAutomationId(this, id);
         // (The brushes follow the theme: they are named in markup, not looked up once.)
@@ -87,7 +92,7 @@ internal sealed class ColumnExplorer : UserControl
         };
         list.ItemClick += (_, e) => { if (e.ClickedItem is int index) Chosen?.Invoke(index); };
         list.SizeChanged += (_, _) => ReportSoon();
-        retry.Click += (_, _) => { Core.Call("explorerRetry"); Refresh(); };
+        retry.Click += (_, _) => { Ask("explorerRetry"); Refresh(); };
         Content = root;
     }
 
@@ -156,10 +161,17 @@ internal sealed class ColumnExplorer : UserControl
 
     // MARK: what the core says
 
+    /// <summary>A command about this explorer: the editor's, or the one of the answer's result it was opened on.</summary>
+    private JsonElement Ask(string command, params (string Key, object? Value)[] values) =>
+        target == null ? Core.Call(command, values) : Core.Call(command, values.Append(("target", (object?)target)).ToArray());
+
     /// <summary>The panel and its cards as the core has them now.</summary>
-    public void Refresh()
+    public void Refresh() => Show(Ask("explorer"));
+
+    /// <summary>The panel and its cards as the core said them.</summary>
+    public void Show(JsonElement state)
     {
-        var state = Core.Call("explorer");
+        if (state.Flag("gone")) { Gone?.Invoke(); return; }
         shownRevision = state.Number("revision");
         Spoken = state.Text("name");
         title.Text = state.Text("title");
@@ -328,7 +340,7 @@ internal sealed class ColumnExplorer : UserControl
             var now = (first, last - first + 1);
             if (now == reported) return;
             reported = now;
-            Core.Call("explorerVisible", ("first", first), ("count", last - first + 1));
+            Ask("explorerVisible", ("first", first), ("count", last - first + 1));
         });
     }
 }

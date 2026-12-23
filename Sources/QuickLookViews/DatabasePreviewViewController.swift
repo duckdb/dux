@@ -750,7 +750,7 @@ final class EntryCell: NSView {
     }
 
     /// "5,000", "1.2M": as much as fits beside a name.
-    static func short(_ rows: Int) -> String {
+    nonisolated static func short(_ rows: Int) -> String {
         if rows >= 1_000_000_000 { return String(format: "%.1fB", Double(rows) / 1e9) }
         if rows >= 10_000_000 { return String(format: "%.0fM", Double(rows) / 1e6) }
         if rows >= 1_000_000 { return String(format: "%.1fM", Double(rows) / 1e6) }

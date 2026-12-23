@@ -1,0 +1,65 @@
+# Opening from outside the window. The app was started with a database file, as a double click in Explorer starts
+# it. Started again with the same file while it runs, the copy that was started ends and the window that has the
+# database comes forward: there is one window. Started with a file of SQL, that window gets a query tab with the
+# file's text; with a data file, a query tab that reads it. Started with nothing, there is a second window. What
+# was opened is in File > Open Recent and on Ask's start page.
+size 1200 800
+mode SQL
+wait Window.Title 30 ^shop$
+wait Sidebar.Item.shop.main.orders 20 Table orders
+launch "{back}\shop.duckdb"
+sleep 4000
+copies 1
+wait Window.Title 5 ^shop$
+launch "{back}\query.sql"
+wait Sql.Tabs 20 query\.sql
+copies 1
+wait Sql.Editor 10 ^SELECT city, count\(\*\) AS orders\s+FROM orders\s+GROUP BY ALL\s+ORDER BY ALL;\s*$
+clickat Sql.Editor
+key Ctrl+Enter
+wait Sql.Status 20 ^Run · 4 rows
+launch "{back}\cities.csv"
+wait Sql.Tabs 20 cities\.csv
+wait Sql.Status 20 6 rows
+copies 1
+shot open-outside-light
+# File > Open Recent has the three, the newest first.
+size 800 560
+clickat App.More
+clickat Menu.File
+clickat Menu.file.openRecent
+wait Menu.Recent.1 5 ^cities\.csv$
+wait Menu.Recent.2 5 ^query\.sql$
+wait Menu.Recent.3 5 ^shop\.duckdb$
+wait Menu.Recent.Clear 5 ^Clear Menu$
+screenshot open-recent-menu-light
+key Escape
+key Escape
+key Escape
+gone Menu.File
+# Ask's start page shows them.
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+wait Ask.Start.Recent 5 ^Recent$
+wait Ask.Start.Recent.1 5 cities\.csv, CSV
+wait Ask.Start.Recent.3 5 shop\.duckdb, Database
+inside Ask.Start.Recent.3
+shot open-recent-ask-light
+theme dark
+shot open-recent-ask-dark
+theme light
+# With nothing to open, a copy that is started is a new window.
+launch
+copies 2 20
+attach 20
+wait Window.Title 10 ^Scratch 1$
+# A recent file is opened from the start page of the new window: the database's window comes forward, there is no third.
+mode Ask
+wait Ask.Start.Recent.3 30 shop\.duckdb, Database
+clickat Ask.Start.Recent.3
+sleep 4000
+copies 2
+clickat Ask.Input
+key Alt+F4
+gone 20

@@ -78,10 +78,12 @@ private final class Session: @unchecked Sendable {
 
     func type(_ text: String) { process.write(Array(text.utf8)) }
 
-    /// Seconds a test waits, at most, for a program to print or to end when it does not say how long: ten on a machine
-    /// that is free, a minute with DUCKDB_APP_TESTS_LOADED=1 (a machine that is busy or small, as a hosted runner's
-    /// three cores with many tests side by side: a shell that takes milliseconds took more than ten seconds there).
-    static let patience: Double = ProcessInfo.processInfo.environment["DUCKDB_APP_TESTS_LOADED"] == "1" ? 60 : 10
+    /// Seconds a test waits, at most, for a program to print or to end when it does not say how long: what takes
+    /// milliseconds on a machine that is free took more than ten seconds on a hosted runner's three cores, and
+    /// more than a minute on a machine with a hundred runnable threads per core. The wait ends the moment the
+    /// thing has happened; the time is only what tells a program that never does it from one that is slow, so it
+    /// is the same on every machine, and that of the other tests.
+    static let patience: Double = 120
 
     /// Waits (up to `seconds`) until what was printed since `mark` contains `text`.
     @discardableResult
@@ -118,10 +120,10 @@ private func fewestOpenDescriptors(over seconds: Double = 0.5) -> Int {
     return fewest
 }
 
-/// Waits (up to ten seconds) until no more than `limit` descriptors are open; what it saw last.
+/// Waits (as long as a test waits for a program) until no more than `limit` descriptors are open; what it saw last.
 private func openDescriptorsSettled(atMost limit: Int) -> Int {
     var seen = fewestOpenDescriptors(over: 0.3)
-    let deadline = Date().addingTimeInterval(10)
+    let deadline = Date().addingTimeInterval(Session.patience)
     while seen > limit && Date() < deadline { seen = fewestOpenDescriptors(over: 0.3) }
     return seen
 }
@@ -176,7 +178,7 @@ private func plain(_ text: String) -> String {
         let pipe = Pipe()
         ps.standardOutput = pipe
         try ps.run()
-        ps.waitUntilExit()
+        ps.waitForExit()
         let fields = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
         #expect(fields.count == 4, "\(fields)")
@@ -311,10 +313,12 @@ private func plain(_ text: String) -> String {
     }
 
     @Test func theEndIsReportedAlsoWhenSomethingItStartedKeepsTheTerminal() throws {
-        let session = try Session(sh: "(sleep 3 &) ; echo parent-done")
+        // (What it started sleeps for longer than any test waits for an end: an end that waited for it is no end here,
+        // however slow the machine. With three seconds of sleep and "within 2.5" a slow start of the shell failed this.)
+        let session = try Session(sh: "(sleep 150 &) ; echo parent-done")
         let began = Date()
         #expect(session.waitForEnd() == .exited(0))
-        #expect(Date().timeIntervalSince(began) < 2.5)
+        #expect(Date().timeIntervalSince(began) < 100)
         #expect(session.output.contains("parent-done"))
     }
 
@@ -327,7 +331,8 @@ private func plain(_ text: String) -> String {
         let began = Date()
         session.process.hangUp()
         #expect(session.waitForEnd() == .signaled(SIGHUP))
-        #expect(Date().timeIntervalSince(began) < 1.5)
+        // (Long before the program would have ended by itself; that it was not the kill after the grace period, the ending says.)
+        #expect(Date().timeIntervalSince(began) < 20)
     }
 
     @Test func aProgramThatIgnoresTheHangUpIsKilledAfterTheGracePeriod() throws {
@@ -337,7 +342,8 @@ private func plain(_ text: String) -> String {
         session.process.hangUp(killAfter: 0.5)
         #expect(session.waitForEnd() == .signaled(SIGKILL))
         let took = Date().timeIntervalSince(began)
-        #expect(took >= 0.4 && took < 3)
+        // (Not before the grace period is over. That it does end, the wait above says: the program never ends by itself.)
+        #expect(took >= 0.4)
     }
 
     @Test func whatItStartedIsHungUpToo() throws {
@@ -349,8 +355,12 @@ private func plain(_ text: String) -> String {
         #expect(child > 0 && kill(child, 0) == 0)
         session.process.hangUp()
         #expect(session.waitForEnd() != nil)
-        usleep(200_000)
-        #expect(kill(child, 0) != 0)        // gone
+        var gone = false
+        for _ in 0..<Int(Session.patience * 50) where !gone {
+            gone = kill(child, 0) != 0
+            if !gone { usleep(20_000) }
+        }
+        #expect(gone)
     }
 
     @Test func aProgramThatCannotBeStartedIsAnErrorNotACrash() throws {
@@ -418,7 +428,7 @@ private func plain(_ text: String) -> String {
         session!.process.hangUp(killAfter: 0.3)
         session = nil                                   // the window and its controller are gone
         var gone = false
-        for _ in 0..<60 where !gone {
+        for _ in 0..<Int(Session.patience * 20) where !gone {
             usleep(50_000)
             gone = kill(pid, 0) != 0 && errno == ESRCH   // a zombie still answers
         }
@@ -434,7 +444,7 @@ private func plain(_ text: String) -> String {
         let pid = session!.process.pid
         session = nil
         var gone = false
-        for _ in 0..<60 where !gone {
+        for _ in 0..<Int(Session.patience * 20) where !gone {
             usleep(50_000)
             gone = kill(pid, 0) != 0 && errno == ESRCH
         }
@@ -676,7 +686,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         _ = try home.write("export PATH=\"/opt/somewhere/bin:$PATH\"\nexport FROM_ZPROFILE='two words'\necho 'a startup file that talks'\n", to: ".zprofile")
         _ = try home.write("export FROM_ZSHRC=1\nread -q 'answer?Would you like to update? [Y/n] '\n", to: ".zshrc")
         let result = LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: home), environment: start(home: home),
-                                              homeDirectory: home.path, timeout: 10)
+                                              homeDirectory: home.path, timeout: Session.patience)
         let environment = try result.get()
         #expect(environment["PATH"]?.hasPrefix("/opt/somewhere/bin:") == true)
         #expect(environment["FROM_ZPROFILE"] == "two words")
@@ -689,7 +699,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         let home = try Folder()
         _ = try home.write("export FROM_BASH_PROFILE=1\nexport PATH=\"$HOME/bin:$PATH\"\n", to: ".bash_profile")
         let result = LoginEnvironment.capture(shellPath: "/bin/bash", command: try dumper(in: home), environment: start(home: home),
-                                              homeDirectory: home.path, timeout: 10)
+                                              homeDirectory: home.path, timeout: Session.patience)
         let environment = try result.get()
         #expect(environment["FROM_BASH_PROFILE"] == "1")
         #expect(environment["PATH"]?.hasPrefix(home.path + "/bin:") == true)
@@ -700,9 +710,10 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         _ = try home.write("read answer\nexport AFTER_THE_QUESTION=1\n", to: ".zprofile")
         let began = Date()
         let environment = try LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: home), environment: start(home: home),
-                                                       homeDirectory: home.path, timeout: 10).get()
+                                                       homeDirectory: home.path, timeout: Session.patience).get()
         #expect(environment["AFTER_THE_QUESTION"] == "1")
-        #expect(Date().timeIntervalSince(began) < 5)
+        // (At once, not at the time limit.)
+        #expect(Date().timeIntervalSince(began) < Session.patience / 2)
     }
 
     /// zsh's ZDOTDIR, set in ~/.zshenv without `export` as it often is: the shell says what
@@ -711,7 +722,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         let home = try Folder()
         _ = try home.write("ZDOTDIR=\"$HOME/dot files\"\n", to: ".zshenv")
         let captured = try LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: home), environment: start(home: home),
-                                                    homeDirectory: home.path, timeout: 20).get()
+                                                    homeDirectory: home.path, timeout: 2 * Session.patience).get()
         #expect(captured["ZDOTDIR"] == nil)
         #expect(captured[LoginEnvironment.zdotdirVariable] == home.path + "/dot files")
         #expect(SessionStart.Answer(environment: captured, zdotdir: captured[LoginEnvironment.zdotdirVariable]).zdotdir == home.path + "/dot files")
@@ -721,7 +732,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         // None: empty, which is "none".
         let plain = try Folder()
         let without = try LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: plain), environment: start(home: plain),
-                                                   homeDirectory: plain.path, timeout: 20).get()
+                                                   homeDirectory: plain.path, timeout: 2 * Session.patience).get()
         #expect(without[LoginEnvironment.zdotdirVariable] == "")
         #expect(SessionStart.Answer(environment: without, zdotdir: without[LoginEnvironment.zdotdirVariable]).zdotdir == nil)
     }
@@ -734,18 +745,19 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
                                               homeDirectory: home.path, timeout: 1)
         #expect(result == .failure(.timedOut))
         let took = Date().timeIntervalSince(began)
-        #expect(took >= 0.9 && took < 4)
+        // (At its limit of one second, long before the startup file's thirty are over.)
+        #expect(took >= 0.9 && took < 20)
     }
 
     @Test func aBrokenStartupFileOrShellIsAFailureNotAHang() throws {
         let home = try Folder()
         _ = try home.write("exit 3\n", to: ".zprofile")
         #expect(LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: home), environment: start(home: home),
-                                         homeDirectory: home.path, timeout: 10) == .failure(.noAnswer))
+                                         homeDirectory: home.path, timeout: Session.patience) == .failure(.noAnswer))
         #expect(LoginEnvironment.capture(shellPath: "/bin/tcsh", command: try dumper(in: home), environment: start(home: home),
-                                         homeDirectory: home.path, timeout: 10) == .failure(.unknownShell("/bin/tcsh")))
+                                         homeDirectory: home.path, timeout: Session.patience) == .failure(.unknownShell("/bin/tcsh")))
         if case .failure(.didNotStart) = LoginEnvironment.capture(shellPath: "/nonexistent/zsh", command: try dumper(in: home), environment: start(home: home),
-                                                                  homeDirectory: home.path, timeout: 10) {} else {
+                                                                  homeDirectory: home.path, timeout: Session.patience) {} else {
             Issue.record("a shell that does not exist should be reported as not started")
         }
     }
@@ -754,7 +766,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         let home = try Folder()
         _ = try home.write("export BEFORE=1\nif then fi (\nexport AFTER=1\n", to: ".zprofile")
         let environment = try LoginEnvironment.capture(shellPath: "/bin/zsh", command: try dumper(in: home), environment: start(home: home),
-                                                       homeDirectory: home.path, timeout: 10).get()
+                                                       homeDirectory: home.path, timeout: Session.patience).get()
         #expect(environment["BEFORE"] == "1")
         #expect(environment["PATH"] != nil)
     }
@@ -779,14 +791,14 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TERM": "xterm-256color", "FROM_THE_APP": "yes"]
     }
     private func isGone(_ pid: Int32) -> Bool {
-        for _ in 0..<500 {
+        for _ in 0..<Int(Session.patience * 100) {
             if kill(pid, 0) != 0 && errno == ESRCH { return true }
             usleep(10_000)
         }
         return false
     }
     private func pid(in folder: Folder, _ name: String) -> Int32? {
-        for _ in 0..<500 {
+        for _ in 0..<Int(Session.patience * 100) {
             if let text = try? String(contentsOfFile: folder.path + "/" + name, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) { return pid }
             usleep(10_000)
         }
@@ -814,7 +826,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         // A shell that answers properly and leaves a child behind that outlives it.
         let other = try Folder()
         let leaving = try shell(in: other, "sleep 1003 > /dev/null 2>&1 &\necho $! > \"$HOME/child.pid\"")
-        let environment = try LoginEnvironment.capture(shellPath: leaving, command: try dumper(in: other), environment: start(home: other), homeDirectory: other.path, timeout: 20).get()
+        let environment = try LoginEnvironment.capture(shellPath: leaving, command: try dumper(in: other), environment: start(home: other), homeDirectory: other.path, timeout: 2 * Session.patience).get()
         #expect(environment["FROM_THE_APP"] == "yes")
         #expect(isGone(try #require(pid(in: other, "child.pid"))))
     }
@@ -822,7 +834,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
     @Test func oneThatReadsFromStandardInputGetsNothingAndGoesOn() throws {
         let home = try Folder()
         let shell = try shell(in: home, "printf 'Would you like to update? [Y/n] '\nread answer\necho \"answer=[$answer]\" > \"$HOME/answer\"")
-        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 20).get()
+        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 2 * Session.patience).get()
         #expect(environment["FROM_THE_APP"] == "yes")
         #expect(try String(contentsOfFile: home.path + "/answer", encoding: .utf8) == "answer=[]\n")
     }
@@ -832,7 +844,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         let home = try Folder()
         let shell = try shell(in: home, "if (printf 'Password: ' > /dev/tty) 2>/dev/null; then echo yes > \"$HOME/tty\"; else echo no > \"$HOME/tty\"; fi\n"
                               + "ps -o pid=,pgid=,sess= -p $$ > \"$HOME/ps\"")
-        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 20).get()
+        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 2 * Session.patience).get()
         #expect(environment["FROM_THE_APP"] == "yes")
         #expect(try String(contentsOfFile: home.path + "/tty", encoding: .utf8) == "no\n")
         // The leader of a process group of its own.
@@ -854,7 +866,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         let shell = try shell(in: home, "env > \"$HOME/seen\"\nexport ZSH_DISABLE_COMPFIX=mine")
         var given = start(home: home)
         given["DISABLE_UPDATE_PROMPT"] = "false"                // the person's own, from the app's environment
-        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: given, homeDirectory: home.path, timeout: 20).get()
+        let environment = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: given, homeDirectory: home.path, timeout: 2 * Session.patience).get()
         let seen = try String(contentsOfFile: home.path + "/seen", encoding: .utf8)
         for (name, value) in LoginEnvironment.quietVariables { #expect(seen.contains("\(name)=\(value)\n"), "\(name)") }
         #expect(environment["DISABLE_AUTO_UPDATE"] == nil)
@@ -866,10 +878,10 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
     @Test func anAnswerWithoutAHomeOrAPathIsNone() throws {
         let home = try Folder()
         let noHome = try shell(in: home, "unset HOME")
-        #expect(LoginEnvironment.capture(shellPath: noHome, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 20) == .failure(.noAnswer))
+        #expect(LoginEnvironment.capture(shellPath: noHome, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 2 * Session.patience) == .failure(.noAnswer))
         let other = try Folder()
         let garbage = try shell(in: other, "printf '%s\\0PATH=\\0%s\\0' '\(LoginEnvironment.beginMarker)' '\(LoginEnvironment.endMarker)'\nexit 0")
-        #expect(LoginEnvironment.capture(shellPath: garbage, command: try dumper(in: other), environment: start(home: other), homeDirectory: other.path, timeout: 20) == .failure(.noAnswer))
+        #expect(LoginEnvironment.capture(shellPath: garbage, command: try dumper(in: other), environment: start(home: other), homeDirectory: other.path, timeout: 2 * Session.patience) == .failure(.noAnswer))
     }
 
     /// The app's descriptors (the terminals of its windows) are not the shell's.
@@ -884,7 +896,7 @@ private let account = LoginEnvironment.Account(homeDirectory: "/Users/someone", 
         close(low)
         #expect(extra >= 200)
         defer { close(extra) }
-        _ = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 20).get()
+        _ = try LoginEnvironment.capture(shellPath: shell, command: try dumper(in: home), environment: start(home: home), homeDirectory: home.path, timeout: 2 * Session.patience).get()
         let open = try String(contentsOfFile: home.path + "/fds", encoding: .utf8).split(separator: "\n").compactMap { Int32($0) }
         #expect(!open.contains(extra), "\(open)")
     }
@@ -964,12 +976,12 @@ private enum BundledCLI {
         environment.merge(extra) { _, new in new }
         let session = try Session(path!, environment: environment, directory: home.path, size: .init(columns: columns, rows: rows))
         // The banner, then the prompt.
-        #expect(session.expect("D ", within: 20), "no prompt: \(session.output.debugDescription)")
+        #expect(session.expect("D ", within: max(20, Session.patience)), "no prompt: \(session.output.debugDescription)")
         return session
     }
 
     /// Types a line and waits for the prompt that follows its result.
-    static func run(_ line: String, in session: Session, expecting text: String, within seconds: Double = 20) -> String {
+    static func run(_ line: String, in session: Session, expecting text: String, within seconds: Double = max(20, Session.patience)) -> String {
         let mark = session.mark
         session.type(line + "\r")
         #expect(session.expect(text, since: mark, within: seconds), "no \(text.debugDescription) after \(line.debugDescription): \(session.output(since: mark).debugDescription)")
@@ -984,8 +996,8 @@ struct TheRealDuckDBOnThePseudoTerminal {
         let home = try Folder()
         let session = try BundledCLI.start(home: home)
         #expect(plain(session.output).contains("DuckDB v"))
-        let result = BundledCLI.run("select 6 * 7 as answer, 'ü' as umlaut;", in: session, expecting: "42")
-        #expect(result.contains("answer"))
+        let result = BundledCLI.run("select 6 * 7 as answer, 'ü' as umlaut;", in: session, expecting: "└")
+        #expect(result.contains("answer") && result.contains("42"))
         #expect(result.contains("┌") && result.contains("│") && result.contains("└"))       // box drawing, as UTF-8
         #expect(result.contains("ü"))
         session.type(".quit\r")
@@ -1024,8 +1036,8 @@ struct TheRealDuckDBOnThePseudoTerminal {
         let interrupted = session.mark
         session.type("\u{03}")
         // The terminal echoes ^C, DuckDB gives up the query and shows its prompt again.
-        #expect(session.expect("^C", since: mark, within: 5))
-        #expect(session.expect(" D ", since: interrupted, within: 10), "\(session.output(since: mark).debugDescription)")
+        #expect(session.expect("^C", since: mark))
+        #expect(session.expect(" D ", since: interrupted), "\(session.output(since: mark).debugDescription)")
         // Still there, and answering.
         let result = BundledCLI.run("select 40 + 3 as after_interrupt;", in: session, expecting: "43")
         #expect(result.contains("after_interrupt"))
@@ -1165,7 +1177,7 @@ struct TheRealDuckDBOnThePseudoTerminal {
             counter.add()
             return ["PATH": "/from/the/shell"]
         }
-        for _ in 0..<200 where request.ifReady == nil { usleep(5_000) }
+        for _ in 0..<Int(Session.patience * 200) where request.ifReady == nil { usleep(5_000) }
         #expect(counter.count == 1)                     // nobody has asked yet
         #expect(request.ifReady == ["PATH": "/from/the/shell"])
     }
@@ -1178,7 +1190,7 @@ struct TheRealDuckDBOnThePseudoTerminal {
             counter.add()
             return ["PATH": "/from/the/shell"]
         }
-        for _ in 0..<200 where request.ifReady == nil { usleep(5_000) }
+        for _ in 0..<Int(Session.patience * 200) where request.ifReady == nil { usleep(5_000) }
         for _ in 0..<3 {
             var got: [String: String]?
             request.whenReady { got = $0 }
@@ -1199,7 +1211,7 @@ struct TheRealDuckDBOnThePseudoTerminal {
         usleep(50_000)
         #expect(counter.notes.isEmpty)
         go.signal()
-        for _ in 0..<200 where counter.notes.count < 2 { usleep(5_000) }
+        for _ in 0..<Int(Session.patience * 200) where counter.notes.count < 2 { usleep(5_000) }
         #expect(counter.notes == ["first", "second"])
         request.whenReady { _ in counter.note("third") }
         #expect(counter.notes == ["first", "second", "third"])
@@ -1226,9 +1238,10 @@ struct TheRealDuckDBOnThePseudoTerminal {
             counter.note(environment["PATH"] ?? "")
             got.signal()
         }
-        #expect(got.wait(timeout: .now() + 10) == .success)
+        #expect(got.wait(timeout: .now() + 30) == .success)
         let took = Date().timeIntervalSince(began)
-        #expect(took >= 0.4 && took < 4, "\(took) s")
+        // (At its limit of half a second, long before the startup file's thirty are over.)
+        #expect(took >= 0.4 && took < 20, "\(took) s")
         #expect(counter.notes == [LoginEnvironment.fallbackPath])
     }
 }

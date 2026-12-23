@@ -16,9 +16,11 @@ public enum WindowsFeature: String, CaseIterable, Sendable {
     case editorHelp
     /// The app looks for a new version.
     case updates
+    /// Windows, their tabs and conversations are kept between launches, and a new database can be a file of the app's.
+    case session
 
     /// What the window for Windows has today. The core and the tests of the help's pages for Windows go by it.
-    public static let present: Set<WindowsFeature> = [.livePreview, .editorHelp, .updates]
+    public static let present: Set<WindowsFeature> = [.livePreview, .editorHelp, .updates, .session]
 }
 
 /// Where the app runs.
@@ -158,13 +160,12 @@ public struct SettingsOutline {
                 Row(key: WorkbenchSettings.Key.restoreWindows, label: "When \(name) opens:", title: "When \(name) opens",
                     control: .choice([Choice(title: "Restore windows and tabs from last time", value: "true"), Choice(title: "Start with a new window", value: "false")]),
                     value: Self.flag(workbench.restoreWindows), tip: "Holding ⇧ while \(name) opens starts with a new window once.",
-                    availability: .macOnly("Windows and their tabs are not kept between launches on Windows yet.")),
+                    availability: .windowsWith(.session)),
                 Row(key: WorkbenchSettings.Key.defaultMode, label: "New windows:", title: "Open new windows in",
                     control: .choice(WindowMode.allCases.map { Choice(title: $0.title, value: $0.rawValue) }), value: workbench.defaultMode.rawValue),
                 Row(key: AppSettings.Key.confirmClose, label: "Closing:", title: "Confirm before closing a running session", control: .toggle, value: Self.flag(app.confirmClose)),
                 Row(key: AppSettings.Key.showsLoad, label: "Status line:", title: "Show the load of dux", control: .toggle, value: Self.flag(app.showsLoad),
-                    tip: "Three thin bars at the end of the status line: processor, memory, and disk and network transfer of dux itself.",
-                    availability: .macOnly("The load bars in the status line are not built on Windows yet.")),
+                    tip: "Three thin bars at the end of the status line: processor, memory, and disk and network transfer of dux itself."),
                 Row(key: Self.updatesKey, label: "Updates:", title: "Check for updates automatically", control: .place, value: "", availability: .windowsWith(.updates)),
             ]
         case .ask:
@@ -207,10 +208,10 @@ public struct SettingsOutline {
             let history = "Earlier results of a tab are kept while its window is open on Windows; they are not kept between launches yet."
             return [
                 Row(key: WorkbenchSettings.Key.reattachDatabases, label: "Databases:", title: "Reattach databases from the last session", control: .toggle,
-                    value: Self.flag(workbench.reattachDatabases), availability: .macOnly("Windows and what was attached to them are not kept between launches on Windows yet.")),
+                    value: Self.flag(workbench.reattachDatabases), availability: .windowsWith(.session)),
                 Row(key: WorkbenchSettings.Key.keepScratchOnDisk, label: nil, title: "Keep scratch databases on disk between launches", control: .toggle, value: Self.flag(workbench.keepScratchOnDisk),
                     tip: "Off, a new unsaved database is in memory: fast, and its tables are gone when the app ends (File > Save Database As… keeps them). On, it is a file of the app’s: its tables come back, and loading much data is slower.",
-                    availability: .macOnly("A new database is always in memory on Windows; it is not kept between launches yet.")),
+                    availability: .windowsWith(.session)),
                 Row(key: WorkbenchSettings.Key.showColumnExplorer, label: "Results:", title: "Show the Column Explorer beside results", control: .toggle,
                     value: Self.flag(workbench.showColumnExplorer)),
                 Row(key: WorkbenchSettings.Key.resultCacheMegabytes, label: nil, title: "Keep previous results up to",

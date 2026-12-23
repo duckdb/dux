@@ -40,20 +40,14 @@ public struct LoadSample: Equatable, Sendable {
     public var processes: [ProcessCounters]
     /// How many of `processes`, from the front, are the app itself (1, or 0 when it could not be read).
     public var ownProcesses: Int
-    /// Bytes the app itself has counted as received from and sent to the network since it began; nil: not counted.
-    public var networkBytesReceived: UInt64?
-    public var networkBytesSent: UInt64?
     /// What the measures are held against: the logical cores and the memory of the computer.
     public var cores: Int
     public var physicalMemory: UInt64
 
-    public init(time: Double, processes: [ProcessCounters], ownProcesses: Int = 1, networkBytesReceived: UInt64? = nil, networkBytesSent: UInt64? = nil,
-                cores: Int, physicalMemory: UInt64) {
+    public init(time: Double, processes: [ProcessCounters], ownProcesses: Int = 1, cores: Int, physicalMemory: UInt64) {
         self.time = time
         self.processes = processes
         self.ownProcesses = ownProcesses
-        self.networkBytesReceived = networkBytesReceived
-        self.networkBytesSent = networkBytesSent
         self.cores = cores
         self.physicalMemory = physicalMemory
     }
@@ -67,9 +61,6 @@ public struct LoadRates: Equatable, Sendable {
     public var cpuCores: Double
     public var diskReadBytesPerSecond: Double
     public var diskWriteBytesPerSecond: Double
-    /// nil where the app does not count its transfers.
-    public var networkReceiveBytesPerSecond: Double?
-    public var networkSendBytesPerSecond: Double?
 }
 
 /// Turns samples into rates. The first sample gives none (there is nothing to hold it against), and neither does
@@ -101,13 +92,7 @@ public struct RateTracker: Sendable {
             read += Self.growth(process.diskBytesRead, since: before?.diskBytesRead ?? 0)
             written += Self.growth(process.diskBytesWritten, since: before?.diskBytesWritten ?? 0)
         }
-        func perSecond(_ now: UInt64?, _ before: UInt64?) -> Double? {
-            guard let now, let before else { return nil }
-            return Double(Self.growth(now, since: before)) / elapsed
-        }
-        return LoadRates(elapsed: elapsed, cpuCores: cpu / elapsed, diskReadBytesPerSecond: Double(read) / elapsed, diskWriteBytesPerSecond: Double(written) / elapsed,
-                         networkReceiveBytesPerSecond: perSecond(sample.networkBytesReceived, last.networkBytesReceived),
-                         networkSendBytesPerSecond: perSecond(sample.networkBytesSent, last.networkBytesSent))
+        return LoadRates(elapsed: elapsed, cpuCores: cpu / elapsed, diskReadBytesPerSecond: Double(read) / elapsed, diskWriteBytesPerSecond: Double(written) / elapsed)
     }
 
     /// Forgets the last sample: after a pause, the next one starts afresh instead of spreading the pause's work
@@ -115,32 +100,5 @@ public struct RateTracker: Sendable {
     public mutating func reset() {
         last = nil
         lastByProcess = [:]
-    }
-}
-
-/// The app's own count of what it moved over the network: whoever transfers something adds to it. There is no
-/// way to ask the system for a process's network bytes, so this is all the indicator's network half can show.
-public final class TransferCounter: @unchecked Sendable {
-    public static let shared = TransferCounter()
-
-    private let lock = NSLock()
-    private var received: UInt64 = 0
-    private var sent: UInt64 = 0
-
-    public init() {}
-
-    public func add(received bytes: Int) {
-        guard bytes > 0 else { return }
-        lock.lock(); received &+= UInt64(bytes); lock.unlock()
-    }
-
-    public func add(sent bytes: Int) {
-        guard bytes > 0 else { return }
-        lock.lock(); sent &+= UInt64(bytes); lock.unlock()
-    }
-
-    public var totals: (received: UInt64, sent: UInt64) {
-        lock.lock(); defer { lock.unlock() }
-        return (received, sent)
     }
 }

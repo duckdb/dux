@@ -1,13 +1,18 @@
 // A stand-in for llama-server, for the tests of AssistantLlama: the same command line, the
-// same two endpoints (GET /health, POST /v1/chat/completions as server-sent events), the same
+// same endpoints (GET /health, GET /v1/models, POST /v1/chat/completions as server-sent events), the same
 // key check, and the ways the real one fails. A program of its own, as the real helper is,
 // built for the system the tests run on; it listens on 127.0.0.1.
 //
 // Environment:
 //   LLAMA_API_KEY        the key every /v1 request must carry (as the real server)
-//   FAKE_LLAMA_MODE      ok (default) | oom | badmodel | port-once | die-once | hang | context | slow | deaf
+//   FAKE_LLAMA_MODE      ok (default) | oom | badmodel | port-once | die-once | hang | context | slow | deaf | stall | dies | reads
+//                        (slow: the model is "loading" for FAKE_LLAMA_LOAD seconds, 0.6 when not said; stall: it
+//                        neither listens nor writes anything; dies: it says that it is loading and ends after half a
+//                        second; reads: before an answer it says twice how far it is with reading the prompt)
 //                        (deaf: does not end when asked to, SIGTERM, as a helper that is busy with a model may not
 //                        for a while; on Windows, where a helper is never asked, it is `ok`)
+//   FAKE_LLAMA_LATE      a port: started on that one, it does not get to it for half a minute, and then finds it
+//                        taken (as a helper that is slow to start finds a port that another program took meanwhile)
 //   FAKE_LLAMA_ANSWERS   a JSON file with a list of answers, given in order (the last one repeats)
 //   FAKE_LLAMA_STATE     a directory: requests.jsonl (every start and request), and counters
 import Foundation
@@ -34,7 +39,7 @@ func note(_ object: [String: Any]) {
     guard !state.isEmpty else { return }
     let file = state + "/requests.jsonl"
     lock.withLock {
-        if !FileManager.default.fileExists(atPath: file) { FileManager.default.createFile(atPath: file, contents: nil) }
+        if !FileManager.default.fileExists(atPath: file), !FileManager.default.createFile(atPath: file, contents: nil) { return }
         guard let handle = FileHandle(forWritingAtPath: file) else { return }
         handle.seekToEndOfFile()
         handle.write(Data((json(object) + "\n").utf8))
@@ -53,6 +58,9 @@ func count(_ name: String) -> Int {
 // (A client that hung up must not end this process.)
 signal(SIGPIPE, SIG_IGN)
 #endif
+// (As the helper says which instructions of the processor it computes with.)
+// (With the line ends of Windows, which the real helper writes there.)
+FileHandle.standardOutput.write(Data("starting\r\nsystem_info: n_threads = 4 (n_threads_batch = 4) / 8 | CPU : SSE3 = 1 | AVX2 = 1 | AVX512 = 0 | NEON = 0 |\r\n".utf8))
 note(["start": arguments, "key_in_arguments": !key.isEmpty && arguments.joined(separator: " ").contains(key), "has_key": !key.isEmpty,
       "environment": environment.keys.sorted()])
 if mode == "oom" {
@@ -69,10 +77,25 @@ if mode == "port-once", count("port") == 0 {
     say("srv  start: couldn't bind HTTP server socket, hostname: \(host), port: \(port)")
     exit(1)
 }
+if port != 0, environment["FAKE_LLAMA_LATE"] == String(port) {
+    Thread.sleep(forTimeInterval: 30)
+    say("srv  start: couldn't bind HTTP server socket, hostname: \(host), port: \(port)")
+    exit(1)
+}
 #if !os(Windows)
 if mode == "deaf" { signal(SIGTERM, SIG_IGN) }
 #endif
-let loadedAt = Date().addingTimeInterval(mode == "slow" ? 0.6 : 0)
+if mode == "stall" {
+    while true { Thread.sleep(forTimeInterval: 1) }
+}
+let loadedAt = Date().addingTimeInterval(mode == "slow" ? Double(environment["FAKE_LLAMA_LOAD"] ?? "") ?? 0.6 : mode == "dies" ? 3_600 : 0)
+if mode == "dies" {
+    Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: 0.5)
+        say("llama_model_load: something went wrong half way")
+        exit(3)
+    }
+}
 let answers: [Any] = environment["FAKE_LLAMA_ANSWERS"].flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
     .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? ["```sql\nSELECT 42 AS answer\n```"]
 nonisolated(unsafe) var served = 0
@@ -94,6 +117,15 @@ func answer(_ connection: LoopbackServer.Connection) {
         if request.path == "/health" {
             if Date() < loadedAt { return reply(503, ["error": ["message": "Loading model", "type": "unavailable_error", "code": 503]]) }
             return reply(200, ["status": "ok"])
+        }
+        if request.path == "/v1/models" {
+            // (As the real server: first whether the model is there, then the key.)
+            if Date() < loadedAt { return reply(503, ["error": ["message": "Loading model", "type": "unavailable_error", "code": 503]]) }
+            if key.isEmpty || request.headers["authorization"] != "Bearer " + key {
+                note(["unauthorized": request.path])
+                return reply(401, ["error": ["message": "Invalid API Key", "type": "authentication_error", "code": 401]])
+            }
+            return reply(200, ["object": "list", "data": [["id": argument("-m") ?? "", "object": "model"]]])
         }
         return reply(404, ["error": ["message": "not found"]])
     }
@@ -119,6 +151,11 @@ func answer(_ connection: LoopbackServer.Connection) {
     func usage(_ completion: Int) -> [String: Any] {
         ["choices": [Any](), "usage": ["prompt_tokens": 100, "completion_tokens": completion, "total_tokens": 100 + completion],
          "timings": ["cache_n": 60, "prompt_n": 40, "prompt_ms": 20.0, "predicted_n": completion, "predicted_ms": 50.0]]
+    }
+    if mode == "reads" {
+        for (processed, time) in [(1_100, 2_500.0), (2_100, 5_000.0)] {
+            send(["choices": [Any](), "prompt_progress": ["total": 2_100, "cache": 100, "processed": processed, "time_ms": time]])
+        }
     }
     send(delta(["role": "assistant", "content": NSNull()]))
     if let call = given as? [String: Any] {
@@ -156,4 +193,4 @@ do { server = try LoopbackServer(port: port) } catch {
     exit(1)
 }
 say("srv  server_on_li: listening on http://\(host):\(server.port)")
-server.serve(answer)
+server.serve { answer($0) }

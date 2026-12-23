@@ -12,21 +12,19 @@ import Testing
     private func bars(_ surroundings: Surroundings = Surroundings(), monitor: LoadMonitor? = nil) -> LoadBarsView {
         LoadBarsView(monitor: monitor, reduceMotion: { surroundings.reduceMotion }, canBeSeen: { _ in surroundings.seen })
     }
-    private func reading(cpu: Double = 0, memory: Double = 0, read: Double = 0, write: Double = 0, receive: Double = 0, send: Double = 0, active: Bool = true, warning: Bool = false) -> LoadReading {
+    private func reading(cpu: Double = 0, memory: Double = 0, read: Double = 0, write: Double = 0, active: Bool = true, warning: Bool = false) -> LoadReading {
         var reading = LoadReading()
         (reading.cpuCores, reading.cores, reading.cpuShare) = (cpu * 8, 8, cpu)
         (reading.memoryBytes, reading.appMemoryBytes, reading.helperMemoryBytes, reading.physicalMemory, reading.memoryShare) = (UInt64(max(memory, 0) * 16) << 30, UInt64(max(memory, 0) * 16) << 30, 0, 16 << 30, memory)
         reading.diskRead = TransferReading(bytesPerSecond: read * 100e6, share: read)
         reading.diskWrite = TransferReading(bytesPerSecond: write * 100e6, share: write)
-        reading.networkReceive = TransferReading(bytesPerSecond: receive * 25e6, share: receive)
-        reading.networkSend = TransferReading(bytesPerSecond: send * 25e6, share: send)
         (reading.isActive, reading.memoryWarning) = (active, warning)
         return reading
     }
     /// A sample of one process that has used `cpu` seconds by `time`.
     private func sample(_ time: Double, cpu: Double) -> LoadSample {
         LoadSample(time: time, processes: [ProcessCounters(identity: .init(pid: 1, started: 1), cpuSeconds: cpu, diskBytesRead: 0, diskBytesWritten: 0, memoryBytes: 4 << 30)],
-                   networkBytesReceived: 0, networkBytesSent: 0, cores: 8, physicalMemory: 16 << 30)
+                   cores: 8, physicalMemory: 16 << 30)
     }
 
     @Test func withoutWorkThereAreThreeTicks() {
@@ -39,12 +37,12 @@ import Testing
 
     @Test func theFillsAreTheSharesOfTheirTracks() {
         let view = bars()
-        view.show(reading(cpu: 0.5, memory: 0.25, read: 1, write: 0.5, receive: 0.25, send: 0))
+        view.show(reading(cpu: 0.5, memory: 0.25, read: 1, write: 0.5))
         #expect(view.showsBars)
-        #expect(view.fillWidths == [18, 9, 16, 8, 4, 0])
-        // What is read grows rightward from the half's leading edge; what is written leftward from its trailing edge.
-        let fills = view.movingLayers.suffix(4).map(\.frame)
-        #expect(fills[0].minX == 92 && fills[1].maxX == 108 && fills[1].minX == 100 && fills[2].minX == 112 && fills[3].maxX == 128)
+        #expect(view.fillWidths == [18, 9, 36, 18])
+        // What is read grows rightward from the bar's leading edge; what is written leftward from its trailing edge.
+        let fills = view.movingLayers.suffix(2).map(\.frame)
+        #expect(fills[0].minX == 92 && fills[0].maxX == 128 && fills[1].maxX == 128 && fills[1].minX == 110)
         #expect(fills[0].minY > fills[1].minY)
         // Out of range, a fill stays on its track.
         view.show(reading(cpu: 7, memory: -1))
@@ -53,7 +51,7 @@ import Testing
 
     @Test func onlyTheMemoryWarningHasAColour() {
         let view = bars()
-        view.show(reading(cpu: 1, memory: 0.5, read: 1, write: 1, receive: 1, send: 1))
+        view.show(reading(cpu: 1, memory: 0.5, read: 1, write: 1))
         func isGrey(_ layer: CALayer) -> Bool {
             guard let parts = layer.backgroundColor?.components, parts.count >= 3 else { return false }
             return parts[0] == parts[1] && parts[1] == parts[2]
@@ -72,7 +70,7 @@ import Testing
         #expect(view.isAccessibilityElement() && view.accessibilityRole() == .group && view.accessibilityLabel() == "Load of dux")
         let elements = view.subviews.filter { $0.isAccessibilityElement() }
         #expect(elements.count == 3 && elements.allSatisfy { $0.accessibilityRole() == .levelIndicator })
-        #expect(elements.map { $0.accessibilityLabel() ?? "" } == ["Processor load of dux", "Memory use of dux", "Disk and network transfer of dux"])
+        #expect(elements.map { $0.accessibilityLabel() ?? "" } == ["Processor load of dux", "Memory use of dux", "Disk transfer of dux"])
         #expect(elements.map { $0.accessibilityValue() as? String ?? "" } == LoadWords.Bar.allCases.map { LoadWords.value($0, view.reading) })
         #expect((elements[0].accessibilityValue() as? String)?.hasPrefix("50 percent of all cores") == true)
         // A tip per bar, with the value of the moment.
@@ -156,16 +154,15 @@ import Testing
         for step in 0..<12 {
             let app = ProcessCounters(identity: .init(pid: 1, started: 1), cpuSeconds: Double(step) * 0.5, diskBytesRead: UInt64(step) * 9_000_000, diskBytesWritten: 0, memoryBytes: 1 << 30)
             let helper = ProcessCounters(identity: .init(pid: 2, started: 1), cpuSeconds: 0, diskBytesRead: 0, diskBytesWritten: 0, memoryBytes: 3 << 30)
-            model.ingest(LoadSample(time: Double(step) * 0.25, processes: [app, helper], networkBytesReceived: 0, networkBytesSent: 0, cores: 8, physicalMemory: 16 << 30))
+            model.ingest(LoadSample(time: Double(step) * 0.25, processes: [app, helper], cores: 8, physicalMemory: 16 << 30))
         }
         let detail = LoadDetailViewController()
         detail.show(model.reading, history: model.history)
-        #expect(detail.view.frame.size == NSSize(width: 396, height: 365))
+        #expect(detail.view.frame.size == NSSize(width: 396, height: 292))
         #expect(detail.lines == [
             ["Processor", "2.0 of 8 cores", "dux and its helpers · of all cores"],
             ["Memory", "4 GB of 16 GB", "App 1 GB · helpers 3 GB"],
             ["Disk", "R 36 MB/s · W 0 KB/s", "dux and its helpers"],
-            ["Network", "↓ 0 KB/s · ↑ 0 KB/s", "Model downloads by dux only"],
         ])
         #expect(!detail.memoryIsWarned)
         // The histories: the newest value at the right edge, a minute across the width, never outside the picture.

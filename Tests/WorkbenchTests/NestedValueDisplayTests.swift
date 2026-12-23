@@ -345,7 +345,7 @@ import DuckDBEngineMock
         // The page carries the beginning of each text; what is copied is all of it, and no sign of a cut.
         let page = try await handle.page(offset: 0, count: 1, structured: true)
         #expect(page.nested(row: 0, column: 0)?.isCut(at: .page) == true && page.nested(row: 0, column: 0)?.isTruncated == false)
-        let whole = try #require(try await handle.cell(row: 0, column: 0))
+        let whole = try await handle.cell(row: 0, column: 0)
         #expect(!whole.isCut(at: .cell) && !NestedValue.scalar(text: "short", kind: .string).isCut(at: .page))
         let copied = await ResultExport.copy(GridSelection(anchor: GridCell(row: 0, column: 0), focus: GridCell(row: 0, column: 1)), of: handle, as: .sqlInsert, includeHeader: false)
         #expect(copied == .text("INSERT INTO table_name (v, s) VALUES\n  (['" + String(repeating: "x", count: 10000) + "'], {'a': '" + String(repeating: "y", count: 5000) + "'});"))

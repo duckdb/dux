@@ -173,6 +173,98 @@
      "fail": "outOfMemory"
     }
    ]
+  },
+  {
+   "words": [
+    "places"
+   ],
+   "steps": [
+    {
+     "call": "run_query",
+     "arguments": {
+      "sql": "SELECT * FROM (VALUES\n  ('Amsterdam', {'country': 'Netherlands', 'founded': 1275, 'known_for': ['canals', 'a port']}, 'POINT (4.9 52.37)'::GEOMETRY),\n  ('Utrecht', {'country': 'Netherlands', 'founded': 1122, 'known_for': ['a tower']}, 'POINT (5.12 52.09)'::GEOMETRY),\n  ('Lyon', {'country': 'France', 'founded': -43, 'known_for': ['two rivers']}, 'POINT (4.84 45.76)'::GEOMETRY)\n) t(city, facts, place)"
+     }
+    },
+    {
+     "say": "Three of the cities, each with what is known about it and where it is:\n\n{{result:$last}}\n\nA click on the facts folds them out; a click on the place opens its map."
+    }
+   ]
+  },
+  {
+   "words": [
+    "stations"
+   ],
+   "steps": [
+    {
+     "call": "map",
+     "arguments": {
+      "sql": "SELECT * FROM (VALUES\n  ('Amsterdam', 4.90, 52.37, 192000),\n  ('Milan', 9.19, 45.46, 187000),\n  ('Frankfurt', 8.68, 50.11, 151000),\n  ('Zürich', 8.54, 47.38, 139000),\n  ('Cologne', 6.96, 50.94, 118000),\n  ('Rome', 12.50, 41.90, 96000),\n  ('Basel', 7.59, 47.56, 64000),\n  ('Lugano', 8.95, 46.00, 21000)\n) t(name, lon, lat, passengers)\nORDER BY passengers DESC",
+      "lon": "lon",
+      "lat": "lat",
+      "label": "name",
+      "size": "passengers"
+     }
+    },
+    {
+     "say": "The stations are spread over western Europe. Amsterdam and Milan have the most passengers:\n\n{{result:$last}}"
+    }
+   ]
+  },
+  {
+   "words": [
+    "sales",
+    "areas"
+   ],
+   "steps": [
+    {
+     "call": "map",
+     "arguments": {
+      "sql": "SELECT * FROM (VALUES\n  ('Randstad', 'POLYGON ((4.2 51.8, 5.3 51.8, 5.3 52.5, 4.2 52.5, 4.2 51.8))'::GEOMETRY),\n  ('Romandy', 'POLYGON ((6.0 46.1, 7.3 46.1, 7.3 47.1, 6.0 47.1, 6.0 46.1))'::GEOMETRY),\n  ('Lombardy', 'POLYGON ((8.5 45.0, 10.8 45.0, 11.4 45.6, 10.4 46.5, 9.3 46.4, 8.6 45.9, 8.5 45.0))'::GEOMETRY),\n  ('Rhine line', 'LINESTRING (7.59 47.56, 7.75 48.58, 8.40 49.01, 8.68 50.11, 6.96 50.94)'::GEOMETRY)\n) t(name, shape)"
+     }
+    },
+    {
+     "say": "Three areas and the line along the Rhine:\n\n{{result:$last}}"
+    }
+   ]
+  },
+  {
+   "words": [
+    "customers",
+    "live"
+   ],
+   "steps": [
+    {
+     "call": "map",
+     "arguments": {
+      "sql": "SELECT * FROM (VALUES ('Germany', 212), ('Netherlands', 97), ('France', 91)) t(country, customers)\nORDER BY customers DESC"
+     }
+    },
+    {
+     "say": "Most customers are in Germany:\n\n{{result:$last}}"
+    }
+   ]
+  },
+  {
+   "words": [
+    "semicolons"
+   ],
+   "steps": [
+    {
+     "call": "read_documentation",
+     "arguments": {
+      "id": "data/csv/overview#1"
+     }
+    },
+    {
+     "call": "read_documentation",
+     "arguments": {
+      "id": "data/csv/overview#2"
+     }
+    },
+    {
+     "say": "Name the delimiter when you read the file {{doc:data/csv/overview#1}}:\n\n```sql\nSELECT * FROM read_csv('cities.csv', delim = ';');\n```\n\nMost of the time you do not have to: DuckDB works the delimiter out from a sample of the file {{doc:data/csv/overview#2}}."
+    }
+   ]
   }
  ],
  "fallback": [

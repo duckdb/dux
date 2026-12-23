@@ -2,6 +2,7 @@
 // them; when it is in sight (wanted, room, a result with rows); its switch, which is the setting; and the
 // command a chosen card sends to the grid. Against the real engine, without a window.
 #if os(Windows)
+import Assistant
 import Foundation
 import Testing
 @testable import DuxCore
@@ -72,7 +73,8 @@ extension CoreTests {
         var titles = core.call(["cmd": "menu"])["titles"] as? [String: String] ?? [:]
         #expect(titles["view.columnExplorer"] == "Show Column Explorer")
         let data = (core.call(["cmd": "settings"])["panes"] as? [[String: Any]])?.last?["rows"] as? [[String: Any]] ?? []
-        #expect(data.first?["key"] as? String == "ShowColumnExplorer" && data.first?["value"] as? String == "false")
+        // (Among the lines of Data, after those of the databases.)
+        #expect(data.first { $0["key"] as? String == "ShowColumnExplorer" }?["value"] as? String == "false")
         // Switched on in Settings, it is back with its numbers.
         _ = core.call(["cmd": "settingSet", "key": WorkbenchSettings.Key.showColumnExplorer, "value": "true"])
         state = Self.explorerPart(core)
@@ -94,6 +96,62 @@ extension CoreTests {
         #expect(Self.explorerPart(core)["shown"] as? Bool == false && (core.call(["cmd": "menu"])["disabled"] as? [String] ?? []).contains("view.columnExplorer"))
         _ = core.call(["cmd": "switchMode", "to": "sql"])
         #expect(Self.explorerPart(core)["shown"] as? Bool == true)
+    }
+
+    /// "Columns" under a result of an answer: the same cards, for that result, computed while its explorer is open;
+    /// one at a time; a result whose rows are not kept has none.
+    @Test func theColumnExplorerOfAnAnswersResult() async throws {
+        let core = try Fixture.started()
+        try await Fixture.wait("the database to open") { (core.state()["phase"] as? String) == "open" }
+        let conversation = core.model.ask
+        conversation.assistant = MockAssistant(library: MockModelLibrary(ready: ["slide-rule-12b"]), fallback: MockScript([
+            .call(ToolName.runQuery, ["sql": "SELECT i AS id, 'duck ' || (i % 5) AS kind, CASE WHEN i % 2 = 0 THEN NULL ELSE i END AS odd FROM range(1000) t(i)"]),
+            .call(ToolName.runQuery, ["sql": "SELECT 'DE' AS country, 3 AS customers"]),
+            .say("{{result:$1}}\n\n{{result:$2}}"),
+        ]))
+        conversation.knowledge = InMemoryKnowledgeSource()
+        conversation.usesToolSession = true
+        conversation.model = { MockModelLibrary.catalogue[1] }
+        conversation.ask("Which ducks are there, and who buys?")
+        await conversation.waitUntilIdle()
+        let turns = (core.state()["ask"] as? [String: Any])?["turns"] as? [[String: Any]] ?? []
+        let blocks = (turns.last?["blocks"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "data" }
+        let first = try #require(blocks.first), second = try #require(blocks.last)
+        #expect(first["columnsOffered"] as? Bool == true && first["columnsTitle"] as? String == "Columns" && first["columnsTip"] as? String == "Show the Column Explorer of this result")
+        let target = "ask:" + (try #require(first["id"] as? String)), other = "ask:" + (try #require(second["id"] as? String))
+        let model = core.explorer.answerModel
+        #expect(!model.isActive && core.explorer.answerTarget == nil)
+
+        // Opened: the cards of that result, waiting, in the popover's measures; the numbers come as events that name the result.
+        var opened = core.call(["cmd": "explorerOpen", "target": target])
+        #expect(opened["target"] as? String == target && opened["width"] as? Double == 290 && opened["height"] as? Double == 460 && opened["title"] as? String == "Columns")
+        #expect((opened["cards"] as? [[String: Any]])?.compactMap { $0["name"] as? String } == ["id", "kind", "odd"])
+        #expect(model.isActive && core.explorer.answerTarget == target)
+        try await Fixture.wait("the statistics of the answer's result") { model.phase == .complete }
+        #expect(Fixture.sawEvent { $0["event"] as? String == "explorer" && $0["target"] as? String == target })
+        var answer = core.call(["cmd": "explorer", "target": target])
+        var cards = answer["cards"] as? [[String: Any]] ?? []
+        #expect((answer["basis"] as? String)?.hasPrefix("exact, 1,000 ") == true && answer["revision"] as? Int ?? 0 > 0 && answer["gone"] == nil)
+        #expect(cards.count == 3 && cards[0]["distinct"] as? String == "1K distinct" && cards[1]["distinct"] as? String == "5 distinct" && cards[2]["nulls"] as? String == "50% NULL")
+        #expect((cards[0]["bars"] as? [Double])?.count == StatisticsModel.binCount)
+        // (The explorer beside the editor's result is another one: asked without a target, it says its own.)
+        #expect(core.call(["cmd": "explorer"])["target"] == nil)
+
+        // Another result's "Columns": the explorer is about that one, and the first one's commands say so.
+        opened = core.call(["cmd": "explorerOpen", "target": other])
+        #expect((opened["cards"] as? [[String: Any]])?.compactMap { $0["name"] as? String } == ["country", "customers"] && opened["height"] as? Double == 350)
+        #expect(core.explorer.answerTarget == other && core.call(["cmd": "explorer", "target": target])["gone"] as? Bool == true)
+        try await Fixture.wait("the statistics of the other result") { model.phase == .complete }
+        answer = core.call(["cmd": "explorer", "target": other])
+        cards = answer["cards"] as? [[String: Any]] ?? []
+        #expect(cards.count == 2 && cards[0]["distinct"] as? String == "1 distinct" && (answer["basis"] as? String)?.hasPrefix("exact, 1 ") == true)
+
+        // Closed: nothing is computed any more, and nothing is left of it.
+        #expect(core.call(["cmd": "explorerClose", "target": other]).isEmpty)
+        #expect(!model.isActive && model.cards.isEmpty && core.explorer.answerTarget == nil)
+        #expect(core.call(["cmd": "explorer", "target": other])["gone"] as? Bool == true)
+        // A result that the conversation does not have: nothing opens.
+        #expect(core.call(["cmd": "explorerOpen", "target": "ask:r999"])["gone"] as? Bool == true && !model.isActive)
     }
 
     /// A result with many columns: histograms are computed for the cards in sight, and for others when they come into sight.

@@ -19,6 +19,16 @@ public final class WindowlessProcess: @unchecked Sendable {
     /// What the program prints (standard output and standard error together), as it comes, on a thread of its own.
     /// Its standard input is empty.
     public var output: (@Sendable (Data) -> Void)?
+    /// The program does work somebody waits for: it is started with normal priority, whatever this process has, and
+    /// Windows is told not to slow it down to save power. Windows decides by itself how fast a process may run
+    /// (its "quality of service") from the window it or its parent owns: in focus, visible, or neither; on battery
+    /// a process whose window is covered or minimized is given the most frugal processor frequency and the
+    /// efficient cores. The model's helper computes for minutes while the person may look at another window.
+    /// (SetProcessInformation, ProcessPowerThrottling: the control mask names the execution speed and the state
+    /// mask is 0, which Windows' documentation calls HighQoS.)
+    public var fullSpeed = false
+    /// What Windows says of the process after it was started: its priority class and its power throttling.
+    public private(set) var speed = ""
     public private(set) var processIdentifier: Int32 = 0
 
     private let lock = NSLock()
@@ -92,7 +102,8 @@ public final class WindowlessProcess: @unchecked Sendable {
         startup.hStdError = writeEnd
         var information = PROCESS_INFORMATION()
         // (0x08000000: CREATE_NO_WINDOW, the point of all this; 0x400: CREATE_UNICODE_ENVIRONMENT.)
-        let flags = DWORD(0x0800_0000 | 0x400)
+        // (0x20: NORMAL_PRIORITY_CLASS, instead of what this process happens to have.)
+        let flags = DWORD(0x0800_0000 | 0x400 | (fullSpeed ? 0x20 : 0))
         let started: Bool
         switch (block, folder) {
         case (var block?, let folder?): started = folder.withUnsafeBufferPointer { CreateProcessW(nil, &line, nil, nil, true, flags, &block, $0.baseAddress, &startup, &information) }
@@ -109,13 +120,35 @@ public final class WindowlessProcess: @unchecked Sendable {
             throw Failure(what: "\(program) could not be started (error \(code))")
         }
         CloseHandle(information.hThread)
+        var said = ""
+        if let handle = information.hProcess {
+            // (Version 1; 0x1: PROCESS_POWER_THROTTLING_EXECUTION_SPEED.)
+            var state = PROCESS_POWER_THROTTLING_STATE()
+            let size = DWORD(MemoryLayout<PROCESS_POWER_THROTTLING_STATE>.size)
+            if fullSpeed {
+                state.Version = 1
+                state.ControlMask = 1
+                state.StateMask = 0
+                if !SetProcessInformation(handle, ProcessPowerThrottling, &state, size) { said += "power throttling could not be set (error \(GetLastError())); " }
+            }
+            var now = PROCESS_POWER_THROTTLING_STATE()
+            now.Version = 1
+            let asked = GetProcessInformation(handle, ProcessPowerThrottling, &now, size)
+            said += "priority class 0x" + String(GetPriorityClass(handle), radix: 16) + ", power throttling "
+                + (asked ? WindowlessProcess.throttling(control: UInt32(now.ControlMask), state: UInt32(now.StateMask)) : "not told (error \(GetLastError()))")
+        }
         lock.withLock {
             process = information.hProcess
             processIdentifier = Int32(bitPattern: information.dwProcessId)
+            speed = said
         }
         let output = self.output, read = self.read
         read.enter()
+        // (A handle names an object of the system's and points at no memory: the thread gets the number, which
+        // may go from one thread to another.)
+        let readNumber = UInt(bitPattern: readEnd)
         Thread.detachNewThread {
+            let readEnd = HANDLE(bitPattern: readNumber)
             var buffer = [UInt8](repeating: 0, count: 16384)
             while true {
                 var count: DWORD = 0
@@ -125,6 +158,13 @@ public final class WindowlessProcess: @unchecked Sendable {
             CloseHandle(readEnd)
             read.leave()
         }
+    }
+
+    /// The two masks of a process's power throttling, in words.
+    static func throttling(control: UInt32, state: UInt32) -> String {
+        let words: String
+        if control & 1 == 0 { words = "left to Windows" } else if state & 1 == 0 { words = "off: always full speed" } else { words = "on: frugal" }
+        return "\(words) (control \(control), state \(state))"
     }
 
     public var isRunning: Bool {

@@ -12,6 +12,8 @@ It is recommended for a Mac with {{model.minimum}} of memory or more. On a Mac w
 
 On a Mac with more memory the start page offers a larger model instead: {{model.larger}}. The list of models shows every model this Mac can run, {{model.name}} among them, with what each needs and a line about how fast it answers. You can download more than one and choose with {{ui:Use}}.
 
+All of this is for a Mac whose graphics processor takes the whole model, as every Mac with Apple silicon does. Where it cannot (a graphics card with little memory of its own, or none that can be used), the model is computed on the processor, which is much slower. There the start page offers the smallest model that runs, because it is the quickest, and the list marks the others {{says:Will be slow on this computer}}.
+
 ## Getting the model {#download}
 
 The start page of Ask offers the model with a {{ui:Download}} button. {{menu:DuckDB > Models…}} and the Ask pane of Settings show the same list. Nothing is downloaded until you press {{ui:Download}}.

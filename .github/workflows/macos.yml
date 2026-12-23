@@ -55,6 +55,11 @@ jobs:
     runs-on: xcode-27
     # (Without the cache the build inputs alone take 45 to 50 minutes.)
     timeout-minutes: 120
+    env:
+      # A warning in a target of this package stops the build here (Package.swift reads the
+      # variable), so that none comes back unseen. Only in this job: what is built to be
+      # signed and released is built as on a developer's machine.
+      DUX_WARNINGS_AS_ERRORS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -388,7 +393,6 @@ jobs:
           path: |
             dist/dux-*.dmg
             dist/dux.dmg
-            dist/former-name/DUX.dmg
             dist/dux-*-macos.zip
             dist/appcast-macos.xml
             dist/manifest-macos.json
@@ -425,4 +429,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_COMMIT: ${{ github.sha }}
+          # "Latest" is one mark for both platforms: it is set when the files for Windows are on the
+          # release too; when they are not yet, the Windows workflow sets it after putting them there.
+          PUBLISH_MARK_LATEST: with-windows
         run: release/publish-github.sh dist

@@ -26,7 +26,8 @@ public func dux_last_error() -> UnsafeMutablePointer<CChar>? { _strdup(lastError
 public func dux_start(_ arguments: UnsafePointer<CChar>?, _ callback: DuxEventCallback?) -> Int32 {
     MainActor.assumeIsolated {
         // (What the runtime says when it stops goes beside the log: a program of the desktop has no console.)
-        if let log = ProcessInfo.processInfo.environment["DUX_LOG"], !log.isEmpty { _ = freopen(log + ".err", "w", stderr) }
+        // (The file is every window's: LastWords.swift.)
+        if let log = ProcessInfo.processInfo.environment["DUX_LOG"], !log.isEmpty { LastWords.go(to: log + ".err", from: stderr) }
         let list = arguments.flatMap { try? JSONSerialization.jsonObject(with: Data(String(cString: $0).utf8)) } as? [String] ?? []
         do {
             Core.shared = try Core(arguments: list, callback: callback)
@@ -38,15 +39,28 @@ public func dux_start(_ arguments: UnsafePointer<CChar>?, _ callback: DuxEventCa
     }
 }
 
+/// Before there is a window: what this program becomes (SessionCore.swift). 1: nothing, another window has taken
+/// its files and it ends; 0: a window, and `dux_start` follows.
+@_cdecl("dux_launch")
+public func dux_launch(_ arguments: UnsafePointer<CChar>?) -> Int32 {
+    MainActor.assumeIsolated {
+        let list = arguments.flatMap { try? JSONSerialization.jsonObject(with: Data(String(cString: $0).utf8)) } as? [String] ?? []
+        let environment = ProcessInfo.processInfo.environment
+        return SessionCore.launch(arguments: list, home: FileManager.default.homeDirectoryForCurrentUser.path, environment: environment) ? 1 : 0
+    }
+}
+
 @_cdecl("dux_call")
 public func dux_call(_ command: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    MainActor.assumeIsolated {
+    // (The text leaves the main actor, and is copied for the caller here: a pointer may not be handed out of it.)
+    let answer: String = MainActor.assumeIsolated {
         guard let command, let core = Core.shared,
-              let object = try? JSONSerialization.jsonObject(with: Data(String(cString: command).utf8)) as? [String: Any] else { return _strdup("{}") }
+              let object = try? JSONSerialization.jsonObject(with: Data(String(cString: command).utf8)) as? [String: Any] else { return "{}" }
         let answer = core.call(object)
-        guard let data = try? JSONSerialization.data(withJSONObject: answer), let text = String(data: data, encoding: .utf8) else { return _strdup("{}") }
-        return _strdup(text)
+        guard let data = try? JSONSerialization.data(withJSONObject: answer), let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
     }
+    return _strdup(answer)
 }
 
 @_cdecl("dux_pump")

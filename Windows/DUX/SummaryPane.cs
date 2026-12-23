@@ -57,6 +57,63 @@ internal sealed class SummaryPane : UserControl
 
     private static TextBlock Section(string title) => new() { Text = title, Style = Ui.Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 10, 0, 0) };
 
+    private const double SpreadWidth = 110, SpreadHeight = 16;
+
+    /// <summary>How a column's values are spread, at the end of its line: the histogram of a number or a date, or the
+    /// most frequent values as shares of one bar (Workbench's ColumnSpread says which, and what it says in words).</summary>
+    private static FrameworkElement Spread(JsonElement column, int line)
+    {
+        var cell = new Grid { Width = SpreadWidth, Height = SpreadHeight, VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        var accent = Ui.Brush("AccentFillColorDefaultBrush");
+        var drawn = new Canvas();
+        if (column.Part("bars") is JsonElement bars && bars.GetArrayLength() > 0)
+        {
+            var step = SpreadWidth / bars.GetArrayLength();
+            var n = 0;
+            foreach (var bar in bars.EnumerateArray())
+            {
+                var share = bar.GetDouble();
+                if (share > 0)
+                {
+                    var height = Math.Max(1.5, SpreadHeight * share);
+                    var mark = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(1, step - 1), Height = height, Fill = accent, Opacity = 0.8 };
+                    Canvas.SetLeft(mark, n * step);
+                    Canvas.SetTop(mark, SpreadHeight - height);
+                    drawn.Children.Add(mark);
+                }
+                n++;
+            }
+        }
+        else if (column.Part("shares") is JsonElement shares && shares.GetArrayLength() > 0)
+        {
+            const double thick = 8;
+            var top = (SpreadHeight - thick) / 2;
+            var track = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = SpreadWidth, Height = thick, RadiusX = 2, RadiusY = 2, Fill = Ui.Brush("ControlStrongFillColorDisabledBrush") };
+            Canvas.SetTop(track, top);
+            drawn.Children.Add(track);
+            double x = 0;
+            var place = 0;
+            foreach (var share in shares.EnumerateArray())
+            {
+                var width = SpreadWidth * share.GetDouble();
+                var mark = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(0, width - 1), Height = thick, Fill = accent, Opacity = Math.Max(0.25, 0.85 - 0.15 * place) };
+                Canvas.SetLeft(mark, x);
+                Canvas.SetTop(mark, top);
+                drawn.Children.Add(mark);
+                x += width;
+                place++;
+            }
+        }
+        cell.Children.Add(drawn);
+        // (What the drawing says, for a screen reader: a text without letters over it carries the words.)
+        var spoken = new TextBlock { Text = " ", HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+        AutomationProperties.SetAutomationId(spoken, "Summary.Distribution." + line);
+        AutomationProperties.SetName(spoken, column.Text("spread"));
+        cell.Children.Add(spoken);
+        if (column.Text("spread") is { Length: > 0 } says) ToolTipService.SetToolTip(cell, says);
+        return cell;
+    }
+
     public void Show(JsonElement summary)
     {
         var raw = summary.GetRawText() + definitionOpen;
@@ -108,7 +165,7 @@ internal sealed class SummaryPane : UserControl
         panel.Children.Add(columnsHead);
         var captions = summary.Part("captions")!.Value.EnumerateArray().Select(c => c.GetString() ?? "").ToList();
         var table = new Grid { ColumnSpacing = 20, RowSpacing = 6 };
-        foreach (var caption in captions) table.ColumnDefinitions.Add(new ColumnDefinition { Width = caption is "Comment" or "Values" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        foreach (var caption in captions) table.ColumnDefinitions.Add(new ColumnDefinition { Width = caption is "Comment" or "Values" ? new GridLength(1, GridUnitType.Star) : caption == "Distribution" ? new GridLength(SpreadWidth) : GridLength.Auto });
         table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (var c = 0; c < captions.Count; c++)
         {
@@ -124,9 +181,10 @@ internal sealed class SummaryPane : UserControl
             line++;
             for (var c = 0; c < captions.Count; c++)
             {
-                TextBlock cell;
+                FrameworkElement cell;
                 switch (captions[c])
                 {
+                    case "Distribution": cell = Spread(column, line); break;
                     case "Name": cell = new TextBlock { Text = column.Text("name"), IsTextSelectionEnabled = true }; AutomationProperties.SetAutomationId(cell, "Summary.Column." + line); break;
                     case "Type": cell = new TextBlock { Text = column.Text("type"), FontFamily = Ui.Mono, FontSize = 12, Foreground = Ui.Secondary, VerticalAlignment = VerticalAlignment.Center }; ToolTipService.SetToolTip(cell, column.Text("fullType")); break;
                     case "Comment": cell = new TextBlock { Text = column.Text("comment"), Foreground = Ui.Secondary, TextTrimming = TextTrimming.CharacterEllipsis }; break;
@@ -153,7 +211,7 @@ internal sealed class SummaryPane : UserControl
         {
             card.BorderBrush = Ui.Brush("CardStrokeColorDefaultBrush");
             card.Background = Ui.Brush("CardBackgroundFillColorDefaultBrush");
-            grid.Height = ResultGrid.HeightFor(Math.Min(rows.Number("rowCount"), 12));
+            grid.Fit(rows.Number("rowCount"), 12);
             panel.Children.Add(card);
         }
         else if (summary.Text("rowsMessage") is { Length: > 0 } message)

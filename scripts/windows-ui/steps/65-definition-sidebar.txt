@@ -1,0 +1,76 @@
+# Go to Definition (F12) on the name of a table or a view: the sidebar shows it, selected and in sight, however
+# far down the tree it stands; it comes for it when it was hidden, and a filter that hides the table is cleared.
+# The keyboard stays in the editor and no summary opens. A name the statement defines itself still goes to its
+# place in the statement.
+size 1200 800
+mode SQL
+wait Sidebar.Item.wide.main.log_01 20 ^Table log_01
+wait Sql.Editor 30 .*
+clickat Sql.Editor
+focused Sql.Editor
+clickat Sql.Format
+clickat Sql.FormatNever
+clickat Sql.Editor
+type from ships s select s.name
+wait Sql.Editor 5 ^from ships s select s\.name$
+# (The table is far below the rows in sight.)
+outside Sidebar.Item.wide.main.ships
+select Sql.Editor 7 0
+key F12
+wait Sidebar.Item.wide.main.ships 5 ^Table ships
+is Sidebar.Item.wide.main.ships on
+inside Sidebar.Item.wide.main.ships
+focused Sql.Editor
+selection Sql.Editor ^7:0\s*$
+absent Summary.Title
+shot definition-sidebar-light
+theme dark
+shot definition-sidebar-dark
+theme light
+# The alias is the statement's own: F12 on it goes to where it is defined, as before.
+select Sql.Editor 20 0
+key F12
+selection Sql.Editor ^11:1 s$
+is Sidebar.Item.wide.main.ships on
+# The sidebar is hidden: it comes for a view that is asked for.
+clickat Sidebar.Toggle
+gone Sidebar.Tree
+clickat Sql.Editor
+focused Sql.Editor
+key Ctrl+A
+type from tall_ships
+wait Sql.Editor 5 ^from tall_ships$
+select Sql.Editor 9 0
+key F12
+wait Sidebar.Tree 5 Databases
+wait Sidebar.Item.wide.main.tall_ships 5 ^View tall_ships
+is Sidebar.Item.wide.main.tall_ships on
+inside Sidebar.Item.wide.main.tall_ships
+focused Sql.Editor
+# A filter that hides the table is cleared for it.
+clickat Sidebar.Filter
+focused Sidebar.Filter
+type log_0
+gone Sidebar.Item.wide.main.tall_ships
+wait Sidebar.Item.wide.main.log_05 5 ^Table log_05
+clickat Sql.Editor
+key Ctrl+A
+type select count(*) from ships
+select Sql.Editor 24 0
+key F10
+wait Menu.Query 5 ^Query$
+clickat Menu.Query
+wait Menu.query.definition 5 ^Go to Definition
+clickat Menu.query.definition
+wait Sidebar.Item.wide.main.ships 5 ^Table ships
+wait Sidebar.Filter 5 ^$
+is Sidebar.Item.wide.main.ships on
+inside Sidebar.Item.wide.main.ships
+shot definition-sidebar-menu-light
+# A function is neither: nothing moves.
+select Sql.Editor 9 0
+key F12
+selection Sql.Editor ^9:0\s*$
+is Sidebar.Item.wide.main.ships on
+clickat Sql.Format
+clickat Sql.FormatWhileTyping

@@ -76,7 +76,7 @@ private func texts(_ sql: String, _ columns: [Column], _ rows: [[String?]], summ
         #expect(AskResultCheck.time(1_740_787_201_827, .milliseconds) == "2025-03-01 00:00:01")
         #expect(AskResultCheck.time(951_782_400, .seconds) == "2000-02-29 00:00:00")
         #expect(AskResultCheck.time(1_741_996_228_804_000, .microseconds, dayOnly: true) == "2025-03-14")
-        #expect(AskResultCheck.epochUnit(of: 1_740_787_201) == .seconds && AskResultCheck.epochUnit(of: 1_740_787_201_827_000_000) == .nanoseconds)
+        #expect(AskResultCheck.epochUnit(of: 1_740_787_201) == .seconds && AskResultCheck.epochUnit(of: 1.740_787_201_827e18) == .nanoseconds)
         #expect(AskResultCheck.epochUnit(of: 4_980) == nil && AskResultCheck.epochUnit(of: 20_232_012_892) == nil)
         let said = texts("SELECT min(ts_ms) AS min_ts, max(ts_ms) AS max_ts FROM 'readings.parquet'", [Column(name: "min_ts", type: "BIGINT"), Column(name: "max_ts", type: "BIGINT")],
                          [["1740787201827", "1741996228804"]])

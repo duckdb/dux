@@ -130,7 +130,7 @@ public extension AskSQL {
 
     /// Whether a block of code in an answer is coloured as SQL: every one but those the model marked as plain
     /// text or as a shell's.
-    public static func isSQL(language: String?) -> Bool {
+    static func isSQL(language: String?) -> Bool {
         language?.lowercased() != "text" && language?.lowercased() != "sh"
     }
 

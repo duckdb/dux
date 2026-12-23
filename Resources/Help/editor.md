@@ -79,7 +79,7 @@ At its right end are three thin bars. They show how hard dux itself is working, 
 
 - The first bar is the **processor**: the processor time dux uses, against all cores of this Mac. A full bar means every core is busy with dux.
 - The second bar is **memory**: the memory dux holds, against all the memory of this Mac. It turns to a warm colour while dux holds more than {{load.warning}} of it. That is the only colour the bars ever have.
-- The third bar is **transfer**, in two halves. The left half is the disk: the upper line grows to the right with what dux reads, the lower line grows to the left with what it writes. Each is full at {{load.disk-rate}}. The right half is the network in the same way, full at {{load.network-rate}}. macOS does not tell an app how much it moved over the network, so this half shows only what dux counts itself, which is the download of a model. Remote files that a query reads are not counted.
+- The third bar is the **disk**, in two lines. The upper line grows to the right with what dux reads, the lower line grows to the left with what it writes. Each is full at {{load.disk-rate}}.
 
 Click the bars for the numbers and the last {{load.minute}} of each. Rest the pointer on a bar to read its value. The bars move smoothly from one reading to the next, {{load.per-second}} times a second; with Reduce Motion switched on in the system settings they are set without moving. Nothing is measured while no window with the bars can be seen, and what is measured is not stored or sent anywhere. {{setting:General > Show the load of dux}} switches the bars off ([Settings](help:settings#general)).
 

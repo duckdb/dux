@@ -80,6 +80,9 @@ public sealed partial class MainWindow
     private void RestoreSidebar()
     {
         var (width, decided, collapsed) = SidebarPane.Restore();
+        // (A window that comes back has its own: how wide its sidebar was, and whether the person had shown or hidden it.)
+        if (placed?.Part("sidebarWidth") is JsonElement own) width = Math.Max(SidebarPane.LeastWidth, Math.Min(SidebarPane.MostWidth, own.GetDouble()));
+        if (placed?.Part("sidebarDecided") is JsonElement) { decided = placed.Value.Flag("sidebarDecided"); collapsed = placed.Value.Flag("sidebarCollapsed"); }
         sidebarWidth = width;
         if (decided) Core.Call("sidebarRestore", ("decided", true), ("collapsed", collapsed));
     }

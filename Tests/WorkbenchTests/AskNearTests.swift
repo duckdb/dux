@@ -7,7 +7,7 @@ import Testing
 @testable import Workbench
 
 @Suite @MainActor struct ARefinedRepeatIsOneStep {
-    private static let first = "SELECT species, avg(bill_length_mm) AS bill, avg(bill_depth_mm) AS depth, corr(bill_length_mm, bill_depth_mm) AS r FROM birds GROUP BY species"
+    private nonisolated static let first = "SELECT species, avg(bill_length_mm) AS bill, avg(bill_depth_mm) AS depth, corr(bill_length_mm, bill_depth_mm) AS r FROM birds GROUP BY species"
 
     @Test func aStatementRefinesAnEarlierOneWhenItReadsTheSameRowsAndHoldsAllItsColumns() async throws {
         let scratch = try QAScratch()

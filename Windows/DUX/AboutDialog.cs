@@ -19,8 +19,15 @@ internal static class AboutDialog
         var about = Core.Call("about");
         var panel = new StackPanel { Spacing = 6, MinWidth = 420, Margin = new Thickness(0, 0, 18, 0) };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 0, 0, 6) };
-        var picture = Path.Combine(AppContext.BaseDirectory, "Assets", "DUX.png");
-        if (File.Exists(picture)) head.Children.Add(new Image { Source = new BitmapImage(new Uri(picture)), Width = 56, Height = 56 });
+        // (The icon as the title bar has it: the one for the window's surface, from the icon file's large picture.)
+        var picture = new Image { Width = 56, Height = 56 };
+        void Icon()
+        {
+            try { picture.Source = WindowIcon.PictureOf(WindowIcon.ForWindow(root.ActualTheme == ElementTheme.Dark), 128); } catch (Exception) { picture.Source = null; }
+            picture.Visibility = picture.Source != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Icon();
+        head.Children.Add(picture);
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBlock { Text = about.Text("name"), Style = Ui.Style("TitleTextBlockStyle") };
         Ui.Name(name, "About.Name", about.Text("name"));
@@ -75,7 +82,7 @@ internal static class AboutDialog
             Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 520 },
         };
         // (A brush fetched in code is the theme's of that moment: the window says when there is another.)
-        themed = () => { foreach (var text in quiet) text.Foreground = Ui.Secondary; };
+        themed = () => { foreach (var text in quiet) text.Foreground = Ui.Secondary; Icon(); };
         AutomationProperties.SetAutomationId(dialog, "About.Dialog");
         AutomationProperties.SetName(dialog, "About " + about.Text("name"));
         return dialog;

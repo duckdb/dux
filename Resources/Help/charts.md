@@ -25,7 +25,7 @@ The switch is there only when one of these fits. A chart is drawn from up to {{c
 
 ## What can be drawn {#kinds}
 
-Bars, lines, areas, points, heat maps and histograms. Pie charts, box plots, maps and charts split into several panels are not drawn.
+Bars, lines, areas, points, heat maps and histograms. Pie charts, box plots and charts split into several panels are not drawn. Places are shown on a map of their own ([Asking questions](help:asking#maps)).
 
 Hold the pointer over a chart to read its values.
 

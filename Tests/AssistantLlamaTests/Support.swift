@@ -40,21 +40,27 @@ final class Rig: @unchecked Sendable {
     }()
 
     init(mode: String = "ok", answers: [Any]? = nil, idleSeconds: Double = 0, executable: URL? = nil, context: Int = 16_384,
-         gpuLayers: Int = LlamaHelperConfiguration.allLayers) throws {
+         gpuLayers: Int = LlamaHelperConfiguration.allLayers, startTimeout: Double = 20, loadCeiling: Double = 1_800, loadSeconds: Double? = nil, plain: URL? = nil,
+         pickPort: (@Sendable () -> Int?)? = nil, more: [String: String] = [:]) throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("assistant-llama-\(Foundation.UUID().uuidString)", isDirectory: true)
         state = folder.appendingPathComponent("state", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         modelFile = folder.appendingPathComponent("model.gguf")
         try Data("GGUF".utf8).write(to: modelFile)
         var environment = ["FAKE_LLAMA_MODE": mode, "FAKE_LLAMA_STATE": state.path]
+        if let loadSeconds { environment["FAKE_LLAMA_LOAD"] = String(loadSeconds) }
+        environment.merge(more) { _, new in new }
         if let answers {
             let file = folder.appendingPathComponent("answers.json")
             try JSONSerialization.data(withJSONObject: answers).write(to: file)
             environment["FAKE_LLAMA_ANSWERS"] = file.path
         }
-        helper = LlamaHelper(configuration: LlamaHelperConfiguration(executable: executable ?? Self.fake, idleSeconds: idleSeconds, startTimeout: 20,
-                                                                     stateDirectory: folder.appendingPathComponent("run"), environment: environment,
-                                                                     gpuLayers: gpuLayers))
+        var configuration = LlamaHelperConfiguration(executable: executable ?? Self.fake, idleSeconds: idleSeconds, startTimeout: startTimeout, loadCeiling: loadCeiling,
+                                                     stateDirectory: folder.appendingPathComponent("run"), environment: environment,
+                                                     gpuLayers: gpuLayers)
+        configuration.plainExecutable = plain
+        configuration.pickPort = pickPort
+        helper = LlamaHelper(configuration: configuration)
         assistant = LlamaAssistant(helper: helper, models: Models(file: modelFile, context: context), cheatSheet: Self.cheatSheet)
     }
 
@@ -70,6 +76,10 @@ final class Rig: @unchecked Sendable {
     }
     var requests: [[String: Any]] { notes.compactMap { $0["body"] as? [String: Any] } }
     var launches: [[String]] { notes.compactMap { $0["start"] as? [String] } }
+    /// The ports the stand-in was started on, in order.
+    var ports: [Int] { launches.compactMap { launch in launch.firstIndex(of: "--port").flatMap { Int(launch[$0 + 1]) } } }
+    /// The requests the stand-in refused because they did not carry its key.
+    var refused: [String] { notes.compactMap { $0["unauthorized"] as? String } }
 
     func messages(_ request: Int) -> [(role: String, content: String)] {
         guard requests.indices.contains(request) else { return [] }
@@ -108,7 +118,8 @@ func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 func endOutright(_ pid: Int32) { kill(pid, SIGKILL) }
 #endif
 
-func waitUntil(_ seconds: Double = 5, _ condition: () async -> Bool) async -> Bool {
+/// (Nothing is measured with the seconds: it returns as soon as the condition holds.)
+func waitUntil(_ seconds: Double = 60, _ condition: () async -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if await condition() { return true }
@@ -151,9 +162,11 @@ func call(_ sql: String, say: String? = nil) -> [String: Any] {
 }
 
 extension Rig {
-    func events(_ request: AskRequest, tools: ToolExecutor) async -> [AssistantEvent] {
+    /// `meanwhile`: with what is passed on while the model writes (`.drafting`, `.answering`), which says nothing that the
+    /// events after it do not say.
+    func events(_ request: AskRequest, tools: ToolExecutor, meanwhile: Bool = false) async -> [AssistantEvent] {
         var out: [AssistantEvent] = []
-        for await event in assistant.ask(request, tools: tools) { out.append(event) }
+        for await event in assistant.ask(request, tools: tools) where meanwhile || !event.isMeanwhile { out.append(event) }
         return out
     }
     func rawMessages(_ request: Int) -> [[String: Any]] {
@@ -163,5 +176,11 @@ extension Rig {
 
 extension AssistantEvent {
     var isStatus: Bool { if case .status = self { return true } else { return false } }
+    var isMeanwhile: Bool {
+        switch self {
+        case .drafting, .answering: return true
+        default: return false
+        }
+    }
     var said: String? { if case .text(let text) = self { return text } else { return nil } }
 }

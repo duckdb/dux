@@ -29,7 +29,7 @@
 // column, a view, an attached database's table, a part that is still being read, one that
 // was not previewed), y geometries (GeometryShots.swift: the sketches in the cells, the map under a row and in a
 // window, several on one map, a column in another coordinate system, geometries in BLOB and text columns).
-// load: the load bars at the end of the status line (LoadShots.swift: idle, busy, the memory warning, a download) and
+// load: the load bars at the end of the status line (LoadShots.swift: idle, busy, the memory warning) and
 // their detail panel.
 //
 // Run it with HOME and CFFIXED_USER_HOME pointing at a scratch directory: the tabs' texts

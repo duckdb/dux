@@ -27,8 +27,9 @@ private let windowsSources: String = {
 /// Figures as the core gives them on Windows (Sources/DuxCore/AroundCore.swift), with stand-ins: this test is
 /// about the pages naming only what is given, not about the numbers.
 private let figureNames = ["app", "version", "issues", "model.name", "model.download", "model.memory", "model.source", "model.licence", "model.minimum", "model.folder",
-                           "ask.seconds", "ask.statement-seconds", "chart.rows", "archive.files", "archive.size", "preview.rows", "preview.time", "text.default", "text.smallest", "text.largest",
-                           "folder.support", "folder.caches", "duckdb.version", "model.larger", "model.small.name", "model.small.download"]
+                           "ask.seconds", "ask.statement-seconds", "chart.rows", "map.rows", "archive.files", "archive.size", "preview.rows", "preview.time", "text.default", "text.smallest", "text.largest",
+                           "folder.support", "folder.caches", "closed.count", "duckdb.version", "model.larger", "model.small.name", "model.small.download",
+                           "load.disk-rate", "load.minute", "load.per-second", "load.warning"]
 
 private let windowsPages: [HelpTopic: HelpDocument] = {
     var values = Dictionary(uniqueKeysWithValues: figureNames.map { ($0, "x") })
@@ -78,7 +79,7 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
     @Test func theWindowForWindowsHasTheLinesThatMeanSomethingThere() {
         let outline = SettingsOutline(store: MemoryDefaults(), platform: windows)
         func titles(_ pane: SettingsPane) -> [String] { outline.rows(for: pane).map(\.title) }
-        #expect(titles(.general) == ["Appearance", "Text size", "Open new windows in", "Confirm before closing a running session"])
+        #expect(titles(.general) == ["Appearance", "Text size", "Open new windows in", "Confirm before closing a running session", "Show the load of dux"])
         #expect(titles(.ask) == ["Models", "Hide the query log in Ask", "Unpacked files"])
         #expect(titles(.editor) == ["Format SQL", "Keywords:", "Format pasted statements", "Close brackets and quotes automatically"])
         #expect(titles(.data) == ["Show the Column Explorer beside results", "Keep previous results up to", "Install core extensions automatically when a query needs them"])
@@ -94,6 +95,14 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         // (All but the markers of a statement's parts, which the window for Windows does not draw.)
         #expect(later.rows(for: .editor).map(\.key) == mac.rows(for: .editor).map(\.key).filter { $0 != WorkbenchSettings.Key.showPreviewMarkers })
         #expect(later.rows(for: .general).last?.key == SettingsOutline.updatesKey && later.rows(for: .general).last?.control == .place)
+        // Windows and tabs that are kept between launches bring what is set about them, in the Mac's places.
+        let kept = SettingsOutline(store: MemoryDefaults(), platform: .windows([.session]))
+        #expect(kept.rows(for: .general).map(\.title) == ["Appearance", "Text size", "When dux opens", "Open new windows in", "Confirm before closing a running session", "Show the load of dux"])
+        #expect(kept.rows(for: .data).map(\.title) == ["Reattach databases from the last session", "Keep scratch databases on disk between launches", "Show the Column Explorer beside results",
+                                                       "Keep previous results up to", "Install core extensions automatically when a query needs them"])
+        #expect(kept.set(WorkbenchSettings.Key.restoreWindows, to: "false") && !kept.workbench.restoreWindows)
+        #expect(kept.set(WorkbenchSettings.Key.keepScratchOnDisk, to: "true") && kept.workbench.keepScratchOnDisk)
+        #expect(WindowsFeature.present.contains(.session))
     }
 
     @Test func theEditorsPreviewAndItsHelpHaveTheirLinesOnWindows() {
@@ -140,6 +149,12 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
     @Test func noKeyOnWindowsIsThereTwiceOrTakenFromTheEditor() {
         #expect(AppCommands.keyProblems().isEmpty, "\(AppCommands.keyProblems())")
         #expect(Set(AppCommands.all.map(\.id)).count == AppCommands.all.count)
+        // The earlier results and the kept preview have keys of their own, none of them the editor's, the grid's
+        // or a map's; Alt+Left alone is also a page's way back, and nothing else is shared.
+        #expect(AppCommands.command("query.keep")?.windowsKeys == ["Ctrl+D"] && AppCommands.command("query.older")?.windowsKeys == ["Alt+Left"])
+        #expect(AppCommands.command("query.newer")?.windowsKeys == ["Alt+Right"] && AppCommands.command("query.latest")?.windowsKeys == ["Alt+Home"])
+        #expect(Array(AppCommands.sharedKeys.keys) == ["Alt+Left"])
+        #expect(AppCommands.command("help.help")?.windowsKeys == ["F1"] && AppCommands.editorKeys.contains("Shift+F1") && !AppCommands.editorKeys.contains("F1"))
         // The keys the editor has for itself stay what they are.
         func keys(_ id: String) -> [String] { AppCommands.command(id)?.windowsKeys ?? [] }
         #expect(keys("query.run") == ["Ctrl+Enter", "F5"] && keys("query.runAll") == ["Ctrl+Shift+Enter"] && keys("query.format") == ["Ctrl+Shift+F"] && keys("query.formatAll") == ["Shift+Alt+F"])
@@ -178,12 +193,13 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         let menus = AppCommands.menu([])
         #expect(menus.map { $0["title"] as? String } == ["dux", "File", "Edit", "Query", "View", "DuckDB", "Help"])
         let file = try #require(menus[1]["items"] as? [[String: Any]])
-        #expect(file.map { $0["title"] as? String } == ["New Window", "New Tab", "New Terminal Window", "Open…", "Attach Database…", "Reopen Closed Query Tab", "Close Tab", "Close Window"])
+        #expect(file.map { $0["title"] as? String } == ["New Window", "New Tab", "New Terminal Window", "Open…", "Open Recent", "New Database File…", "Save Database As…", "Save Database…", "Attach Database…",
+                                                          "Reopen Closed Query Tab", "Reopen Closed Window", "Reopen Windows from Last Session", "Close Tab", "Close Window"])
         // A line is above a group; a menu inside a menu has its commands.
         #expect(file[3]["group"] as? Bool == true && file[1]["group"] as? Bool == false)
         let edit = try #require(menus[2]["items"] as? [[String: Any]])
         let find = try #require(edit.last?["items"] as? [[String: Any]])
-        #expect(edit.last?["title"] as? String == "Find" && find.map { $0["id"] as? String } == ["edit.find", "edit.replace"])
+        #expect(edit.last?["title"] as? String == "Find" && find.map { $0["id"] as? String } == ["edit.find", "edit.replace", "edit.useSelection"])
         // The Column Explorer is in View, where the Mac has it, with a key the window listens for.
         let view = try #require(menus[4]["items"] as? [[String: Any]])
         #expect(view.map { $0["id"] as? String }.prefix(6) == ["view.ask", "view.editor", "view.terminal", "view.sidebar", "view.columnExplorer", "view.hideQueryLog"])
@@ -191,6 +207,10 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         // The window listens only for the keys nothing else in it has.
         func listens(_ id: String) -> Bool? { (menus.flatMap { $0["items"] as? [[String: Any]] ?? [] }).first { $0["id"] as? String == id }?["listens"] as? Bool }
         #expect(listens("app.settings") == true && listens("help.help") == true && listens("file.newTab") == false && listens("view.columnExplorer") == true)
+        // Use Selection for Find is the editor's own key, in the menu where Find is; Clear is a key the window
+        // listens for (with Shift: Ctrl+K alone is the client's in the terminal), where the Mac has the command.
+        #expect(AppCommands.command("edit.useSelection")?.windowsKeys == ["Ctrl+F3"] && AppCommands.editorKeys.contains("Ctrl+F3") && (find.last?["listens"] as? Bool) == false)
+        #expect(AppCommands.command("view.clear")?.windowsKeys == ["Ctrl+Shift+K"] && listens("view.clear") == true && view.contains { $0["id"] as? String == "view.clear" })
         // The updater's command has its place, which is empty until the updater is there.
         let app = try #require(menus[0]["items"] as? [[String: Any]])
         #expect(app.map { $0["id"] as? String } == ["app.about", "app.settings"])
@@ -199,7 +219,20 @@ private let windowsPages: [HelpTopic: HelpDocument] = {
         // For the help: the paths with their keys.
         let help = AppCommands.windowsMenu([])
         #expect(help.item("dux > Settings…")?.keys == "Ctrl+," && help.item("Query > Run")?.keys == "Ctrl+Enter, F5" && help.item("View > Appearance > Dark") != nil)
-        #expect(help.item("File > Save Database…") == nil && AppCommands.macMenu.item("File > Save Database…")?.keys == "⌘S")
+        #expect(help.item("File > Save Database…")?.keys == "Ctrl+S" && AppCommands.macMenu.item("File > Save Database…")?.keys == "⌘S")
+        #expect(help.item("File > Save Database As…")?.keys == "Ctrl+Shift+S" && help.item("File > Reopen Closed Window") != nil && help.item("Query > Keep Result")?.keys == "Ctrl+D")
+        #expect(help.item("Edit > Find > Use Selection for Find")?.keys == "Ctrl+F3" && help.item("View > Clear")?.keys == "Ctrl+Shift+K")
+    }
+
+    /// View > Clear in a terminal, on both platforms: at its prompt the program is asked to clear the screen and
+    /// draw the prompt again (Ctrl-L), and only the lines above are forgotten by the window; a program that is
+    /// busy, or has ended, is typed nothing, and the window empties the screen itself.
+    @Test func clearAsksTheProgramAtItsPromptAndClearsTheScreenItselfOtherwise() {
+        #expect(TerminalClear.way(isRunning: true, readsKeysItself: true) == .byTheProgram)
+        #expect(TerminalClear.way(isRunning: true, readsKeysItself: false) == .byTheWindow)
+        #expect(TerminalClear.way(isRunning: false, readsKeysItself: false) == .byTheWindow && TerminalClear.way(isRunning: false, readsKeysItself: true) == .byTheWindow)
+        #expect(TerminalClear.byTheProgram.typed == [0x0c] && TerminalClear.byTheProgram.fed == "\u{1b}[3J")
+        #expect(TerminalClear.byTheWindow.typed.isEmpty && TerminalClear.byTheWindow.fed == "\u{1b}[3J\u{1b}[2J\u{1b}[H")
     }
 }
 

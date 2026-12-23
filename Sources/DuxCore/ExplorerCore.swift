@@ -2,7 +2,8 @@
 // numbers are the engine's, asked for by the same model as on the Mac (`Workbench.StatisticsModel`: the summary,
 // then the histograms of the cards in sight, then the most frequent values), and only while the explorer is in
 // sight. What the panel and each card say is made by `ExplorerOutline` and `ColumnCardOutline`, which the Mac's
-// view draws too; the window gets them as values and draws.
+// view draws too; the window gets them as values and draws. The same cards for a result of an answer, in a
+// flyout at its "Columns" button, are at the end of this file.
 #if os(Windows)
 import DuckDBEngine
 import Foundation
@@ -26,6 +27,11 @@ final class ExplorerCore {
             guard let self else { return }
             self.revision += 1
             self.dirty = true
+        }
+        answerModel.onChange = { [weak self] in
+            guard let self else { return }
+            self.answerRevision += 1
+            self.answerDirty = true
         }
     }
 
@@ -86,12 +92,102 @@ final class ExplorerCore {
 
     /// Statistics arrived (or went): told once, as an event of its own.
     func flush() {
-        guard dirty else { return }
-        dirty = false
-        core.emit(["event": "explorer", "revision": revision])
+        if dirty {
+            dirty = false
+            core.emit(["event": "explorer", "revision": revision])
+        }
+        if answerDirty, let answerTarget {
+            answerDirty = false
+            core.emit(["event": "explorer", "target": answerTarget, "revision": answerRevision])
+        }
+    }
+
+    // MARK: the explorer of an answer's result
+    //
+    // "Columns" under a result of an answer opens the same cards in a flyout at the button, as the Mac's popover
+    // does: one at a time, computed for the result it was opened on and only while it is open.
+    //
+    //   {"cmd":"explorerOpen","target":"ask:r3"}  → the panel and its cards (as `explorer` gives them), with "width" and
+    //       "height" (ExplorerOutline's measures of the popover) and "target"; {"gone":true} for a result whose rows
+    //       are not kept. From here on `explorer`, `explorerVisible` and `explorerRetry` with the same "target" are
+    //       about this explorer, and the event `explorer` with that "target" says that its numbers changed.
+    //   {"cmd":"explorerClose","target":"ask:r3"} → nothing is computed any more.
+    // A result that was run again is held by another handle: the open explorer is about that one from then on. A
+    // result whose rows went, or whose conversation is no longer in front, answers `explorer` with "gone".
+
+    /// The cards of the answer's result whose explorer is open.
+    let answerModel = StatisticsModel()
+    private(set) var answerTarget: String?
+    private var answerSlot: ResultSlot?
+    private var answerRevision = 0
+    private var answerDirty = false
+
+    /// The result of the conversation in front that a target names, when its rows are kept.
+    private func answerSlot(of target: String) -> ResultSlot? {
+        guard core.askBlock(of: target) != nil else { return nil }
+        return core.model.ask.slot(for: String(target.dropFirst(4)))
+    }
+
+    private func answerCards(_ target: String) -> [String: Any] {
+        guard target == answerTarget, let slot = answerSlot(of: target) else {
+            if target == answerTarget { closeAnswer() }
+            return ["gone": true, "target": target]
+        }
+        // (The same result, kept anew: the explorer is about the rows that are there now.)
+        if slot !== answerSlot {
+            answerSlot = slot
+            answerModel.show(slot.base)
+        }
+        var out = ExplorerOutline(answerModel).described()
+        out["cards"] = answerModel.cards.map { ColumnCardOutline($0).described() }
+        out["revision"] = answerRevision
+        out["target"] = target
+        out["width"] = ExplorerOutline.popoverWidth
+        out["height"] = ExplorerOutline.popoverHeight(columns: slot.base.columns.count)
+        return out
+    }
+
+    private func openAnswer(_ target: String) -> [String: Any] {
+        guard let slot = answerSlot(of: target) else { return ["gone": true, "target": target] }
+        answerTarget = target
+        answerSlot = slot
+        answerModel.show(slot.base)
+        // (Nothing is computed for an explorer that is not on screen: this one is, until it is closed.)
+        answerModel.isActive = true
+        return answerCards(target)
+    }
+
+    private func closeAnswer() {
+        answerModel.isActive = false
+        answerModel.show(nil)
+        answerTarget = nil
+        answerSlot = nil
+        answerDirty = false
+    }
+
+    /// The commands that name an answer's result; `nil` for the ones about the editor's result.
+    private func answerCommand(_ name: String, _ command: [String: Any]) -> [String: Any]? {
+        guard let target = command["target"] as? String, target.hasPrefix("ask:") else { return nil }
+        func number(_ key: String) -> Int { (command[key] as? NSNumber)?.intValue ?? 0 }
+        switch name {
+        case "explorerOpen":
+            return openAnswer(target)
+        case "explorer":
+            return answerCards(target)
+        case "explorerClose":
+            if target == answerTarget { closeAnswer() }
+        case "explorerVisible":
+            if target == answerTarget, let wanted = ExplorerOutline.columnsWanted(first: number("first"), count: number("count"), of: answerModel.cards.count) { answerModel.visibleColumns = wanted }
+        case "explorerRetry":
+            if target == answerTarget { answerModel.retry() }
+        default:
+            return nil
+        }
+        return [:]
     }
 
     func command(_ name: String, _ command: [String: Any]) -> [String: Any]? {
+        if let answer = answerCommand(name, command) { return answer }
         func number(_ key: String) -> Int { (command[key] as? NSNumber)?.intValue ?? 0 }
         switch name {
         case "explorer":

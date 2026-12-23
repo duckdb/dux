@@ -402,11 +402,11 @@ struct TheNameOfAWindowWithTheRealDuckDB {
         #expect(box.process?.readsKeysItself == true)
         box.process?.write(Array("select count(*) from range(100000000000) a, range(10) b where a.range % 7 = b.range;\r".utf8))
         var busy = false
-        for _ in 0..<100 where !busy { usleep(50_000); busy = box.process?.readsKeysItself == false }
+        for _ in 0..<1200 where !busy { usleep(50_000); busy = box.process?.readsKeysItself == false }
         #expect(busy)
         box.process?.write([0x03])
         var back = false
-        for _ in 0..<200 where !back { usleep(50_000); back = box.process?.readsKeysItself == true }
+        for _ in 0..<1200 where !back { usleep(50_000); back = box.process?.readsKeysItself == true }
         #expect(back)
         // Clear while a statement runs: the screen is emptied, and what the statement prints afterwards stays.
         // (Ctrl-L typed to the busy program waited, and took the result away the moment it was there.)
@@ -418,7 +418,7 @@ struct TheNameOfAWindowWithTheRealDuckDB {
         }
         box.process?.write(Array("select 'counted ' || count(*) as marker from range(4000000000) where range % 7 = 1;\r".utf8))
         busy = false
-        for _ in 0..<2000 where !busy { usleep(2_000); busy = box.process?.readsKeysItself == false }
+        for _ in 0..<30_000 where !busy { usleep(2_000); busy = box.process?.readsKeysItself == false }
         #expect(busy)
         let clear = PtyProcess.clear(isRunning: true, readsKeysItself: box.process?.readsKeysItself ?? true)
         #expect(clear.typed.isEmpty)
@@ -427,7 +427,8 @@ struct TheNameOfAWindowWithTheRealDuckDB {
         #expect(!screen().contains("select"))
         back = false
         for _ in 0..<1200 where !back { usleep(50_000); back = box.process?.readsKeysItself == true }
-        usleep(300_000)
+        // (What was printed still has to reach the screen: looked for, not given a fixed 0.3 s.)
+        for _ in 0..<1200 where !screen().contains("counted 5714285") { usleep(50_000) }
         #expect(screen().contains("counted 5714285"), "\(screen().trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))")
         // At the prompt Clear is Ctrl-L, as it was.
         #expect(PtyProcess.clear(isRunning: true, readsKeysItself: true).typed == [0x0c] && PtyProcess.clear(isRunning: false, readsKeysItself: false).typed.isEmpty)

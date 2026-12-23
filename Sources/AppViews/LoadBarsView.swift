@@ -4,9 +4,8 @@
 //   processor   a 36 × 2 pt track; the fill is the app's processor time as a share of all cores
 //   memory      the same; the fill is the app's memory as a share of the computer's. It is the only mark that
 //               ever has a colour: a warm tint while the app holds most of the memory
-//   transfer    two halves of 16 pt, storage on the left and network on the right, each with two hairlines:
-//               the upper one grows rightward with what is read (received), the lower one leftward with what
-//               is written (sent)
+//   disk        two hairlines of the same length: the upper one grows rightward with what is read from
+//               storage, the lower one leftward with what is written to it
 //
 // Greys only, which follow the appearance. While the app does no work the three tracks make way for three short
 // ticks. A click (or Space, or Return, with the keyboard on it) opens the detail panel (LoadDetailView.swift)
@@ -43,9 +42,7 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
     public static let groupSize = NSSize(width: 128, height: 4)
     public static let lineHeight: CGFloat = 24
     static let barWidth: CGFloat = 36
-    static let barOrigins: [CGFloat] = [0, 46]
-    static let halfWidth: CGFloat = 16
-    static let halfOrigins: [CGFloat] = [92, 112]
+    static let barOrigins: [CGFloat] = [0, 46, 92]
     static let tickOrigins: [CGFloat] = [16, 62, 108]
     static let tickWidth: CGFloat = 4
     /// From one reading to the next, and between ticks and bars.
@@ -54,7 +51,7 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
     public static let fadeOut: CFTimeInterval = 0.3
 
     private let reduceMotion: () -> Bool
-    private let canBeSeen: (NSView) -> Bool
+    private let canBeSeen: @MainActor (NSView) -> Bool
     /// Where the readings come from; nil for a view that is shown readings by hand (pictures, tests).
     public weak var monitor: LoadMonitor? {
         didSet {
@@ -66,11 +63,12 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
 
     private let bars = CALayer()
     private let ticks = CALayer()
-    private let tracks: [CALayer] = (0..<6).map { _ in CALayer() }
+    /// Processor, memory, and the two hairlines of the disk.
+    private let tracks: [CALayer] = (0..<4).map { _ in CALayer() }
     private let tickMarks: [CALayer] = (0..<3).map { _ in CALayer() }
     private let cpuFill = CALayer(), memoryFill = CALayer()
-    /// Storage read and write, network receive and send.
-    private let transferFills: [CALayer] = (0..<4).map { _ in CALayer() }
+    /// Storage read and write.
+    private let diskFills: [CALayer] = (0..<2).map { _ in CALayer() }
     private let elements: [LoadBarElement]
     private var tips: [NSView.ToolTipTag] = []
 
@@ -84,7 +82,7 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
     /// screen and not covered. Both are given by tests.
     public init(monitor: LoadMonitor? = nil,
                 reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
-                canBeSeen: @escaping (NSView) -> Bool = { $0.window?.occlusionState.contains(.visible) ?? false }) {
+                canBeSeen: @escaping @MainActor (NSView) -> Bool = { $0.window?.occlusionState.contains(.visible) ?? false }) {
         self.reduceMotion = reduceMotion
         self.canBeSeen = canBeSeen
         elements = LoadWords.Bar.allCases.map { LoadBarElement(bar: $0) }
@@ -95,7 +93,7 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
         wantsLayer = true
         layer?.addSublayer(ticks)
         layer?.addSublayer(bars)
-        for layer in tracks + [cpuFill, memoryFill] + transferFills { bars.addSublayer(layer) }
+        for layer in tracks + [cpuFill, memoryFill] + diskFills { bars.addSublayer(layer) }
         for layer in tickMarks { ticks.addSublayer(layer) }
         bars.opacity = 0
         for element in elements {
@@ -140,11 +138,11 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
     /// not with Reduce Motion.
     var movesBetweenReadings: Bool { window != nil && !reduceMotion() }
 
-    /// The fills' lengths in points as they are set now: processor, memory, storage read and write, network receive and send.
-    var fillWidths: [CGFloat] { ([cpuFill, memoryFill] + transferFills).map { $0.frame.width } }
+    /// The fills' lengths in points as they are set now: processor, memory, storage read and write.
+    var fillWidths: [CGFloat] { ([cpuFill, memoryFill] + diskFills).map { $0.frame.width } }
     var showsBars: Bool { bars.opacity == 1 }
     var showsWarning: Bool { memoryFill.backgroundColor == resolved(LoadColours.warning) }
-    var movingLayers: [CALayer] { [bars, ticks, cpuFill, memoryFill] + transferFills }
+    var movingLayers: [CALayer] { [bars, ticks, cpuFill, memoryFill] + diskFills }
 
     private func place(animated: Bool, activityChanged: Bool = false) {
         // The group is in the middle of the line's height; in it, the bars are 2 pt in the middle of its 4 pt and
@@ -155,12 +153,10 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
         CATransaction.setDisableActions(true)
         bars.frame = group
         ticks.frame = group
-        for (index, origin) in Self.barOrigins.enumerated() { tracks[index].frame = CGRect(x: origin, y: 1, width: Self.barWidth, height: 2) }
-        for (index, origin) in Self.halfOrigins.enumerated() {
-            // (Not flipped: the upper hairline is the one with the larger y.)
-            tracks[2 + index * 2].frame = CGRect(x: origin, y: 3, width: Self.halfWidth, height: 1)
-            tracks[3 + index * 2].frame = CGRect(x: origin, y: 0, width: Self.halfWidth, height: 1)
-        }
+        for index in 0..<2 { tracks[index].frame = CGRect(x: Self.barOrigins[index], y: 1, width: Self.barWidth, height: 2) }
+        // (Not flipped: the upper hairline is the one with the larger y.)
+        tracks[2].frame = CGRect(x: Self.barOrigins[2], y: 3, width: Self.barWidth, height: 1)
+        tracks[3].frame = CGRect(x: Self.barOrigins[2], y: 0, width: Self.barWidth, height: 1)
         for (index, origin) in Self.tickOrigins.enumerated() { tickMarks[index].frame = CGRect(x: origin, y: 2, width: Self.tickWidth, height: 1) }
         CATransaction.commit()
 
@@ -174,12 +170,10 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
         }
         cpuFill.frame = CGRect(x: Self.barOrigins[0], y: 1, width: Self.barWidth * share(reading.cpuShare), height: 2)
         memoryFill.frame = CGRect(x: Self.barOrigins[1], y: 1, width: Self.barWidth * share(reading.memoryShare), height: 2)
-        let transfers = [reading.diskRead, reading.diskWrite, reading.networkReceive, reading.networkSend]
-        for (index, transfer) in transfers.enumerated() {
-            let origin = Self.halfOrigins[index / 2], width = Self.halfWidth * share(transfer.share)
-            // Read and received grow rightward on the upper line, written and sent leftward on the lower one.
-            transferFills[index].frame = index % 2 == 0 ? CGRect(x: origin, y: 3, width: width, height: 1) : CGRect(x: origin + Self.halfWidth - width, y: 0, width: width, height: 1)
-        }
+        // What is read grows rightward on the upper line, what is written leftward on the lower one.
+        let origin = Self.barOrigins[2], read = Self.barWidth * share(reading.diskRead.share), written = Self.barWidth * share(reading.diskWrite.share)
+        diskFills[0].frame = CGRect(x: origin, y: 3, width: read, height: 1)
+        diskFills[1].frame = CGRect(x: origin + Self.barWidth - written, y: 0, width: written, height: 1)
         memoryFill.backgroundColor = resolved(reading.memoryWarning ? LoadColours.warning : LoadColours.fill)
         CATransaction.commit()
 
@@ -203,7 +197,7 @@ public final class LoadBarsView: NSView, LoadObserver, NSPopoverDelegate {
         CATransaction.setDisableActions(true)
         let track = resolved(LoadColours.track), fill = resolved(LoadColours.fill)
         for layer in tracks + tickMarks { layer.backgroundColor = track }
-        for layer in [cpuFill] + transferFills { layer.backgroundColor = fill }
+        for layer in [cpuFill] + diskFills { layer.backgroundColor = fill }
         memoryFill.backgroundColor = reading.memoryWarning ? resolved(LoadColours.warning) : fill
         CATransaction.commit()
     }

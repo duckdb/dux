@@ -590,8 +590,14 @@ a field of a list of structs, UNNEST, a decimal comma, a date in another notatio
 question that names a file or a folder comes with what the app sees of it (`AskFileFacts`)
 and the columns of the files (`AskTools.columnFacts`: of a folder, every kind of file in it). The conversation accumulates: every request carries the turns
 before it as they happened (`ConversationTurn.steps`: the statements with what the model
-read), behind an unchanging head (the working method, the cheat-sheet, what there is), so
-the helper evaluates only what is new; when it no longer fits, the oldest turns are replaced
+read), behind an unchanging head (the working method, the cheat-sheet without its reference
+sections, what there is), so the helper evaluates only what is new. The head is kept short, because it is read
+before the first word of the first answer, and on a computer whose processor computes the
+model that is 12 to 25 seconds for every 1,000 tokens: of the cheat-sheet a conversation gets
+the sections in `LlamaAgentPrompt.sheetSections` (not the ones about text, joins, geometry and
+output, which the model looks up with `search_documentation`; the fixed pipeline, which has no
+tool, keeps the whole sheet), and a program can hold the tables it is told of to fewer
+characters (`AskConversationModel.schemaCharacters`, `AskTools.schemaCharacters(for:)`); when it no longer fits, the oldest turns are replaced
 by the summaries the app wrote (`ConversationTurn.summary`), never dropped. The runtime
 holds the loop: at most `AskConversationModel.maxToolCalls` (8) statements and
 `LlamaAssistant.agentSeconds` (180) a question; a statement that ran already is not run
@@ -1149,7 +1155,7 @@ VegaLite). `MapRenderer` does not draw from the list: it keeps its paths as `CGP
 its picture of the world for gestures, and is as it was. That the two are the same
 picture is a test (`Tests/GeometryViewsTests/SceneTests.swift`): the list drawn with Core
 Graphics against `MapRenderer`'s drawing, pixel by pixel, on a small map and on the app's
-from the whole world to a street. DUX for Windows draws the list with GDI+
+from the whole world to a street. dux for Windows draws the list with GDI+
 (`Sources/DuxCore/MapPicture.swift`, `MapCore.swift`; `docs/WINDOWS.md`, "The map panel").
 
 **In the result grid** (`Workbench/GeometryCells.swift`, `ResultGridViewController`,
@@ -1196,12 +1202,82 @@ row ids of the pages), and implements:
    (`GeometryCells.geometry` and `geometries`), the menu item, and the keys (right, left,
    Space) calling `toggleMap`;
 5. finding the map file beside the program (`WorldMapFile.url` is the Mac's answer,
-   `MapPanels.mapFile` the one of DUX for Windows).
+   `MapPanels.mapFile` the one of dux for Windows).
 
 `geometry-check` is all of this as a program: `sheet` and `shots` write pictures, `map` one
 picture of a statement's geometries, `show` opens the panel in a window, `measure` prints
 what a cell and a drawing cost, `build-map` writes the map file (what `dux-map-build` does,
 which the builds use because it needs no AppKit).
+
+### A map in an answer
+
+In Ask the model can show a result on the map, the way it can draw a chart: the tool `map`
+beside `plot` (`AskTools.map`, `ToolName.map`). It is `run_query` in every respect (the
+gate, the row limit, the rows the model reads), and then the rows go on the map:
+
+- **What is drawn** is decided by `AskMaps.plan`: the columns the call names (`geometry`, or
+  `lon` and `lat`; `label` for the names of the rows, `size` for a number that sizes the
+  points), and for what it leaves out, what the result has: its first GEOMETRY column, else a
+  pair of number columns that are a longitude and a latitude by their names
+  (`AskMaps.positionColumns`: `longitude`/`latitude`, `lon`/`lat`, `lng`, `long`, also as a
+  word of a longer name such as `pickup_lon` with `pickup_lat`, and `x` with `y`), else a
+  BLOB or text column whose values are WKB or WKT. A text column called `name`, `label` or
+  `title` names the rows when the call does not. No extension is needed for any of it.
+- **The scene** is `AskMaps.scene`: one `AskMapShape` a row (its geometry, its row, its name,
+  the radius of its point, its colour), the coordinate system and where the shapes are placed
+  (`GeometryPlacement`), a summary ("8 points at lon, lat, named by name") and the notes that
+  stand under the map: that only the first rows are drawn when the statement has more than
+  the result holds or more than `AskMaps.maxRows`, and how many rows have no position. Points
+  have one colour and are told apart by their names; lines and areas take the palette's
+  colours in turn. The area of a point grows with its number (`AskMaps.radii`).
+- **What cannot be drawn** is an `AskMaps.Failure` with one sentence (`sentence`) and what
+  the model can do (`advice`): no rows, nothing to place, a column that is not there or holds
+  something else, one of longitude and latitude without the other, numbers that are not
+  degrees or are the wrong way round, positions that are all missing, geometries of several
+  coordinate systems. A call that named the wrong columns is an error the model repairs, as
+  a chart that does not fit; otherwise the statement's rows are a result like any other, the
+  model is told why there is no map, and if its answer does not say so the app adds the
+  sentence under it (`AskConversationModel.settle`, `AskMaps.saysThereIsNoMap`).
+- **In the answer** the map stands where the result is cited: the block's `map` (an `AskMap`:
+  the columns, and whether it is shown) and the style `.map`, which is also what
+  `{{result:r3|map}}` asks for. It is kept with the conversation as a chart is, and drawn
+  again from the rows that were kept. A result with a GEOMETRY column or a longitude and a
+  latitude has a "Map" switch (`AskMaps.mayHaveMap`, `AskConversationModel.showMap`), also
+  when the model did not ask for a map.
+- **What the model knows**: a paragraph of the working method that goes with the tool
+  (`LlamaAgentPrompt.maps`), a section of the cheat-sheet about GEOMETRY values (which the
+  fixed pipeline is given; a conversation looks it up), and two
+  passages of the app's own that `search_documentation` finds before the pack's
+  (`AskNotes`: how rows get onto a map, and what DuckDB does with geometries with and without
+  the spatial extension). A test holds what they say to DuckDB (`AskMapTests`).
+
+On the Mac the map is the panel of the grid's maps (`AskMapBox` around `InlineMapView`: zoom,
+pan, fit, a window of its own, the names beside the points and in the read-out). `MapPanelItem`
+has a name, a radius and a place in the palette for that; the names of the world leave the
+names of the shapes their room. `duckdb-ask` prints a map as its line and has its facts in
+`--json`. Pictures: `--render-shots <dir> --ask --only maps`.
+
+Another platform shows the same block with its own panel. The conversation as values
+(`AskOutline`) says for a result `map` (the map is shown), `mapOffered` (the switch is there)
+and `mapColumns` (what it is drawn from); a `.map` block whose map is shown has no grid. The
+view calls `AskConversationModel.showMap` for the switch (the answer is the sentence to show
+when there is no map) and draws `AskMaps.scene` of the result's rows: the shapes with their
+names, radii and colours, the title for the window, the notes under the map. A program whose
+window has no such view says so to every conversation (`AskConversationModel.drawsMaps`,
+handed to `AskTools.drawsMaps`): the tool is not offered to the model there, and the
+paragraph and the passages go with the tool. The shared rules themselves draw a map wherever
+they are not told otherwise, so their tests are the same on every platform.
+
+The Windows app shows the block with the map panel of its grid (`docs/WINDOWS.md`, "The map
+panel"): the core hands the scene's shapes to the map's side (`askMapPanel`; `askMapWindow`
+for a window of its own), which draws `Geometry`'s `MapScene`. That is why a shape's name,
+radius and place in the palette are also in `Geometry` (`MapItem`; `MapSceneBuilder` writes
+the names where there is room and leaves the world's names the rest; `MapSession.readout`
+says the name under the pointer), with the same rules as the Mac's `MapRenderer`. The switch
+and the scene's words are commands as well (`askMap`, `askMapScene`).
+
+Not built: colouring the shapes by a column (it needs a legend); a click on a shape that
+selects its row; a map in the SQL editor's results beyond the grid's own.
 
 Not built: reprojection (a geometry in a projected system is shown on a plane, not moved
 onto the map); a more detailed map as a download; counties outside the United States

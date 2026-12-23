@@ -259,9 +259,14 @@ public final class MapPanelView: NSView {
             readout.isHidden = true
             return
         }
-        readout.text = MapReadout.text(at: viewPoint, in: viewport)
+        let position = MapReadout.text(at: viewPoint, in: viewport)
+        // (Over a point that has a name: the name, then where it is.)
+        readout.text = renderer.label(near: viewPoint, in: viewport).map { $0 + "  ·  " + position } ?? position
         readout.isHidden = false
     }
+
+    /// What the read-out says, when it is shown (for tests).
+    public var readOutText: String? { readout.isHidden ? nil : readout.text }
 
     public override func mouseMoved(with event: NSEvent) { readOut(at: point(event)) }
     public override func mouseExited(with event: NSEvent) { readOut(at: nil) }

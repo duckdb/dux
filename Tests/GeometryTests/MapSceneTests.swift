@@ -296,6 +296,43 @@ private func ellipses(_ scene: MapScene) -> [(rect: MapRect, fill: MapColor?, st
         #expect(ellipses(grid).count == 1)
     }
 
+    /// Shapes with a name, a size of their own and one colour (the rows of an answer on a map): the name stands
+    /// beside its point or in the middle of its area, the names of the world leave it room, a dot has the radius
+    /// it was given, and the read-out says the name of the shape under the pointer.
+    @Test func shapesHaveANameASizeAndOneColour() throws {
+        let builder = MapSceneBuilder(map: try smallMap())
+        let palette = MapPalette.standard(dark: false, shapes: lightShapes)
+        let items = [MapItem(geometry: try WKTReader.read("POINT (4.9 52.37)"), label: "Amsterdam", radius: 12, colorIndex: 0),
+                     MapItem(geometry: try WKTReader.read("POINT (9.19 45.46)"), label: "Milan", radius: 3, colorIndex: 0),
+                     MapItem(geometry: try WKTReader.read("POLYGON ((6 46, 10 46, 10 48, 6 48, 6 46))"), label: "An area with a name that is far too long", colorIndex: 0),
+                     MapItem(geometry: try WKTReader.read("POINT (7 50)"))]
+        let session = MapSession(items: items, hasMap: true, width: 600, height: 400)
+        let scene = builder.scene(session, palette: palette, measure: measure)
+        // The dots: the radius that was given, the usual one without; one colour for the ones that share a place in the palette.
+        let dots = ellipses(scene).filter { $0.fill != nil && $0.fill != palette.land }
+        #expect(dots.map { $0.rect.width } == [24, 6, 9] && dots[0].fill == palette.shape(0) && dots[1].fill == palette.shape(0) && dots[2].fill == palette.shape(3))
+        #expect(paths(scene).contains { $0.evenOdd && $0.stroke?.color == palette.shape(0) })
+        // The names, in the font of the items' names: beside the point (clear of its dot), in the middle of the area, cut when long.
+        let names = scene.texts.filter { $0.font == MapFont(size: 11, weight: .medium) && $0.color == palette.text }
+        let amsterdam = try #require(names.first { $0.string == "Amsterdam" }), anchor = try #require(session.labelAnchor(of: 0))
+        #expect(amsterdam.origin.x == anchor.x + 16 && amsterdam.halo == palette.halo)
+        #expect(names.contains { $0.string == "Milan" } && names.contains { $0.string == "An area with a name that is…" })
+        #expect(builder.itemNames(of: session, measure: measure).count == 3 && session.labelAnchor(of: 3) == nil)
+        // No name of the world stands on a name of an item or on its dot.
+        let taken = builder.itemNames(of: session, measure: measure).flatMap { [$0.rect, $0.mark] }
+        for text in scene.texts where text.halo != nil && !names.contains(text) {
+            let size = measure(text.string, text.font)
+            #expect(!taken.contains { $0.intersects(MapRect(x: text.origin.x, y: text.origin.y, width: size.width, height: size.height)) }, "\(text.string)")
+        }
+        // Under the pointer: the name, then the place; away from every shape the place alone.
+        #expect(session.readout(at: anchor) == "Amsterdam  ·  " + MapReadout.text(at: anchor, in: session.viewport))
+        #expect(session.label(near: GeoPoint(anchor.x + 11, anchor.y)) == "Amsterdam" && session.label(near: GeoPoint(anchor.x + 13, anchor.y)) == nil)
+        #expect(session.readout(at: GeoPoint(5, 5)) == MapReadout.text(at: GeoPoint(5, 5), in: session.viewport))
+        // Many points without a size of their own are small dots.
+        let many = MapSession(items: try (0..<201).map { MapItem(geometry: try WKTReader.read("POINT (\(Double($0) / 10) 50)")) }, hasMap: true, width: 600, height: 400)
+        #expect(ellipses(builder.scene(many, palette: palette, measure: measure)).filter { $0.fill == palette.shape(0) }.allSatisfy { $0.rect.width == 5 })
+    }
+
     @Test func acrossTheAntimeridianItIsOneShape() throws {
         let fiji = MapItem(geometry: try WKTReader.read("MULTIPOLYGON (((177 -18, 179.9 -18, 179.9 -16, 177 -16, 177 -18)), ((-179.9 -17, -178 -17, -178 -16, -179.9 -16, -179.9 -17)))"))
         let session = MapSession(items: [fiji], hasMap: true, width: 400, height: 300)

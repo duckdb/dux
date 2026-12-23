@@ -100,7 +100,7 @@ public enum ModelsOutline {
         out["rows"] = setup.rows.map { row -> [String: Any] in
             let controls = row.controls()
             var one: [String: Any] = ["id": row.id, "name": row.entry.name, "recommended": row.isRecommended, "badge": platform.here(recommended),
-                                      "summary": platform.here(row.entry.summary), "facts": row.entry.publisher + " · " + row.facts, "terms": row.terms,
+                                      "summary": platform.here(row.summary), "facts": row.entry.publisher + " · " + row.facts, "terms": row.terms,
                                       "status": platform.here(row.status), "problem": controls.isProblem, "chosen": row.isChosen && row.state.isReady]
             switch controls.bar {
             case .none: one["bar"] = "none"

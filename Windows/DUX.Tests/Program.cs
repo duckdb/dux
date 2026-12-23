@@ -1,5 +1,6 @@
 // The tests of looking for updates (Windows\DUX\Updates): what a copy of the app takes for an update, and what
-// it refuses. Every key here is made for the run and gone with it.
+// it refuses. Every key here is made for the run and gone with it. And the tests of which icon the window
+// gives which surface (Windows\DUX\IconChoice.cs).
 //
 //   dotnet run --project Windows\DUX.Tests           (scripts\build-windows.ps1 test-updates)
 //
@@ -141,6 +142,9 @@ public static class Program
         var next = UpdateFeed.Answer(UpdateFeed.Read(Signed(Payload("0.2.0", 2)), Keys), Installed, "x64", Feed);
         Check(next.Kind == UpdateAnswerKind.Newer, "the next build of the same version is an update");
         Check(next.Release.Name(Installed) == "0.2.0 (build 2)", "and is named with its build");
+        // (A preview, 0.2.0 build 1, is offered the first release for Windows, whatever its build number is.)
+        foreach (var build in new[] { 35, 1, 0 })
+            Check(UpdateFeed.Answer(UpdateFeed.Read(Signed(Payload("0.4.0", build)), Keys), Installed, "x64", Feed).Kind == UpdateAnswerKind.Newer, $"0.4.0 (build {build}) is an update of {Installed}");
         // (Number by number: 0.10.0 is above 0.9.0.)
         Check(UpdateFeed.Answer(UpdateFeed.Read(Signed(Payload("0.10.0", 1)), Keys), new Version(0, 9, 0, 40), "x64", Feed).Kind == UpdateAnswerKind.Newer, "0.10.0 is above 0.9.0");
     }
@@ -351,6 +355,77 @@ public static class Program
         Check(Updater.Waiter.Contains(Updater.FailedArgument), "a failure is told to the copy that is there");
     }
 
+    // MARK: the window's icons (Windows\DUX\IconChoice.cs)
+
+    private static void TheTaskbarsIconFollowsWindowsMode()
+    {
+        Check(IconChoice.ForTaskbar(1, false) == IconVariant.Light, "a light taskbar gets the dark disc");
+        Check(IconChoice.ForTaskbar(0, false) == IconVariant.Dark, "a dark taskbar gets the yellow disc");
+        Check(IconChoice.ForTaskbar(null, false) == IconVariant.Both, "a system without the setting gets the icon for every surface");
+        Check(IconChoice.ForTaskbar(1, true) == IconVariant.Both && IconChoice.ForTaskbar(0, true) == IconVariant.Both, "high contrast gets the icon for every surface");
+    }
+
+    private static void TheTitleBarsIconFollowsTheWindow()
+    {
+        Check(IconChoice.ForTitleBar(false, false) == IconVariant.Light, "a light window gets the dark disc");
+        Check(IconChoice.ForTitleBar(true, false) == IconVariant.Dark, "a dark window gets the yellow disc");
+        Check(IconChoice.ForTitleBar(false, true) == IconVariant.Both && IconChoice.ForTitleBar(true, true) == IconVariant.Both, "high contrast gets the icon for every surface");
+    }
+
+    private static void TheTwoModesChooseApart()
+    {
+        // Windows dark with light apps (what Windows calls "Custom"), and the other way round.
+        Check(IconChoice.ForTaskbar(0, false) == IconVariant.Dark && IconChoice.ForTitleBar(false, false) == IconVariant.Light, "a dark taskbar under a light window");
+        Check(IconChoice.ForTaskbar(1, false) == IconVariant.Light && IconChoice.ForTitleBar(true, false) == IconVariant.Dark, "a light taskbar under a dark window");
+    }
+
+    private static void EveryIconIsAFileWithThePicturesWindowsAsksFor()
+    {
+        var names = new[] { IconVariant.Light, IconVariant.Dark, IconVariant.Both }.Select(IconChoice.FileName).ToArray();
+        Check(names.Distinct().Count() == 3, "three icons, three files");
+        Check(IconChoice.FileName(IconVariant.Both) == "DUX.ico", "the icon for every surface is the program's own (the installer and the shortcut name it)");
+        var contents = new List<byte[]>();
+        foreach (var name in names)
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", name);
+            Check(File.Exists(path), $"{name} is there");
+            if (!File.Exists(path)) continue;
+            var file = File.ReadAllBytes(path);
+            contents.Add(file);
+            foreach (var pixels in new[] { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 })
+                Check(IconChoice.Picture(file, pixels)?.Pixels == pixels, $"{name} has a picture of {pixels} pixels");
+            Check(IconChoice.Picture(file, 17)?.Pixels == 20, $"{name}: between two sizes, the larger one");
+            Check(IconChoice.Picture(file, 400)?.Pixels == 256, $"{name}: above the largest, the largest");
+            Check(IconChoice.Picture(file, 1)?.Pixels == 16, $"{name}: below the smallest, the smallest");
+        }
+        Check(contents.Count == 3 && !contents[0].SequenceEqual(contents[1]) && !contents[0].SequenceEqual(contents[2]) && !contents[1].SequenceEqual(contents[2]), "the three files are three pictures");
+    }
+
+    private static void WhatIsNotAnIconFileHasNoPicture()
+    {
+        Check(IconChoice.Picture(Array.Empty<byte>(), 16) == null, "an empty file");
+        Check(IconChoice.Picture(Encoding.ASCII.GetBytes("This is not an icon file."), 16) == null, "a text");
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "DUX.ico");
+        if (!File.Exists(path)) { Check(false, "DUX.ico is there"); return; }
+        var file = File.ReadAllBytes(path);
+        Check(IconChoice.Picture(file.AsSpan(0, file.Length / 2), 16) == null, "half an icon file");
+        Check(IconChoice.Picture(file.AsSpan(0, 40), 16) == null, "an icon file's first bytes");
+    }
+
+    private static void TheTitleBarsPictureIsAsLargeAsTheScreensScaleAsks()
+    {
+        Check(IconChoice.TitlePixels(1) == 16 && IconChoice.TitlePixels(1.25) == 20 && IconChoice.TitlePixels(1.5) == 24 && IconChoice.TitlePixels(2) == 32 && IconChoice.TitlePixels(3) == 48, "16 units at the usual scales");
+        Check(IconChoice.TitlePixels(0) == 16 && IconChoice.TitlePixels(0.5) == 16, "never less than 16 pixels");
+    }
+
+    private static void ASettingThatChangesIsLookedAt()
+    {
+        Check(IconChoice.MayChangeTheIcon(0x001A), "WM_SETTINGCHANGE: the two modes, high contrast");
+        Check(IconChoice.MayChangeTheIcon(0x0015) && IconChoice.MayChangeTheIcon(0x031A), "the system's colours, its theme");
+        Check(IconChoice.MayChangeTheIcon(0x02E0), "another scale");
+        Check(!IconChoice.MayChangeTheIcon(0x000F) && !IconChoice.MayChangeTheIcon(0x0200) && !IconChoice.MayChangeTheIcon(0x0024), "not painting, the pointer, or the window's size");
+    }
+
     public static int Main()
     {
         var tests = new (string Name, Action Run)[]
@@ -371,6 +446,13 @@ public static class Program
             (nameof(ItLooksAboutOnceADay), ItLooksAboutOnceADay),
             (nameof(OnlyAnInstalledCopyUpdatesItself), OnlyAnInstalledCopyUpdatesItself),
             (nameof(TheWaiterInstallsOnlyTheVerifiedFile), TheWaiterInstallsOnlyTheVerifiedFile),
+            (nameof(TheTaskbarsIconFollowsWindowsMode), TheTaskbarsIconFollowsWindowsMode),
+            (nameof(TheTitleBarsIconFollowsTheWindow), TheTitleBarsIconFollowsTheWindow),
+            (nameof(TheTwoModesChooseApart), TheTwoModesChooseApart),
+            (nameof(EveryIconIsAFileWithThePicturesWindowsAsksFor), EveryIconIsAFileWithThePicturesWindowsAsksFor),
+            (nameof(WhatIsNotAnIconFileHasNoPicture), WhatIsNotAnIconFileHasNoPicture),
+            (nameof(TheTitleBarsPictureIsAsLargeAsTheScreensScaleAsks), TheTitleBarsPictureIsAsLargeAsTheScreensScaleAsks),
+            (nameof(ASettingThatChangesIsLookedAt), ASettingThatChangesIsLookedAt),
         };
         foreach (var (name, run) in tests)
         {

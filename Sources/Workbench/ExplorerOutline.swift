@@ -180,6 +180,14 @@ public struct ExplorerOutline: Equatable, Sendable {
         wanted && areaWidth >= widthForExplorer && !showsExecution && (isWaitingForResult ? wasShown : hasResultToExplain)
     }
 
+    /// The explorer of an answer's result, which opens at the result's "Columns" button: so wide, and as high as
+    /// its cards are, to a limit.
+    public static let popoverWidth: Double = 290
+    public static func popoverHeight(columns: Int) -> Double { min(460, Double(110 + max(0, columns) * 120)) }
+    /// What the button under an answer's result says, and what it is for.
+    public static let answerButton = "Columns"
+    public static let answerTip = "Show the Column Explorer of this result"
+
     /// The columns whose histograms are wanted when these cards are on screen.
     public static func columnsWanted(first: Int, count: Int, of cards: Int) -> Range<Int>? {
         guard cards > 0, count > 0, first >= 0, first < cards else { return nil }

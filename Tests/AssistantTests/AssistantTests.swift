@@ -39,11 +39,11 @@ func collect(_ stream: AsyncStream<AssistantEvent>) async -> [AssistantEvent] {
         }
         #expect(MemoryTier.allCases == [.gb8, .gb16, .gb32, .gb48, .gb64] && MemoryTier.gb48.title == "48 GB")
         // Nothing below the 16 GB tier is recommended: the small model was measured too weak.
-        #expect(ModelChoice.recommended(among: entries, physicalMemory: 8 * gigabyte) == nil && ModelChoice.isBelowMinimum(entries[0]))
-        #expect(ModelChoice.recommended(among: entries, physicalMemory: 16 * gigabyte)?.id == "slide-rule-12b")
-        #expect(ModelChoice.recommended(among: entries, physicalMemory: 36 * gigabyte)?.id == "difference-engine-32b")
+        #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: 8 * gigabyte)) == nil && ModelChoice.isBelowMinimum(entries[0]))
+        #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: 16 * gigabyte))?.id == "slide-rule-12b")
+        #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: 36 * gigabyte))?.id == "difference-engine-32b")
         // A Mac too small for any of them is offered none.
-        #expect(ModelChoice.recommended(among: entries, physicalMemory: 4 * gigabyte) == nil)
+        #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: 4 * gigabyte)) == nil)
         #expect(!ModelChoice.fits(entries[2], physicalMemory: 16 * gigabyte))
         #expect(ByteText.size(7_400_000_000) == "7.4 GB" && ByteText.size(640_000_000) == "640 MB")
     }
@@ -65,7 +65,7 @@ func collect(_ stream: AsyncStream<AssistantEvent>) async -> [AssistantEvent] {
         #expect(ModelChoice.isLarger(entries[0]) && ModelChoice.isLarger(entries[1]) && !ModelChoice.isLarger(entries[2]) && !ModelChoice.isLarger(entries[3]) && !ModelChoice.isLarger(entries[4]))
         // What each is offered: the model of its step, and the one before where a step has none.
         let offered: [(UInt64, String?)] = [(8, nil), (16, "standard"), (24, "standard"), (32, "middle"), (36, "middle"), (48, "large"), (64, "large"), (128, "large")]
-        for (gigabytes, id) in offered { #expect(ModelChoice.recommended(among: entries, physicalMemory: gigabytes * gigabyte)?.id == id, "\(gigabytes) GB") }
+        for (gigabytes, id) in offered { #expect(ModelChoice.recommended(among: entries, on: .sharedGraphics(physicalMemory: gigabytes * gigabyte))?.id == id, "\(gigabytes) GB") }
     }
 
     @Test func aDownloadGoesThroughItsStatesAndEndsReady() async {
@@ -134,9 +134,14 @@ func collect(_ stream: AsyncStream<AssistantEvent>) async -> [AssistantEvent] {
     }
 
     @Test func aSlowDownloadCanBePausedAndResumed() async throws {
-        let library = MockModelLibrary(bytesPerSecond: 2_600_000_000)
+        // (Slow enough to be under way for minutes, and paused when something has arrived: with a download of one
+        // second paused after a fixed 0.18 s, a test that was not given the processor in time found nothing arrived, or all of it.)
+        let library = MockModelLibrary(bytesPerSecond: 26_000_000)
         await library.download("abacus-4b")
-        try await Task.sleep(nanoseconds: 180_000_000)
+        for _ in 0..<12_000 {
+            if case .downloading(let received, _, _) = await library.state(of: "abacus-4b"), received > 0 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         await library.pause("abacus-4b")
         guard case .downloading(let received, let total, true) = await library.state(of: "abacus-4b") else {
             Issue.record("not paused: \(await library.state(of: "abacus-4b"))")
@@ -256,12 +261,20 @@ func collect(_ stream: AsyncStream<AssistantEvent>) async -> [AssistantEvent] {
     @Test func lettingGoOfTheStreamCancelsGeneration() async throws {
         let tools = CannedTools()
         let model = assistant(MockScript([.call(ToolName.runQuery, ["sql": "SELECT 1"]), .hang]))
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events = 0
+            func add() -> Int { lock.withLock { events += 1; return events } }
+            var count: Int { lock.withLock { events } }
+        }
+        let seen = Seen()
         let task = Task { () -> Int in
             var count = 0
-            for await _ in model.ask(request, tools: tools) { count += 1 }
+            for await _ in model.ask(request, tools: tools) { count = seen.add() }
             return count
         }
-        try await Task.sleep(nanoseconds: 150_000_000)
+        // (Until the call and its answer have come, not after a fixed 0.15 s.)
+        for _ in 0..<12_000 where seen.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
         task.cancel()
         // The loop ends (it would hang for good otherwise), after the one call and its answer.
         #expect(await task.value >= 2)

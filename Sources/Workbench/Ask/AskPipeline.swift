@@ -238,6 +238,18 @@ extension AskTools: StatementBinder {
         return parts
     }
 
+    /// The tables and columns a conversation's prompt may have, in characters, where the model computes on the
+    /// processor alone: every 1,000 tokens of prompt are read for 12 to 25 seconds there before the first word, and
+    /// 2,000 characters of tables are about 1,100 tokens. Enough for a database of a few tables in full; of a
+    /// larger one the first tables are told with their columns and the others by name.
+    public static let processorSchemaCharacters = 4_000
+
+    /// What `AskConversationModel.schemaCharacters` is to be for a model that computes on `compute`: the cap above
+    /// on the processor alone, and no cap of its own (`nil`) where a graphics processor has a part in it.
+    public static func schemaCharacters(for compute: ModelCompute) -> Int? {
+        compute.isProcessorOnly ? processorSchemaCharacters : nil
+    }
+
     public func schemaDigest(maxCharacters: Int = 12_000, sampledTables: Int = 16, question: String = "") async -> String {
         let all = (try? await instanceCatalog()) ?? .empty
         var parts: [String] = []
@@ -247,6 +259,12 @@ extension AskTools: StatementBinder {
         func samples(_ source: String, _ columns: [String]) async -> [String: String] {
             guard sampled < sampledTables, let session else { return [:] }
             sampled += 1
+            // (What this conversation was told of the table before: the same again, see `AskSampleMemory`.)
+            if let told = sampleMemory?.values(of: source, columns: columns) { return told }
+            let values = await read()
+            sampleMemory?.keep(values, of: source, columns: columns)
+            return values
+            func read() async -> [String: String] {
             var small = policy
             small.rowLimit = 3
             small.timeBudget = min(policy.timeBudget, sampleSeconds)
@@ -263,8 +281,8 @@ extension AskTools: StatementBinder {
                 }
                 if !seen.isEmpty { out[column.name] = seen.joined(separator: ", ") }
             }
-            _ = columns
             return out
+            }
         }
         for database in all.databases {
             for schema in database.schemas {
@@ -272,7 +290,7 @@ extension AskTools: StatementBinder {
                     let name = qualifiedName(database, schema, table)
                     if let rows = table.estimatedRowCount { sizes.append((name, Int(rows))) }
                     guard used < maxCharacters else { rest.append((name, table)); continue }
-                    let values = await samples(name, table.columns.map(\.name))
+                    let values = await samples(name, table.columns.map { "\($0.name) \($0.typeName)" })
                     // (One table does not take more than what is left, or a quarter where less than that is left: a
                     // database that fits is told as it always was, one table of very long types is cut.)
                     let text = Self.tableLines(name, table, values: values, most: max(maxCharacters - used, maxCharacters / 4, 2_000))
@@ -298,6 +316,28 @@ extension AskTools: StatementBinder {
         if let overview = AskTools.tableOverview(sizes) { parts.insert(overview, at: 0) }
         return parts.joined(separator: "\n\n")
     }
+}
+
+/// The values a conversation's questions were told as examples of each table's columns (`schemaDigest`). A table
+/// whose columns are as they were is told with the same values in every question, also when there were none: what is
+/// told of the tables is the head of the prompt, and the runtime keeps what it has read of a prompt only as far as the
+/// next one is the same. A head that changes (a read of three rows that ran out of time once, on a busy computer, and
+/// not the next time; rows that came in another order) has the model read the whole conversation again before its
+/// first word: measured, 732 tokens instead of 57 for the second question of a conversation.
+public final class AskSampleMemory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var told: [String: (columns: [String], values: [String: String])] = [:]
+    public init() {}
+
+    func values(of table: String, columns: [String]) -> [String: String]? {
+        lock.withLock { told[table].flatMap { $0.columns == columns ? $0.values : nil } }
+    }
+
+    func keep(_ values: [String: String], of table: String, columns: [String]) {
+        lock.withLock { told[table] = (columns, values) }
+    }
+
+    public func forget() { lock.withLock { told = [:] } }
 }
 
 public enum AskPipeline {

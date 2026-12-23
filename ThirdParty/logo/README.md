@@ -34,6 +34,14 @@ The `.icns` is committed, so a build does not depend on the renderer; run the sc
 when the logo changes. The app declares no document icons of its own: the Finder makes them
 from the app icon.
 
+The icons of the app for Windows (`Windows/DUX/Assets/*.ico`) are made by
+`scripts/make-windows-icon.swift`: the two files' shapes in the two files' colours, drawn at every
+size Windows asks for, with the straight edges of the small shape on whole pixels at the small
+sizes (the script holds its drawing against the files at 256 pixels and stops when they differ).
+`dux-light.ico` is the lightmode file, `dux-dark.ico` the darkmode file, and `DUX.ico` the
+lightmode file with a thin ring in its yellow at the disc's edge, for surfaces whose colour nobody
+knows (`docs/WINDOWS.md`, "The icons", says which is shown where). The files are committed.
+
 ## The inline logo (icon and word)
 
 `DuckDB_inline-lightmode.svg` and `DuckDB_inline-darkmode.svg` are the official inline logo
@@ -49,7 +57,7 @@ They are not shown anywhere at present (the app is called dux; its windows carry
 
 ## Where the icon is shown
 
-- The app icon (above).
+- The app icon (above), and on Windows the taskbar's button and the window's title bar.
 - The title of the DuckDB menu in the menu bar: the icon in its own colours, the lightmode
   file on a light menu bar and the darkmode file on a dark one, 16 points high.
   `Sources/DuckDB/Window/DuckDBLogo.swift` holds the two files' texts as they are (the app

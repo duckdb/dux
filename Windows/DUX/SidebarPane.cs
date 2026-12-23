@@ -99,7 +99,7 @@ internal sealed class SidebarPane : UserControl
         tree.SelectionChanged += (_, args) =>
         {
             // The selection moved (the arrow keys): the summary follows once they rest.
-            if (!applying && args.AddedItems.Count > 0 && args.AddedItems[0] is TreeViewNode node && node.Content is SidebarRow row) Select(row, true);
+            if (!applying && args.AddedItems.Count > 0 && args.AddedItems[0] is TreeViewNode node && !ReferenceEquals(node, revealing) && node.Content is SidebarRow row) Select(row, true);
         };
         tree.DoubleTapped += (_, args) =>
         {
@@ -173,8 +173,54 @@ internal sealed class SidebarPane : UserControl
             if (filter.Text != sidebar.Text("filter") && !ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), filter)) filter.Text = sidebar.Text("filter");
             notice.Text = sidebar.Text("notice");
             Reconcile(tree.RootNodes, sidebar.Part("nodes")!.Value);
+            // A row that was asked for from the editor (Go to Definition): selected and brought into sight, once.
+            if (sidebar.Part("select") is JsonElement select && select.Number("count") != revealCount)
+            {
+                revealCount = select.Number("count");
+                Reveal(select.Part("path")!.Value.EnumerateArray().Select(p => p.GetString() ?? "").ToArray());
+            }
         }
         finally { applying = false; }
+    }
+
+    private int revealCount;
+    private TreeViewNode? revealing;
+
+    /// <summary>Selects the row at a path and scrolls the tree to it. No summary follows: the person asked where the table is.</summary>
+    private void Reveal(string[] path)
+    {
+        TreeViewNode? Find(IList<TreeViewNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.Content is not SidebarRow row || row.Path.Length > path.Length || !row.Path.SequenceEqual(path.Take(row.Path.Length))) continue;
+                if (row.Path.Length == path.Length) return node;
+                if (Find(node.Children) is TreeViewNode below) return below;
+            }
+            return null;
+        }
+        if (Find(tree.RootNodes) is not TreeViewNode found) return;
+        revealing = found;
+        tree.SelectedNode = found;
+        // (A row far down the tree has no view yet: the list makes one when it is scrolled to, after this layout.)
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            revealing = null;
+            if (!ReferenceEquals(tree.SelectedNode, found)) return;
+            if (Inner<ListViewBase>(tree) is ListViewBase list) list.ScrollIntoView(found);
+            (tree.ContainerFromNode(found) as UIElement)?.StartBringIntoView();
+        });
+    }
+
+    private static T? Inner<T>(DependencyObject from) where T : DependencyObject
+    {
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(from); i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(from, i);
+            if (child is T wanted) return wanted;
+            if (Inner<T>(child) is T below) return below;
+        }
+        return null;
     }
 
     /// <summary>The nodes of one level are made what the core lists: those that are there already stay (with their place in the tree and the selection).</summary>

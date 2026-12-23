@@ -12,10 +12,14 @@
 //   --rows <n>          how many rows of a result to print (default 20)
 //   --steps <n>         the most statements the model may run for a question (default 8)
 //   --pipeline          the fixed pipeline (one statement, bound and repaired) instead of the agent
+//   --schema-characters <n>  the most characters of tables and columns the prompt tells the model; without it,
+//                       as many as the model's context has tokens (to measure a shorter prompt with)
 //   --json <file>       also write the conversation as JSON (for evaluation: every turn with its steps as the
 //                       model read them, the answer, the results with up to --json-rows rows (default 200), the proposals;
 //                       a step of the plot tool with the chart as it was asked for, a result that is shown as a chart
-//                       with its spec, mark, channels, the rows it is drawn from and its line of text)
+//                       with its spec, mark, channels, the rows it is drawn from and its line of text; a step of the
+//                       map tool with the columns it named, a result that is shown on a map with its columns, its
+//                       shapes, the lines under it and its line of text)
 //
 // Where things are, for a run that is not on the Mac the app is installed on (each is also an
 // environment variable, see LlamaRuntime.swift; nothing below changes what the model is asked
@@ -48,6 +52,7 @@ public enum AskCommand {
         var places: [String: String] = [:]
         var rows = 20, steps = 8
         var pipeline = false
+        var schemaCharacters: Int?
         var json: String?
         var jsonRows = 200
         var index = 0
@@ -60,6 +65,7 @@ public enum AskCommand {
             case "--steps": steps = next.flatMap(Int.init) ?? steps; index += 1
             case "--then": if let next { questions.append(next) }; index += 1
             case "--pipeline": pipeline = true
+            case "--schema-characters": schemaCharacters = next.flatMap(Int.init); index += 1
             case "--json": json = next; index += 1
             case "--json-rows": jsonRows = next.flatMap(Int.init) ?? jsonRows; index += 1
             case "--llama-server": places["DUCKDB_APP_LLAMA_SERVER"] = next; index += 1
@@ -75,8 +81,9 @@ public enum AskCommand {
             print("usage: \(program) \"<question>\" [--then \"<follow-up>\"]... [--database <file>] [--model <file.gguf>] [--rows <n>] [--steps <n>] [--pipeline]")
             exit(2)
         }
-        Task { @MainActor in
-            let code = await converse(questions, home: home, places: places, database: database, model: model, rows: rows, steps: steps, pipeline: pipeline, json: json, jsonRows: jsonRows)
+        Task { @MainActor [questions, places, database, model, rows, steps, pipeline, schemaCharacters, json, jsonRows] in
+            let code = await converse(questions, home: home, places: places, database: database, model: model, rows: rows, steps: steps, pipeline: pipeline,
+                                      schemaCharacters: schemaCharacters, json: json, jsonRows: jsonRows)
             exit(code)
         }
         dispatchMain()
@@ -84,7 +91,7 @@ public enum AskCommand {
 
     @MainActor
     private static func converse(_ questions: [String], home: String, places: [String: String], database: String?, model: String?, rows: Int, steps: Int, pipeline: Bool,
-                                 json: String? = nil, jsonRows: Int = 200) async -> Int32 {
+                                 schemaCharacters: Int? = nil, json: String? = nil, jsonRows: Int = 200) async -> Int32 {
         var record: [[String: Any]] = []
         defer {
             if let json, let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) {
@@ -139,6 +146,7 @@ public enum AskCommand {
             conversation.model = { entry }
             conversation.keepsResults = false
             conversation.maxToolCalls = steps
+            conversation.schemaCharacters = schemaCharacters
             // (The home in effect: DuckDB expands ~ with it, so the model must be told the same one.)
             conversation.homeDirectory = home
             conversation.attach(instance, syntax: engine.syntax, persistence: nil)
@@ -175,6 +183,8 @@ public enum AskCommand {
                     }
                     // A result that is shown as a chart, in one line: "chart r3: bar, x = region, y = revenue, 12 marks".
                     if let chart = await chartFacts(of: block, handle: handle) { print(chart["line"] as? String ?? "") }
+                    // The same for a map: "map r3: 8 points at lon, lat, named by name".
+                    if let map = await mapFacts(of: block, handle: handle) { print(map["line"] as? String ?? "") }
                 }
                 for proposal in turn.proposals { print("proposed (not run):\n" + indented(proposal.sql, by: "    ")) }
                 if let suggestions = turn.suggestions, !suggestions.isEmpty { print("offered:\n" + indented(suggestions.joined(separator: "\n"), by: "  - ")) }
@@ -189,6 +199,7 @@ public enum AskCommand {
                             entry["rows"] = (0..<page.rowCount).map { row in (0..<handle.columns.count).map { page.text(row: row, column: $0) as Any? ?? NSNull() } }
                         }
                         if let chart = await chartFacts(of: block, handle: handle) { entry["chart"] = chart }
+                        if let map = await mapFacts(of: block, handle: handle) { entry["map"] = map }
                         results.append(entry)
                     }
                     record.append([
@@ -221,6 +232,24 @@ public enum AskCommand {
             facts["valid"] = true
         } catch {
             facts["line"] = "chart \(block.id): not drawn: \(error.localizedDescription)"
+            facts["valid"] = false
+        }
+        return facts
+    }
+
+    /// What a program without a screen can say of a result's map (one the model showed with `map`, or `{{result:r3|map}}`):
+    /// the one line, the columns it is drawn from, how many shapes it has and the lines under it. `nil`: no map is shown.
+    private static func mapFacts(of block: AskDataBlock, handle: any ResultHandle) async -> [String: Any]? {
+        guard let map = block.map, map.isShown else { return nil }
+        var facts: [String: Any] = ["rows": handle.rowCount,
+                                    "columns": AskMaps.Request(geometry: map.geometry, longitude: map.longitude, latitude: map.latitude, label: map.label, size: map.size).arguments]
+        do {
+            let scene = try await AskMaps.scene(of: handle, map: map, isCut: !block.isComplete)
+            facts.merge(scene.outline) { known, _ in known }
+            facts["line"] = AskMaps.line(id: block.id, scene: scene)
+            facts["valid"] = true
+        } catch {
+            facts["line"] = "map \(block.id): not drawn: \((error as? AskMaps.Failure)?.sentence ?? error.localizedDescription)"
             facts["valid"] = false
         }
         return facts

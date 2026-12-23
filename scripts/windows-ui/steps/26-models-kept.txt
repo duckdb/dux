@@ -7,7 +7,7 @@ clickat Sql.Editor
 key Ctrl+Comma
 wait Page.Title 10 ^Settings$
 wait Models.Status.slow 10 ^Paused at .* of 6 MB$
-wait Models.Status.breaks 5 ^In use$
+wait Models.Status.breaks 5 ^In use · will run on\b
 count Models.Row. 5
 shot models-kept-light
 click Models.Primary.slow

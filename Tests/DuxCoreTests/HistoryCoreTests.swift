@@ -79,6 +79,50 @@ struct HistoryCoreTests {
     }
 
     /// The size Settings allows for kept results is the tab's budget.
+    /// A live preview leaves no card by itself. Query > Keep Result keeps the one on screen, pinned, under the
+    /// statement the cursor is in; it stays when the text goes on, and the same preview is not kept twice.
+    @Test func aLivePreviewIsKeptOnPurpose() async throws {
+        let core = try Fixture.started()
+        try await Fixture.wait("the database to open") { (core.state()["phase"] as? String) == "open" }
+        _ = core.call(["cmd": "newTab", "text": ""])
+        _ = core.call(["cmd": "editorSet", "autoFormat": "never", "formatOnPaste": false, "livePreview": true])
+        defer {
+            _ = core.call(["cmd": "historyClear", "all": true])
+            _ = core.call(["cmd": "editorSet", "autoFormat": "asYouType", "formatOnPaste": true])
+            _ = core.call(["cmd": "closeTab"])
+        }
+        func disabled() -> [String] { core.call(["cmd": "menu"])["disabled"] as? [String] ?? [] }
+        func write(_ text: String) {
+            _ = core.call(["cmd": "edit", "text": text, "start": text.utf16.count, "length": 0])
+            _ = core.call(["cmd": "caret", "start": text.utf16.count, "length": 0])
+        }
+        func previewed(_ column: String) -> Bool {
+            (Fixture.sql(core)["status"] as? String ?? "").hasPrefix("Preview") &&
+                ((Fixture.sql(core)["result"] as? [String: Any])?["columns"] as? [[String: Any]])?.first?["name"] as? String == column
+        }
+        // Nothing to keep: the command rests.
+        #expect(disabled().contains("query.keep"))
+        #expect(core.call(["cmd": "command", "id": "query.keep"])["done"] as? Bool == false)
+        write("select 42 as answer")
+        try await Fixture.wait("the preview") { previewed("answer") }
+        #expect(Self.strip(core)["none"] as? Bool == true && !disabled().contains("query.keep"))
+        #expect(core.call(["cmd": "command", "id": "query.keep"])["done"] as? Bool == true)
+        var cards = Self.entries(core)
+        #expect(cards.count == 1 && cards[0]["pinned"] as? Bool == true && (cards[0]["sql"] as? String ?? "").hasPrefix("select 42 as answer"), "\(cards)")
+        #expect(disabled().contains("query.keep"))
+        // The text goes on: another preview, which can be kept too; the first is still there, and shows its rows again.
+        write("select 43 as other")
+        try await Fixture.wait("the next preview") { previewed("other") }
+        cards = Self.entries(core)
+        #expect(cards.count == 1 && !disabled().contains("query.keep"))
+        #expect(core.call(["cmd": "historyView", "index": 0])["done"] as? Bool == true)
+        #expect(((Fixture.sql(core)["result"] as? [String: Any])?["columns"] as? [[String: Any]])?.first?["name"] as? String == "answer")
+        _ = core.call(["cmd": "historyView", "index": -1])
+        // Clear Results leaves it, as every pinned result.
+        _ = core.call(["cmd": "command", "id": "query.clearResults"])
+        #expect(Self.entries(core).count == 1)
+    }
+
     @Test func theSizeForKeptResultsIsTheOneOfSettings() async throws {
         let core = try Fixture.started()
         #expect(core.call(["cmd": "settingSet", "key": WorkbenchSettings.Key.resultCacheMegabytes, "value": "256"])["done"] as? Bool == true)

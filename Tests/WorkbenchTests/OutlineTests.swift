@@ -25,6 +25,44 @@ private func outline(_ ask: AskConversationModel) -> [String: Any] {
 
 private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
 
+@Suite @MainActor struct TheSourcesOfAnAnswer {
+    /// A source of an answer opens its passage of the documentation: the heading, the text as prose, and where
+    /// it is from. A source that names no passage, or one without documentation, opens nothing.
+    @Test func aSourceOpensItsPassage() async throws {
+        let knowledge = InMemoryKnowledgeSource()
+        let options = try #require(await AskOutline.passage("csv/options", in: knowledge))
+        #expect(options["heading"] as? String == "Reading CSV Files › Options")
+        #expect(options["source"] as? String == "DuckDB 2.0.1 documentation, on this Mac · Sample texts, part of the app's sources.")
+        let blocks = list(options["blocks"])
+        #expect(blocks.first?["kind"] as? String == "p")
+        let words = (blocks.first?["runs"] as? [[String: Any]] ?? []).compactMap { $0["s"] as? String }.joined()
+        #expect(words.hasPrefix("Options of read_csv are given by name: delim = ';' sets the delimiter"))
+        // Another source is another passage; a page's opening has the page's name alone.
+        let overview = try #require(await AskOutline.passage("csv/overview", in: knowledge))
+        #expect(overview["heading"] as? String == "Reading CSV Files" && list(overview["blocks"]).count >= 1)
+        #expect(await AskOutline.passage("csv/none", in: knowledge) == nil)
+        #expect(await AskOutline.passage("csv/options", in: nil) == nil)
+        // Text with what a page of the documentation has: a heading's words, code, a list.
+        let page = DocPassage(id: "p", title: "Page", section: "Part", text: "Read a file:\n\n```sql\nFROM 'a.csv';\n```\n\n- one\n- two")
+        let shown = AskOutline.passage(page, info: nil)
+        #expect(list(shown["blocks"]).map { $0["kind"] as? String } == ["p", "code", "list"] && list(shown["blocks"])[1]["sql"] as? Bool == true)
+        #expect(shown["heading"] as? String == "Page › Part" && shown["source"] as? String == "DuckDB  documentation, on this Mac")
+    }
+
+    /// The sources of a turn are listed with the passage each names, numbered as the answer cites them.
+    @Test func aTurnListsItsSourcesWithThePassagesTheyName() async throws {
+        let (_, window) = try await mockWindow()
+        let ask = scripted(window, MockScript([.call(ToolName.readDocumentation, ["id": "csv/options"]), .call(ToolName.readDocumentation, ["id": "csv/overview"]),
+                                               .say("Name the delimiter {{doc:csv/options}}. Mostly it is found {{doc:csv/overview}}.")]))
+        ask.ask("How do I read a CSV file that uses semicolons?")
+        await ask.waitUntilIdle()
+        let turn = try #require(list(outline(ask)["turns"]).first)
+        let sources = list(turn["sources"])
+        #expect(sources.map { $0["id"] as? String } == ["csv/options", "csv/overview"])
+        #expect(sources.map { $0["title"] as? String } == ["1  Reading CSV Files › Options", "2  Reading CSV Files"])
+    }
+}
+
 @Suite struct NumbersInAnAnswer {
     /// A sum of amounts is shown as the amount it is, not with what binary arithmetic left over; a number that
     /// needs no more than fifteen digits is shown as the engine writes it.
@@ -78,6 +116,9 @@ private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] 
         let block = try #require(ask.turns[0].dataBlocks.first { $0.id == data["id"] as? String })
         #expect(result["target"] as? String == "ask:" + block.id && data["grid"] as? Bool == true && data["rerunOffered"] as? Bool == false)
         #expect(data["caption"] as? String == "\(block.isComplete ? "" : "first ")\(Words.count(block.rowCount)) rows")
+        // Its rows are kept: "Columns" is offered, in the Column Explorer's own words. A single value has none.
+        #expect(data["columnsOffered"] as? Bool == true && data["columnsTitle"] as? String == ExplorerOutline.answerButton && data["columnsTip"] as? String == ExplorerOutline.answerTip)
+        for value in blocks where value["style"] as? String == "value" { #expect(value["columnsOffered"] as? Bool == false && value["columnsTitle"] == nil) }
         // The statement is the log's last one and the log is open: folded, one click away. Folding the log shows it; the person's word stays.
         #expect(data["showsSQL"] as? Bool == false && data["sql"] as? String == block.sql)
         ask.setTraceExpanded(false, for: id)
@@ -203,6 +244,44 @@ private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] 
         await model.close()
     }
 
+    /// Go to Definition from the editor: the table's row is the one to select, what it stands in is opened, and a
+    /// filter that hides it is cleared (one that shows it stays).
+    @Test func aTableAskedForFromTheEditorIsOpenedToAndSelected() async throws {
+        let (_, model) = try await mockWindow()
+        await model.waitForCatalog()
+        var outline = SidebarOutline()
+        var roots = outline.roots(of: model.catalog, current: nil)
+        #expect(outline.rows(roots)["select"] == nil)
+        // The person had shut the schema: it is opened again for the table.
+        outline.setExpanded(false, try #require(outline.node(at: ["memory", "sales"], in: roots)))
+        #expect(!outline.expanded.contains(["memory", "sales"]))
+        let found = outline.reveal(["memory", "sales", "orders"], in: model.catalog, current: nil)
+        #expect(found)
+        roots = outline.roots(of: model.catalog, current: nil)
+        var rows = outline.rows(roots)
+        var select = try #require(rows["select"] as? [String: Any])
+        #expect(select["path"] as? [String] == ["memory", "sales", "orders"] && select["count"] as? Int == 1)
+        let sales = try #require(list(list(rows["nodes"])[0]["children"]).first { $0["name"] as? String == "sales" })
+        #expect(sales["expanded"] as? Bool == true && list(sales["children"]).contains { $0["name"] as? String == "orders" })
+        // A filter that shows the table stays; one that hides it is cleared; asking again counts on.
+        outline.setFilter("order")
+        let shown = outline.reveal(["memory", "sales", "orders"], in: model.catalog, current: nil)
+        #expect(shown && outline.filter == "order")
+        outline.setFilter("signup")
+        let cleared = outline.reveal(["memory", "sales", "orders"], in: model.catalog, current: nil)
+        #expect(cleared && outline.filter.isEmpty)
+        roots = outline.roots(of: model.catalog, current: nil)
+        rows = outline.rows(roots)
+        select = try #require(rows["select"] as? [String: Any])
+        #expect(select["count"] as? Int == 3 && rows["filter"] as? String == "" && outline.node(at: ["memory", "sales", "orders"], in: roots) != nil)
+        // What the catalog does not have changes nothing; neither does a column or a schema.
+        let unknown = outline.reveal(["memory", "sales", "nothing"], in: model.catalog, current: nil)
+        let schema = outline.reveal(["memory", "sales"], in: model.catalog, current: nil)
+        #expect(!unknown && !schema)
+        #expect((outline.rows(roots)["select"] as? [String: Any])?["count"] as? Int == 3)
+        await model.close()
+    }
+
     @Test func theSummaryOfATableSaysWhatTheMacsDoes() async throws {
         let (_, model) = try await mockWindow()
         await model.waitForCatalog()
@@ -217,6 +296,44 @@ private func list(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] 
         #expect((summary["captions"] as? [String])?.prefix(2) == ["Name", "Type"])
         #expect(summary["rowsState"] as? String == "ready" && (summary["result"] as? [String: Any])?["target"] as? String == "summary")
         #expect((summary["rowsTitle"] as? String ?? "").hasSuffix("rows") && summary["definition"] != nil && summary["definitionOpen"] as? Bool == false)
+        // At the end of each line, how the column's values are spread, where the profile says.
+        #expect((summary["captions"] as? [String])?.last == "Distribution")
+        for (column, card) in zip(columns, model.summary.statistics.cards) {
+            let spread = ColumnSpread(card)
+            #expect(column["spread"] as? String == spread?.spoken)
+            switch spread?.kind {
+            case .bars(let bars): #expect(column["bars"] as? [Double] == bars && column["shares"] == nil)
+            case .shares(let shares): #expect(column["shares"] as? [Double] == shares && column["bars"] == nil)
+            case nil: #expect(column["bars"] == nil && column["shares"] == nil)
+            }
+        }
         await model.close()
+    }
+
+    /// The drawing at the end of a column's line: the histogram of a number or a date, the most frequent values of
+    /// anything else where some value occurs more than once, and nothing where there is nothing to say.
+    @Test func howAColumnsValuesAreSpread() {
+        func summary(_ rows: Int) -> ColumnSummary { ColumnSummary(column: 0, rowCount: rows, nullCount: 0, approximateDistinctCount: 4, minimum: "1", maximum: "9") }
+        let number = ResultColumn(name: "n", typeName: "BIGINT", typeClass: .number), text = ResultColumn(name: "t", typeName: "VARCHAR", typeClass: .text)
+        // Not profiled yet: nothing.
+        #expect(ColumnSpread(ColumnCard(index: 0, column: number)) == nil)
+        var card = ColumnCard(index: 0, column: number, summary: summary(10))
+        #expect(ColumnSpread(card) == nil)
+        // A number: its bins, 1 for the fullest; the words name the ends and where most values are.
+        card.histogram = ColumnHistogram(column: 0, bins: [.init(upperBound: 3, label: "3", count: 2), .init(upperBound: 6, label: "6", count: 8), .init(upperBound: 9, label: "9", count: 0)])
+        #expect(ColumnSpread(card)?.kind == .bars([0.25, 1, 0]))
+        #expect(ColumnSpread(card)?.spoken == "Histogram from 1 to 9; most values in bin 2 of 3")
+        // The most frequent values of a number say nothing here (the Mac's rule): it has its histogram or nothing.
+        card.histogram = nil
+        card.topValues = ColumnTopValues(column: 0, entries: [.init(value: "1", count: 6), .init(value: "2", count: 4)], otherCount: 0)
+        #expect(ColumnSpread(card) == nil)
+        // A text: the five most frequent values as shares of the rows; NULL is one of them.
+        var words = ColumnCard(index: 0, column: text, summary: summary(20))
+        words.topValues = ColumnTopValues(column: 0, entries: [("a", 8), ("b", 4), (nil, 2), ("d", 2), ("e", 1), ("f", 1)].map { .init(value: $0.0, count: $0.1) }, otherCount: 2)
+        #expect(ColumnSpread(words)?.kind == .shares([0.4, 0.2, 0.1, 0.1, 0.05]))
+        #expect(ColumnSpread(words)?.spoken == "Most frequent: a 40%, b 20%, NULL 10%, d 10%, e 5.0%")
+        // Every value once: nothing to say.
+        words.topValues = ColumnTopValues(column: 0, entries: [.init(value: "a", count: 1), .init(value: "b", count: 1)], otherCount: 18)
+        #expect(ColumnSpread(words) == nil)
     }
 }

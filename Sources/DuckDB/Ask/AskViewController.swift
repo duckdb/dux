@@ -338,6 +338,7 @@ final class AskViewController: NSViewController, NSTextViewDelegate {
         actions.setRowsOpen = { [weak self] open, step, id in self?.conversation.setRowsOpen(open, ofStep: step, in: id) }
         actions.setStatementShown = { [weak self] shown, place, id in self?.conversation.setStatementShown(shown, of: place, in: id) }
         actions.setChart = { [weak self] chart, id in self?.conversation.setChart(chart, for: id) }
+        actions.showMap = { [weak self] shown, id in await self?.conversation.showMap(shown, for: id) }
         actions.hidesLog = { [weak self] in self?.services.settings.hidesQueryLog ?? false }
         logObserver = NotificationCenter.default.addObserver(forName: AskSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -815,7 +816,7 @@ final class AskViewController: NSViewController, NSTextViewDelegate {
             let title = WorkbenchTheme.label(passage.heading, size: 13, weight: .semibold)
             let prose = ProseView(syntax: self.syntax)
             prose.show(AnswerText.blocks(of: passage.text))
-            let source = WorkbenchTheme.label("DuckDB \(info?.duckdbVersion ?? "") documentation, on this Mac" + ((info?.licence).map { " · \($0)" } ?? ""), size: 11, color: .tertiaryLabelColor)
+            let source = WorkbenchTheme.label(AskOutline.passageSource(info), size: 11, color: .tertiaryLabelColor)
             source.lineBreakMode = .byWordWrapping
             source.maximumNumberOfLines = 2
             let stack = AskTheme.stack([title, prose, source], spacing: 8)

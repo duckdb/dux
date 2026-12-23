@@ -131,11 +131,23 @@ step "7/7 what was downloaded, against $LOCK"
 import json, os, re, sys
 lock_path, duckdb_dir, llama, demo, world_map = sys.argv[1:6]
 lock = {}
+# What only the build for Windows fetches (scripts/build-windows.ps1) is pinned in the lock too and is not
+# downloaded here: an entry whose comment above it names that script.
+windows_only = set()
 with open(lock_path, encoding="utf-8") as f:
+    comment = ""
     for line in f:
-        m = re.match(r"^([0-9a-f]{64})  (https://\S+)$", line.rstrip("\n"))
+        line = line.rstrip("\n")
+        if line.startswith("#"):
+            comment += line + "\n"
+            continue
+        m = re.match(r"^([0-9a-f]{64})  (https://\S+)$", line)
         if m:
             lock[m.group(2)] = m.group(1)
+            if "scripts/build-windows.ps1" in comment:
+                windows_only.add(m.group(2))
+        else:
+            comment = ""
 def load(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -156,7 +168,7 @@ for where, url, sha in seen:
         print("prepare-build: NOT IN THE LOCK: %s (recorded in %s, sha256 %s)" % (url, where, sha), file=sys.stderr); bad += 1
     elif lock[url] != sha:
         print("prepare-build: CHECKSUM: %s is %s, the lock says %s (recorded in %s)" % (url, sha, lock[url], where), file=sys.stderr); bad += 1
-unused = sorted(set(lock) - {url for _, url, _ in seen})
+unused = sorted(set(lock) - {url for _, url, _ in seen} - windows_only)
 for url in unused:
     print("prepare-build: in the lock and not downloaded: %s" % url, file=sys.stderr); bad += 1
 if bad:

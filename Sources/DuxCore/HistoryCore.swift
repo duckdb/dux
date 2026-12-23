@@ -59,10 +59,12 @@ extension Core {
 
     /// Which of the Query menu's commands for earlier results cannot be used now.
     func historyDisabled() -> [String] {
-        let all = ["query.older", "query.newer", "query.latest", "query.clearResults", "query.clearAll"]
+        let all = ["query.keep", "query.older", "query.newer", "query.latest", "query.clearResults", "query.clearAll"]
         guard mode == "sql", !model.isSummarySelected, let tab = model.selectedTab else { return all }
         let history = tab.history
         var disabled: [String] = []
+        // (Keep Result is for a live preview that is not kept yet: the result of a run is kept as it is.)
+        if tab.previewSlot.map({ !history.owns($0) }) != true { disabled.append("query.keep") }
         if history.entries.isEmpty || history.viewed === history.entries.last { disabled.append("query.older") }
         if history.viewed == nil { disabled += ["query.newer", "query.latest"] }
         // (Also with nothing kept: the live result goes, and the tab is its editor again.)
@@ -74,9 +76,15 @@ extension Core {
 
     /// A command of the Query menu for the earlier results; `nil` when it is none of them.
     func historyPerform(_ id: String) -> Bool? {
-        guard ["query.older", "query.newer", "query.latest", "query.clearResults", "query.clearAll"].contains(id) else { return nil }
+        guard ["query.keep", "query.older", "query.newer", "query.latest", "query.clearResults", "query.clearAll"].contains(id) else { return nil }
         guard !historyDisabled().contains(id), let tab = model.selectedTab else { return false }
         switch id {
+        case "query.keep":
+            // The preview on screen is kept in the strip, pinned, under the statement the cursor is in.
+            // (As many pinned results as the tab keeps: said in the status line.)
+            guard tab.history.canPin else { editing.note = tab.history.pinRefusal; return true }
+            let statement = engine.syntax.statement(at: tab.selection.lowerBound, in: tab.text)
+            return tab.keepPreview(sql: statement?.text ?? tab.text)
         case "query.older": tab.history.step(1)
         case "query.newer": tab.history.step(-1)
         case "query.latest": tab.history.view(nil)

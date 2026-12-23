@@ -1456,8 +1456,8 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = CloseQuestion.doNotAskAgain
         } else if machine.mode == .editor, model.runningCount > 0 {
-            alert.messageText = model.runningCount == 1 ? "A query is still running" : "\(model.runningCount) queries are still running"
-            alert.informativeText = "Closing the window cancels what is running. The text of your query tabs is kept."
+            alert.messageText = FileWords.runningTitle(count: model.runningCount)
+            alert.informativeText = FileWords.runningCloseText
         } else {
             // A scratch window with tables or text: kept for later, or discarded?
             return askAboutScratch()

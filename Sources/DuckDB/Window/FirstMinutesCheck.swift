@@ -295,7 +295,7 @@ extension Shots {
 
         // 1. The first window of a first launch.
         try picture(window.window, "first-window")
-        print("first minutes: the first window is \"\(window.window.title)\", \(window.reference.kind), mode \(window.machine.mode), surface \(window.surfaces.surface), offer \(window.surfaces.showsOfferForShots), sidebar collapsed \(window.sidebarIsCollapsedForState)")
+        print("first minutes: the first window is \"\(window.window.title)\", \(String(describing: window.reference.kind)), mode \(window.machine.mode), surface \(window.surfaces.surface), offer \(window.surfaces.showsOfferForShots), sidebar collapsed \(window.sidebarIsCollapsedForState)")
         expect(setup.activeModel == nil && setup.offer != nil, "a new person is offered no model: \(setup.rows.map { "\($0.entry.name): \($0.status)" })")
         guard let offered = setup.recommended else { throw Failure(description: "first minutes: no model is recommended for this Mac (\(setup.memoryLine))") }
         print("first minutes: offered for this Mac: \(offered.entry.name) (\(setup.memoryLine))")

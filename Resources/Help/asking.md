@@ -14,6 +14,16 @@ Where an answer shows a result, the table is DuckDB's, not the model's. Over it 
 
 The model can also write a small table of its own into its text, for example to compare two results. Such a table is plain, without buttons. Right-click it for {{ui:Copy Table}}, which copies it so that a spreadsheet takes it as cells.
 
+## Places on a map {#maps}
+
+Ask where things are, "where are our stations?", "show the delivery areas on a map", and the answer shows the rows on a map of the world. The map is part of the app: nothing is fetched while you look at it.
+
+A result can go on the map when it has a GEOMETRY column, or a longitude and a latitude as two number columns. Points can have their names beside them and a size that follows a number. Drag the map to move it, scroll or pinch to zoom, and use the buttons in its corner to zoom, to fit the shapes again, or to open the map in a window of its own. Hold the pointer over a shape to read its name and position.
+
+The rows are still there: switch {{ui:Map}} off under the map to see them. A result that could be shown on a map has the {{ui:Map}} switch also when the model did not draw one. When a result has no positions, the answer says so and shows the rows.
+
+A map is drawn from up to {{map.rows}} rows; a line under it says when there are more.
+
 ## What makes a good question {#good-questions}
 
 - Give it data first: open or drop a file, a folder or a database ([Your files](help:files)). Without data you can still ask how something works in DuckDB.

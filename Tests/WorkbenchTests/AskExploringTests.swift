@@ -393,7 +393,7 @@ private func run(_ sql: String) -> ToolCall { ToolCall(id: UUID().uuidString, na
         #expect(run.isError && run.text.hasPrefix("Not shown to the person") && tools.takeRefused("c1") == nil, "\(run.text)")
         // What makes the table is shown; and so is an INSERT once the table is there, unless what it reads is wrong.
         #expect(!(await propose("CREATE TABLE penguins_clean AS SELECT * FROM '\(file)' WHERE speed IS NOT NULL")).isError)
-        if case .failed(let error) = await try #require(tools.session).run("CREATE TABLE penguins_clean AS FROM '\(file)' LIMIT 0", onProgress: nil).status { Issue.record("\(error)") }
+        if case .failed(let error) = try await #require(tools.session).run("CREATE TABLE penguins_clean AS FROM '\(file)' LIMIT 0", onProgress: nil).status { Issue.record("\(error)") }
         #expect(!(await propose("INSERT INTO penguins_clean SELECT * FROM '\(file)' WHERE speed IS NOT NULL;")).isError)
         #expect(!(await propose("INSERT INTO penguins_clean (mmsi, speed) VALUES (1, 2.5)")).isError)
         let wrongColumn = await propose("INSERT INTO penguins_clean SELECT * FROM '\(file)' WHERE velocity > 3")
@@ -611,12 +611,12 @@ private func run(_ sql: String) -> ToolCall { ToolCall(id: UUID().uuidString, na
         #expect(!settings.hidesQueryLog)
         var turn = AskTurn(question: "q")
         #expect(turn.showsLog(hiddenBySetting: settings.hidesQueryLog))
-        var posted = 0
-        let observer = NotificationCenter.default.addObserver(forName: AskSettings.didChange, object: nil, queue: nil) { _ in posted += 1 }
+        let posted = Counter()
+        let observer = NotificationCenter.default.addObserver(forName: AskSettings.didChange, object: nil, queue: nil) { _ in posted.next() }
         defer { NotificationCenter.default.removeObserver(observer) }
         settings.hidesQueryLog = true
         settings.hidesQueryLog = true
-        #expect(posted == 1 && AskSettings(store: store).hidesQueryLog && !turn.showsLog(hiddenBySetting: true))
+        #expect(posted.value == 1 && AskSettings(store: store).hidesQueryLog && !turn.showsLog(hiddenBySetting: true))
         // The person's own choice for a turn stands, and is kept with the turn.
         turn.logShown = true
         #expect(turn.showsLog(hiddenBySetting: true))

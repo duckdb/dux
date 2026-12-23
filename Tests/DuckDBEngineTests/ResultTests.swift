@@ -595,7 +595,7 @@ import Testing
         // (a result that is disposed of while the next is being written is freed a little later).
         #expect(peak < empty + grown * 4, "peak \(peak), one result is \(grown)")
         var settled = instance.resultStoreByteSize
-        for _ in 0..<100 where settled >= empty + grown * 2 {
+        for _ in 0..<Int(TestTiming.patience * 20) where settled >= empty + grown * 2 {
             try await Task.sleep(nanoseconds: 50_000_000)
             settled = instance.resultStoreByteSize
         }

@@ -369,7 +369,7 @@ private func situation(_ bundle: String = "/Applications/DuckDB.app", translocat
             process.standardOutput = out
             try process.run()
             let data = out.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
+            process.waitForExit()
             #expect(String(decoding: data, as: UTF8.self) == dir.path + "/duckdb\n", "\(shell)")
         }
     }
@@ -645,7 +645,7 @@ private final class FakeInstall {
         compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
         compiler.arguments = ["-O1", "-o", wrapper.path, repository.appendingPathComponent("Sources/duckdb-path/duckdb-path.c").path]
         try compiler.run()
-        compiler.waitUntilExit()
+        compiler.waitForExit()
         guard compiler.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
         try write("#!/bin/sh\nprintf 'cli'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; printf '\\n'\nif [ \"$1\" = --stdin ]; then /bin/cat; fi\nif [ \"$1\" = --exit ]; then exit \"$2\"; fi\n",
                   to: app.appendingPathComponent("Contents/Helpers/duckdb"))
@@ -688,7 +688,7 @@ private final class FakeInstall {
             try process.run()
         }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        process.waitForExit()
         // The check is started in the background: give its note a moment to land.
         if terminal { usleep(300_000) }
         return Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
@@ -698,9 +698,9 @@ private final class FakeInstall {
         ((try? String(contentsOf: opened, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    /// The request is made in the background: wait (up to 5 s) until `count` of them have landed.
+    /// The request is made in the background: wait (up to a minute; it takes milliseconds) until `count` of them have landed.
     func openCalls(waitingFor count: Int) -> [String] {
-        for _ in 0..<50 where openCalls.count < count { usleep(100_000) }
+        for _ in 0..<600 where openCalls.count < count { usleep(100_000) }
         return openCalls
     }
 

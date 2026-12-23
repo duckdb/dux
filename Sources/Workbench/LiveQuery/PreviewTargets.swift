@@ -411,6 +411,20 @@ public struct PreviewRequest: Sendable, Equatable {
         return nodes.last { $0.range.lowerBound <= offset && offset < $0.range.upperBound }
     }
 
+    /// What the pointer at `character` offers, in whichever statement of the text that is: the part whose handle
+    /// is there (a CTE's name, a subquery's parenthesis or first word), the whole query on a statement's first
+    /// word; with `anywhereInside` (⌘ held, Ctrl on Windows) the innermost thing that holds the place: an item of
+    /// a select list, else a part, else the query. `node` is `nil` for the whole query. `nil`: nothing to offer.
+    public func choice(at character: Int, anywhereInside: Bool, in snapshot: SyntaxSnapshot) -> (statement: StatementSpan, node: PreviewNode?)? {
+        guard let statement = snapshot.statement(at: character), statement.range.contains(character) else { return nil }
+        let nodes = nodes(of: statement, in: snapshot)
+        if let node = nodes.last(where: { node in node.handles.contains { $0.contains(character) } }) { return (statement, node) }
+        guard isQuery(statement) else { return nil }
+        if let first = snapshot.tokenIndex(at: statement.range.lowerBound), snapshot.tokens[first].range.contains(character) { return (statement, nil) }
+        guard anywhereInside else { return nil }
+        return (statement, innermost(holding: character..<character, of: statement, in: snapshot))
+    }
+
     /// The crumbs of the jump bar: the whole statement, then the parts that hold the cursor
     /// (and the targeted one, should the cursor be outside of it), outermost first.
     public func crumbs(at offset: Int) -> [PreviewTargetInfo] {

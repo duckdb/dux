@@ -1,8 +1,8 @@
 // The load indicator's model: samples in, what the three bars and the detail panel show out.
 //
 // What is measured is the app's own load and nothing else: the app's process together with the helpers it
-// started. Processor time is held against all logical cores, memory against the computer's memory, storage and
-// network transfer against fixed reference rates. No clock, no system call: LoadSampler*.swift reads the system,
+// started. Processor time is held against all logical cores, memory against the computer's memory, storage
+// transfer against a fixed reference rate. No clock, no system call: LoadSampler*.swift reads the system,
 // a window draws `LoadReading`.
 import Foundation
 
@@ -18,8 +18,7 @@ public struct LoadTuning: Equatable, Sendable {
     public var historyCapacity = 240
     /// A full bar: bytes per second in one direction.
     public var diskReferenceRate = 100.0 * 1_000_000
-    public var networkReferenceRate = 25.0 * 1_000_000
-    /// Work: more than this share of all cores, or of a transfer's reference rate.
+    /// Work: more than this share of all cores, or of the transfer's reference rate.
     public var activeCPUShare = 0.02
     public var activeTransferShare = 0.01
     /// Without work for this long, the bars make way for three ticks.
@@ -93,8 +92,6 @@ public struct LoadReading: Equatable, Sendable {
 
     public var diskRead = TransferReading.none
     public var diskWrite = TransferReading.none
-    public var networkReceive = TransferReading.none
-    public var networkSend = TransferReading.none
 
     /// Whether there is work to show: bars when there is, ticks when there is not.
     public var isActive = false
@@ -109,16 +106,12 @@ public struct LoadHistory: Sendable {
     /// Smoothed bytes per second.
     public var diskRead: HistoryRing<Double>
     public var diskWrite: HistoryRing<Double>
-    public var networkReceive: HistoryRing<Double>
-    public var networkSend: HistoryRing<Double>
 
     init(capacity: Int) {
         cpuShare = HistoryRing(capacity: capacity)
         memoryShare = HistoryRing(capacity: capacity)
         diskRead = HistoryRing(capacity: capacity)
         diskWrite = HistoryRing(capacity: capacity)
-        networkReceive = HistoryRing(capacity: capacity)
-        networkSend = HistoryRing(capacity: capacity)
     }
 }
 
@@ -132,8 +125,6 @@ public struct LoadModel: Sendable {
     private var memory: ExponentialSmoother
     private var diskRead: ExponentialSmoother
     private var diskWrite: ExponentialSmoother
-    private var networkReceive: ExponentialSmoother
-    private var networkSend: ExponentialSmoother
     private var warning = WarningLatch()
     private var lastTime: Double?
     private var lastWork: Double?
@@ -145,8 +136,6 @@ public struct LoadModel: Sendable {
         memory = ExponentialSmoother(timeConstant: tuning.memoryTimeConstant)
         diskRead = ExponentialSmoother(timeConstant: tuning.transferTimeConstant)
         diskWrite = ExponentialSmoother(timeConstant: tuning.transferTimeConstant)
-        networkReceive = ExponentialSmoother(timeConstant: tuning.transferTimeConstant)
-        networkSend = ExponentialSmoother(timeConstant: tuning.transferTimeConstant)
     }
 
     private static func clamped(_ value: Double) -> Double { value.isFinite ? min(max(value, 0), 1) : 0 }
@@ -190,21 +179,9 @@ public struct LoadModel: Sendable {
             isWorking = share >= tuning.activeCPUShare
                 || rates.diskReadBytesPerSecond >= tuning.activeTransferShare * tuning.diskReferenceRate
                 || rates.diskWriteBytesPerSecond >= tuning.activeTransferShare * tuning.diskReferenceRate
-            if let receive = rates.networkReceiveBytesPerSecond {
-                next.networkReceive = TransferReading(bytesPerSecond: receive, share: Self.clamped(networkReceive.update(receive, elapsed: elapsed) / tuning.networkReferenceRate))
-                isWorking = isWorking || receive >= tuning.activeTransferShare * tuning.networkReferenceRate
-            } else {
-                next.networkReceive = .none
-            }
-            if let send = rates.networkSendBytesPerSecond {
-                next.networkSend = TransferReading(bytesPerSecond: send, share: Self.clamped(networkSend.update(send, elapsed: elapsed) / tuning.networkReferenceRate))
-                isWorking = isWorking || send >= tuning.activeTransferShare * tuning.networkReferenceRate
-            } else {
-                next.networkSend = .none
-            }
         } else if sample.processes.isEmpty {
             next.cpuCores = nil
-            (next.cpuShare, next.diskRead, next.diskWrite, next.networkReceive, next.networkSend) = (0, .none, .none, .none, .none)
+            (next.cpuShare, next.diskRead, next.diskWrite) = (0, .none, .none)
         }
 
         // Bars while there is work and for a moment after it; a warning keeps them up.
@@ -215,8 +192,6 @@ public struct LoadModel: Sendable {
         history.memoryShare.append(next.memoryShare)
         history.diskRead.append(diskRead.value ?? 0)
         history.diskWrite.append(diskWrite.value ?? 0)
-        history.networkReceive.append(networkReceive.value ?? 0)
-        history.networkSend.append(networkSend.value ?? 0)
         reading = next
         return next
     }

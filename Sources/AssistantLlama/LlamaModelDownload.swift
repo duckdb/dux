@@ -41,7 +41,6 @@
 // so that the tests of the download run against it (docs/DEVELOPING.md, "The shared code on Windows").
 import Assistant
 import Foundation
-import SystemLoad
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -456,8 +455,6 @@ final class LlamaModelDownload: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         hasher.update(data: data)
         received += Int64(data.count)
-        // (For the load indicator: the app's own count of what it brought over the network.)
-        TransferCounter.shared.add(received: data.count)
         report(.downloading(received: received, total: total, isPaused: false), false)
     }
 

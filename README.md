@@ -13,11 +13,21 @@ line client in a terminal window. The three are modes of the same window.
 
 [![Download dux](docs/images/download.svg)][download]
 
-The button downloads the disk image of the latest release (`dux.dmg`). It needs macOS 13
-or later and runs on Apple silicon and Intel Macs. All releases and their notes are on the
-[releases page](https://github.com/duckdb/dux/releases).
+The button downloads the disk image of the latest release for the Mac (`dux.dmg`).
 
-dux is a Mac app today. A version for Windows is planned.
+| | Download | Needs |
+| --- | --- | --- |
+| macOS | [`dux.dmg`][download] | macOS 13 or later, on Apple silicon or Intel |
+| Windows, x64 | [`dux-windows-x64.msi`][download-windows-x64] | Windows 11, on a processor with AVX2 (which Windows 11 requires anyway) |
+| Windows, ARM64 | [`dux-windows-arm64.msi`][download-windows-arm64] | Windows 11 on ARM |
+
+These links always give the latest release. All releases and their notes, with the files
+named after their version (`dux-<version>.dmg`, `dux-<version>-windows-<x64 or arm64>.msi`),
+are on the [releases page](https://github.com/duckdb/dux/releases).
+
+dux for Windows is new with version 0.4.0 and does not have everything the Mac app has yet;
+the notes of each release say what is missing. This page describes the Mac app, and says so
+where Windows differs.
 
 This is a preview: things may change from one release to the next. Official DuckDB
 downloads are at https://duckdb.org.
@@ -42,17 +52,31 @@ were.
 2. Open dux from Applications. If you open it from the disk image instead, it offers to
    move itself to Applications.
 
+No administrator is needed. If your account may not change the Applications folder, the
+Finder asks for an administrator's name and password at step 1: open dux from the disk
+image instead and choose "Move to Applications". It then goes to the Applications folder
+in your home folder (`~/Applications`), where it also keeps itself up to date without one.
+
 The app and the disk image are signed with the Developer ID of the Stichting DuckDB
 Foundation and notarized by Apple.
 
+On Windows, open the installer for your kind of processor. It installs dux for your account
+(no administrator is asked for) and adds it to the Start menu; "Installed apps" in Windows'
+Settings removes it. The installer and the programs in it are signed.
+
 **The model for Ask.** Asking questions in plain language needs a model file, which is not
 part of the download. The app offers to get one ("Get a Model…"; later under Models… in the
-menu with the DuckDB mark, or in Settings > Ask). The recommended model, Qwen3.5 9B, is a
-download of about 5.7 GB and is meant for computers with 16 GB of memory or more. One with
-32 GB or more is offered a larger one instead (Qwen3.5 27B, 16.7 GB; from 48 GB Qwen3.5
-35B-A3B, 22 GB), and can still choose the 9B in the list. On a computer with less than 16 GB
-no model is offered; the SQL editor and the terminal work as always. Model files
-are kept in `~/Library/Application Support/DuckDB/Models`. A model file you already have
+menu with the DuckDB mark, or in Settings > Ask). Which model is offered depends on how fast
+it will answer on your computer. On a Mac with Apple silicon, where the graphics processor
+computes the whole model, that is Qwen3.5 9B, a download of about 5.7 GB, from 16 GB of
+memory. A Mac with 32 GB or more is offered a larger one instead (Qwen3.5 27B, 16.7 GB; from
+48 GB Qwen3.5 35B-A3B, 22 GB), and can still choose the 9B in the list. Where the model is
+computed on the processor, as in the version for Windows, the offer is the smallest model,
+Qwen3.5 4B (2.7 GB): it is the quickest there and gets queries wrong more often. The larger
+ones are in the list, marked "Will be slow on this computer". On a computer with less than
+16 GB no model is offered; the SQL editor and the terminal work as always. Model files
+are kept in `~/Library/Application Support/DuckDB/Models` (on Windows in
+`%LOCALAPPDATA%\DuckDB\Models`). A model file you already have
 (GGUF) can be imported instead of downloaded.
 
 ![The list of models: Qwen3.5 35B-A3B, 27B, 9B and 4B, each with the size of its download and the memory it needs, one of them in use](docs/images/models.png)
@@ -117,11 +141,10 @@ A window has a switch in its toolbar: **Ask**, **SQL** and **Terminal**.
   and, for selected cells, their count and for numbers their sum, average, smallest and
   largest. At its right end, three thin bars show the load of dux itself (the app and the
   helper programs it started; nothing else on the Mac): processor time against all cores,
-  memory against the Mac's memory, and disk and network transfer. The network half counts
-  only what dux counts itself, the download of a model, because macOS does not tell an app
-  its network bytes. Click the bars for the numbers and the last 60 seconds. Nothing of it
-  is stored or sent anywhere, and Settings > General switches the bars off. The same bars
-  are under the input in Ask.
+  memory against the Mac's memory, and what is read from and written to the disk. Click
+  the bars for the numbers and the last 60 seconds. Nothing of it is stored or sent
+  anywhere, and Settings > General switches the bars off. The same bars are under the
+  input in Ask.
 - View > Show Column Explorer (⌘I) shows statistics for every column of a result.
 - The switch Results | Execution shows how the statement was executed: its operators with
   their times and row counts.
@@ -320,3 +343,5 @@ name and logo are trademarks of the Stichting DuckDB Foundation
 (https://duckdb.org/trademark_guidelines).
 
 [download]: https://github.com/duckdb/dux/releases/latest/download/dux.dmg
+[download-windows-x64]: https://github.com/duckdb/dux/releases/latest/download/dux-windows-x64.msi
+[download-windows-arm64]: https://github.com/duckdb/dux/releases/latest/download/dux-windows-arm64.msi

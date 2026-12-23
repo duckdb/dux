@@ -1,0 +1,23 @@
+# The installed app and Explorer. The installer has made dux one of the programs that open a DuckDB database
+# (for this person, without rights of an administrator, and as nobody's default); a database that is opened the
+# way a double click opens it (cmd's start, which asks Windows what opens the file) comes up in a window of dux.
+# Needs dux installed from the installer, and -App pointing at the installed folder (prove.ps1 -Associations).
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+registry HKEY_CURRENT_USER\Software\Classes\Applications\DUX.exe\SupportedTypes .duckdb
+registry HKEY_CURRENT_USER\Software\Classes\.duckdb\OpenWithProgids DuckDB.DUX.Database
+registry HKEY_CURRENT_USER\Software\Classes\DuckDB.DUX.Database\DefaultIcon
+registry HKEY_CURRENT_USER\Software\Classes\DuckDB.DUX.Database\shell\open\command
+registry HKEY_CURRENT_USER\Software\RegisteredApplications dux
+registry HKEY_CURRENT_USER\Software\DuckDB\DUX\Capabilities\FileAssociations .parquet
+noregistry HKEY_CURRENT_USER\Software\Classes\.duckdb\UserChoice
+shell start "" "{back}\shop.duckdb"
+copies 2 30
+attach 20
+wait Window.Title 10 ^shop$
+wait Sidebar.Item.shop.main.orders 20 Table orders
+shot association-light
+clickat Sql.Editor
+key Alt+F4
+gone 20

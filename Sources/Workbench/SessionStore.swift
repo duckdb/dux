@@ -80,6 +80,8 @@ public struct WindowState: Codable, Equatable, Sendable, Identifiable {
     public var screen: String?
     public var isFullScreen: Bool?
     public var isMiniaturized: Bool?
+    /// The window filled its screen (Windows' "maximized"; the frame is the one it goes back to). `nil` on the Mac.
+    public var isMaximized: Bool?
     /// Windows with the same group are tabs of one window, in the order of `tabIndex`.
     public var tabGroup: UUID?
     public var tabIndex: Int?
@@ -455,6 +457,16 @@ public final class SessionStore: WorkspaceBacking, @unchecked Sendable {
         decoder.userInfo[ReadLosses.key] = losses
         guard let snapshot = try? decoder.decode(SessionSnapshot.self, from: data) else { return .damaged }
         return .good(snapshot, losses: losses.count)
+    }
+
+    /// What is kept in `directory`, read and nothing else: nothing is moved, counted or written. The usual file, or
+    /// the generation before it when that one cannot be read; `nil` when there is neither, or the file is a newer app's.
+    /// (For an app whose windows are programs of their own, where one of them looks at what the others keep.)
+    public static func peek(_ directory: URL) -> SessionSnapshot? {
+        for name in [fileName, backupName] {
+            if case .good(let found, _) = read(directory.appendingPathComponent(name)) { return found }
+        }
+        return nil
     }
 
     /// Reads the state of the last run. Call once, before anything is written.

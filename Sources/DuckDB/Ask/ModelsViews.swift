@@ -77,8 +77,8 @@ final class ModelRowView: NSView {
         row = new
         name.stringValue = row.entry.name
         badge.isHidden = !row.isRecommended
-        summary.stringValue = row.entry.summary
-        summary.isHidden = row.entry.summary.isEmpty
+        summary.stringValue = row.summary
+        summary.isHidden = row.summary.isEmpty
         facts.stringValue = row.entry.publisher + " · " + row.facts
         origin.stringValue = row.terms
         status.stringValue = row.status

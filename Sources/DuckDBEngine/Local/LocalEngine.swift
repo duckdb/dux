@@ -235,10 +235,8 @@ public final class LocalEngine: Engine, @unchecked Sendable {
     }
 
     public func open(_ location: DatabaseLocation, options: InstanceOptions) async throws -> Instance {
-        var key: String?
-        if let file = location.fileURL {
-            let path = LocalEngine.key(file)
-            key = path
+        let key = location.fileURL.map { LocalEngine.key($0) }
+        if let file = location.fileURL, let path = key {
             // The place is taken before the file is opened, so that two opens at once cannot both win.
             let taken: Bool = looking { seen in
                 if !holders(of: path, &seen).isEmpty || reserved.contains(path) { return true }
@@ -419,13 +417,21 @@ final class LocalInstance: Instance, @unchecked Sendable {
 
     /// A further connection with its own queue (for INSTALL and UPDATE, which can take long).
     func makeWorker(label: String) throws -> Worker {
-        try ExitGuard.shared.during {
+        // (Not for an instance that is closed or closing: `close` closes the connections it knows, and one made
+        // behind its back kept the database, and its file, open after the close had returned. One that is being
+        // made when the close comes is waited for by it, as a session's connection is: made in that moment, it was
+        // closed here, some milliseconds after `close` had said that the file was free.)
+        try lock.withLock {
+            guard !closed else { throw EngineError.closed }
+            sessionsClosing.enter()
+        }
+        defer { sessionsClosing.leave() }
+        return try ExitGuard.shared.during {
             let worker = Worker(try database.connect(), label: label)
             do { _ = try worker.connection.execute("SET errors_as_json = true") } catch let error as NativeError {
+                worker.connection.close()
                 throw EngineError.failed(SQLErrorParser.parse(error.text, sql: "").description)
             }
-            // (Not for an instance that is closed or closing: `close` closes the connections it knows, and one made
-            // behind its back kept the database, and its file, open after the close had returned.)
             let late: Bool = lock.withLock {
                 if closed { return true }
                 extraWorkers.append(worker)
@@ -817,13 +823,14 @@ final class LocalInstance: Instance, @unchecked Sendable {
         // interrupt would end such a statement).
         _ = try? await storeMeta.perform { _ in }
         _ = try? await janitor.perform { _ in }
-        let workers = [meta, storeMeta, reader, analysis, janitor, sorter] + lock.withLock { extraWorkers }
         for worker in [reader, analysis, sorter] + lock.withLock({ extraWorkers }) { worker.connection.interrupt() }
         // After whatever the queues were doing; the sessions' too (a statement that is slow to take the interrupt): the
-        // database is closed, its file whole and free, when its last connection is, and not before.
+        // database is closed, its file whole and free, when its last connection is, and not before. (A further
+        // connection that was being made when the close came is among the ones to close only after this wait.)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionsClosing.notify(queue: .global(qos: .userInitiated)) { continuation.resume() }
         }
+        let workers = [meta, storeMeta, reader, analysis, janitor, sorter] + lock.withLock { extraWorkers }
         for worker in workers { _ = try? await worker.perform { $0.close() } }
         database.close()
         storeDatabase.close()

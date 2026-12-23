@@ -20,7 +20,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>disable</ImplicitUsings>
-    <Version>0.2.0</Version>
+    <Version>0.4.1</Version>
     <!-- The number of this build of the version (DUX_BUILD, as the installer has it): the fourth number of the
          assembly's version, which is what an update is compared with. The version of the files (what Explorer
          shows, and what Windows Installer compares file by file) stays the version alone. -->
@@ -41,7 +41,11 @@
          release\release.env). Without them the app is built all the same, and does not update itself. -->
     <AssemblyMetadata Include="DuxUpdateFeed" Value="$(DUX_UPDATE_FEED)" />
     <AssemblyMetadata Include="DuxUpdateKey" Value="$(DUX_UPDATE_KEY)" />
+    <!-- The icons (scripts/make-windows-icon.swift): DUX.ico is the program's own, the shortcut's and the installer's;
+         the window chooses between the three while it runs (IconChoice.cs). -->
     <Content Include="Assets\DUX.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\DUX.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\dux-light.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\dux-dark.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Document.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

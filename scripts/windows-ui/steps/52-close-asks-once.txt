@@ -1,0 +1,67 @@
+# The last window, with a table that is in memory, asks before it closes, and every answer does what it says.
+# Cancel: the window stays. Save Database As…, with the file chooser cancelled: the window stays. Close: the app
+# ends, without the question coming a second time. Started again, the window is back without its table; with the
+# table made again, Save Database As… and a file: the database is saved and the window closes by itself. The file
+# has the table, and its window closes without a question.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+wait Window.Title 10 ^Scratch 1$
+clickat Sql.Editor
+type CREATE TABLE notes AS SELECT 'in memory' AS place;
+key Ctrl+Enter
+wait Sidebar.Item.memory.main.notes 20 Table notes
+# Cancel.
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Close$
+wait SecondaryButton 5 ^Save Database As
+clickat CloseButton
+gone PrimaryButton
+wait Window.Title 5 ^Scratch 1$
+# Save Database As…, and no file is chosen.
+clickat Sql.Editor
+key Alt+F4
+wait SecondaryButton 10 ^Save Database As
+clickat SecondaryButton
+dialog 30
+gone PrimaryButton
+wait Window.Title 5 ^Scratch 1$
+wait Sidebar.Item.memory.main.notes 5 Table notes
+# Close: asked once, and the app ends.
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Close$
+wait Close.DoNotAsk 5 Don.t ask again
+is Close.DoNotAsk off
+shot close-once-question-light
+clickat PrimaryButton
+gone 20
+# The window comes back with its text, and says that its table was not kept.
+launch
+attach 30
+wait Window.Title 10 ^Scratch 1$
+wait Window.Notice 10 Scratch 1.s tables were in memory and were not kept
+absent Sidebar.Item.memory.main.notes
+# The table again, and this time it is saved from the question: the window closes when the file is written.
+clickat Sql.Editor
+key Ctrl+A
+type CREATE TABLE notes AS SELECT 'in a file' AS place;
+key Ctrl+Enter
+wait Sidebar.Item.memory.main.notes 20 Table notes
+clickat Sql.Editor
+key Alt+F4
+wait SecondaryButton 10 ^Save Database As
+clickat SecondaryButton
+choose 30 {back}\closed-and-saved.duckdb
+gone 30
+file {back}\closed-and-saved.duckdb 10
+# The file has the table; its window has nothing to ask when it closes.
+launch "{back}\closed-and-saved.duckdb"
+attach 30
+wait Window.Title 10 ^closed-and-saved$
+wait Sidebar.Item.closed-and-saved.main.notes 20 Table notes
+shot close-once-saved-light
+clickat Sql.Editor
+key Alt+F4
+gone 20

@@ -110,7 +110,7 @@ public final class DatabaseWindowModel {
     var capturesSessionState = false
     var restoreTask: Task<Void, Never>?
     /// Whether a file is there (tests answer themselves).
-    public var fileExists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    public var fileExists: @Sendable (String) -> Bool = { FilePresence.exists($0) }
 
     // The summary of a table or view in the window's one transient tab (TableSummaryModel.swift).
     public let summary = TableSummaryModel()

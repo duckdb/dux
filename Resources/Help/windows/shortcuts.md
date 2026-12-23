@@ -1,8 +1,8 @@
 # Keyboard shortcuts
 
-The first tables are made by the app from its own menu, so they are the keys of this version. F10 opens the menu; the arrow keys move in it, Return chooses, Esc closes it.
+The first tables list every command that has a keyboard shortcut, menu by menu. The app generates them from its own menu, so they always match this version. F10 opens the menu; the arrow keys move through it, Enter chooses a command, and Esc closes it.
 
-With a conversation in front, {{key:File > New Tab}} is {{ui:New Conversation}}; in the SQL editor it is {{ui:New Query Tab}}.
+While Ask is in front, {{key:File > New Tab}} is the command {{ui:New Conversation}}; in the SQL editor it is {{ui:New Query Tab}}.
 
 {{shortcuts}}
 
@@ -12,38 +12,39 @@ With a conversation in front, {{key:File > New Tab}} is {{ui:New Conversation}};
 |---|---|
 | Ctrl+Space | Open or close the completion list |
 | Up, Down | Move in the completion list |
-| Tab or Return | Take the chosen completion |
-| Esc | Close the completion list, a card with documentation, or the find bar |
-| Shift+F1 | What the name under the cursor is (F1 alone opens this help) |
+| Tab or Enter | Accept the selected completion |
+| Esc | Close the completion list, a card with documentation, or the find bar; go back to previewing the whole query |
+| Shift+F1 | Show documentation for the name under the cursor (F1 alone opens this help) |
 | Shift+Alt+Down, Shift+Alt+Up | The next or the previous signature of a function |
 | Shift+Alt+Right, Shift+Alt+Left | Select more by the statement's structure, or less again |
-| Ctrl+Shift+\ | Go to the bracket's partner |
-| Ctrl+/ | Make the line a comment, or the comment a line again |
+| Ctrl+Shift+Down, Ctrl+Shift+Up | Preview the part of the query the cursor is in, or step out again |
+| Ctrl+Shift+\ | Go to the matching bracket |
+| Ctrl+/ | Turn the line into a comment, or a comment back into a line |
 | Alt+Down, Alt+Up | Go to the next or the previous statement |
-| Tab, Shift+Tab | Move the selected lines in or out |
-| F3, Shift+F3 | The next or the previous place that was found |
-| F6 | Go round the panes: the sidebar, the editor, the result |
+| Tab, Shift+Tab | Indent the selected lines, or move them back out |
+| F3, Shift+F3 | Go to the next or the previous match |
+| F6 | Move between the panes: the sidebar, the editor, the result |
 
 ## In Ask {#ask}
 
 | Keys | What they do |
 |---|---|
-| Return | Send the question |
-| Shift+Return | A new line in the question |
+| Enter | Send the question |
+| Shift+Enter | Start a new line in the question |
 | Esc | Stop the answer that is being written |
-| F6 | Go round the panes: the sidebar, the question, the results |
+| F6 | Move between the panes: the sidebar, the question, the results |
 
 ## In Settings and in this help {#pages}
 
 | Keys | What they do |
 |---|---|
 | Esc, Alt+Left | Go back to the window |
-| Tab, Shift+Tab | The next or the previous control |
-| Ctrl+F | In the help: search. The list shows the parts that have every word |
-| Down, Up | In the help's search field: the place found below or above |
-| Return | In the help's search field: open the chosen place |
-| Esc | In the help: clear the search first |
+| Tab, Shift+Tab | Go to the next or the previous control |
+| Ctrl+F | In the help: search. The list shows the sections that contain every word you typed |
+| Down, Up | In the help's search box: select the next or the previous result |
+| Enter | In the help's search box: open the selected result |
+| Esc | In the help: clear the search; press it again to go back to the window |
 
 ## The window {#window}
 
-Windows has its own keys for windows: Alt+F4 closes, Win+Up and Win+Down make the window large and small, Alt+Tab goes to another window.
+The usual Windows shortcuts work too: Alt+F4 closes the window, Win+Up maximizes it, Win+Down restores or minimizes it, and Alt+Tab switches to another window.

@@ -110,7 +110,7 @@ import VegaLite
 }
 
 @MainActor @Suite struct TheSceneIsWhatTheMacDraws {
-    static let appsMap = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/map/world.duxmap")
+    nonisolated static let appsMap = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/map/world.duxmap")
 
     /// The same geometries at the same view, once by `MapRenderer`, once from the scene's list: the share of pixels
     /// that differ. (Not always none: the renderer draws the world into a picture first and shows that, which

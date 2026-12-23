@@ -6,7 +6,14 @@
 #   scripts\windows-test-report.ps1 <file with the output> [<a name for the heading>] [<file that is there when the tests were stopped at their time limit>]
 #
 # swift test starts one process for each test target, one after the other, and each says "Test run started"
-# and, at its end, "Test run with N tests ...". A process that crashed or was stopped says the first only.
+# and, at its end, "Test run with N tests ...". A process that crashed says the first only.
+#
+# Which process did not end is not to be read off the output: swift test hands the output of a test process on
+# when that process has ended, and writes it out in blocks of 4096 bytes, of which the last one waits until more
+# comes. So a process that hangs has nothing in the output, and the one before it, which ended, is there without
+# its last lines, as if it were the one. The file of the time limit says which it was: after its first line (the
+# limit) it has one line for each process that was alive then, as the workflow writes them:
+#   process <tab> id <tab> parent's id <tab> since when <tab> threads <tab> name
 param([Parameter(Mandatory = $true)][string]$Log, [string]$Name = '', [string]$StoppedMark = '')
 
 Set-StrictMode -Version 2
@@ -21,9 +28,32 @@ $limit = 60
 $out = New-Object System.Collections.Generic.List[string]
 $out.Add("### Tests$(if ($Name) { ", $Name" })")
 $out.Add('')
+# The processes that were alive at the time limit; $null: the tests were not stopped, or the file does not say.
+$alive = $null
+$named = $false
 if ($StoppedMark -and (Test-Path -LiteralPath $StoppedMark)) {
-  $out.Add("**The tests were stopped at their time limit** ($((Get-Content -LiteralPath $StoppedMark | Select-Object -First 1))): a test process did not end.")
+  $marked = @(Get-Content -LiteralPath $StoppedMark)
+  $out.Add("**The tests were stopped at their time limit** ($($marked | Select-Object -First 1)): a test process did not end.")
   $out.Add('')
+  $listed = @($marked | ForEach-Object { , ($_ -split "`t") } | Where-Object { $_.Count -ge 6 -and $_[0] -eq 'process' })
+  if ($listed.Count -gt 0) {
+    $alive = @($listed | ForEach-Object { [pscustomobject]@{ Id = $_[1]; Parent = $_[2]; Since = $_[3]; Threads = $_[4]; Name = $_[5] } })
+    # (A test process, as swift test names it on Windows: <target>-test-runner.exe.)
+    $hung = @($alive | Where-Object { $_.Name -match '-test-runner\.exe$' })
+    foreach ($process in $hung) {
+      $target = $process.Name -replace '-test-runner\.exe$', ''
+      $children = @($alive | Where-Object { $_.Parent -eq $process.Id -and $_.Name -ne 'conhost.exe' } | Group-Object Name | ForEach-Object { "$($_.Count) x $($_.Name)" })
+      $out.Add("**The test process that did not end: $target** ($($process.Name), process $($process.Id), started $($process.Since), $($process.Threads) threads when it was stopped$(if ($children.Count) { "; programs it had started and that were still running: $($children -join ', ')" }))")
+      $out.Add('')
+    }
+    if ($hung.Count -gt 0) {
+      $named = $true
+      $out.Add('Nothing of its output is below, and which of its tests were under way is not known: swift test hands the output of a test process on when the process has ended. What the output has last is the test process before it.')
+    } else {
+      $out.Add("No test process was alive when the tests were stopped. What was: $((@($alive | ForEach-Object { $_.Name } | Select-Object -Unique)) -join ', ').")
+    }
+    $out.Add('')
+  }
 }
 
 # The runs: from one "Test run started" to the next.
@@ -68,7 +98,10 @@ foreach ($start in $starts) {
   if (-not $crash -and $said -and $failed.Count -eq 0) { continue }
   $bad++
   $what = if ($suites.Count) { "suites $((@($suites | Select-Object -First 3)) -join ', ')$(if ($suites.Count -gt 3) { ', ...' })" } else { 'no suites' }
-  $out.Add("**Test process $number of $($starts.Count)** ($($started.Count) tests started; $what)")
+  # A run without its last line that did not crash: its process ended, when the list of what was alive is there
+  # (a process whose output has arrived is not one of those), and may have, when it is not.
+  $cut = -not $said -and -not $crash
+  $out.Add("**Test process $number of $($starts.Count)** ($(if ($cut -and $alive) { 'it ENDED, the end of its output is missing; ' })$($started.Count) tests started; $what)")
   $out.Add('')
   $out.Add('```')
   if ($crash) {
@@ -82,17 +115,25 @@ foreach ($start in $starts) {
     }
   }
   if (-not $said) {
+    # swift test hands the output of a test process on when that process has ended, and writes it out in blocks
+    # of 4096 bytes: the last part of a block waits until more comes. A process whose last lines are missing has
+    # therefore ended, and its last lines wait for the output of the process after it, which never came: that one
+    # did not end. (So it was in the first runs on x64: the tests of one target had ended, some of them without
+    # their result in what arrived, and the next ones, of which nothing was to be seen, had not.)
+    $why = 'swift test hands output on in blocks of 4096 bytes when a process has ended; the rest of the last block waits for the next process'
+    if ($crash) {
+      if ($open.Count -gt 0) { $out.Add("When it crashed $($open.Count) of $($started.Count) tests had started and have no result:") }
+    } elseif ($alive) {
+      $out.Add("This process ended: its output arrived$(if ($named) { ', and it is named above which one did not' }). The last lines of its output are missing ($why).$(if ($open.Count -gt 0) { " $($open.Count) of $($started.Count) tests have their result in the part that is missing:" } else { ' Every test that started has a result. Its last line:' })")
+    } elseif ($open.Count -gt 0) {
+      $out.Add("The line that says how the run went is missing, and $($open.Count) of $($started.Count) tests have no result. Under swift test this process most likely ENDED, and it is the test process after it that did not ($why). Run by itself, with its output read as it came, it did not end, and these tests were under way:")
+    } else {
+      $out.Add("Every test that started has a result, and the line that says how the run went is missing: this process most likely ENDED, and it is the test process after it that did not ($why). Its last line:")
+    }
     if ($open.Count -gt 0) {
-      $out.Add("$(if ($crash) { 'When it crashed' } else { 'It did not end:' }) $($open.Count) of $($started.Count) tests had started and have no result:")
       foreach ($test in @($open | Select-Object -First $limit)) { $out.Add("  $test") }
       if ($open.Count -gt $limit) { $out.Add("  ... and $($open.Count - $limit) more (the step's log has them)") }
     } elseif (-not $crash) {
-      # swift test hands the output of a test process on when that process has ended, and writes it out in blocks
-      # of 4096 bytes: the last part of a block waits until more comes. A process whose every test has a result and
-      # whose last line is missing has therefore ended, and its last lines wait for the output of the process after
-      # it, which never came: that one did not end. (So it was in the first run on x64: the tests of the engine had
-      # ended, and the next ones, of which nothing was to be seen, had not.)
-      $out.Add('Every test that started has a result, and the line that says how the run went is missing: this process most likely ENDED, and it is the test process after it that did not (swift test hands output on in blocks of 4096 bytes when a process has ended; the rest of the last block waits for the next process). The processes that were alive when the tests were stopped are listed in the step''s log. Its last line:')
       $out.Add("  $($run[-1])")
     }
   }

@@ -1,0 +1,126 @@
+# The window's conversations, in the list under the question's field: the one in front is given a name, moved
+# up and down the list (it stays in front), and given its first question back with an empty name; with Ask in
+# front the Query menu's command is "Rename Conversation…". (Sentences from ask-script.json.)
+size 800 560
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Tell me about the places.
+key Enter
+wait Ask.Question.1 20 about the places
+gone Ask.Stop 30
+clickat Ask.New
+wait Ask.Start 10 Tell me about my data
+clickat Ask.Input
+type Where are the stations?
+key Enter
+wait Ask.Question.1 20 the stations
+gone Ask.Stop 30
+clickat Ask.New
+wait Ask.Start 10 Tell me about my data
+clickat Ask.Input
+type Where do the customers live?
+key Enter
+wait Ask.Question.1 20 customers live
+gone Ask.Stop 30
+# The list: three, the newest last and in front. It can be named and go up, not down.
+clickat Ask.Conversations
+wait Ask.Conversation.1 5 ^Tell me about the places\.$
+wait Ask.Conversation.2 5 ^Where are the stations\?$
+wait Ask.Conversation.3 5 ^Where do the customers live\?$
+is Ask.Conversation.3 on
+enabled Ask.Conversation.Rename yes
+enabled Ask.Conversation.MoveUp yes
+enabled Ask.Conversation.MoveDown no
+enabled Ask.Conversation.Close yes
+screenshot ask-conversations-light
+# A name, typed over the old one in a dialog that the keyboard works.
+clickat Ask.Conversation.Rename
+wait Ask.Rename.Name 5 ^Where do the customers live\?$
+focused Ask.Rename.Name
+shot ask-rename-light
+theme dark
+shot ask-rename-dark
+theme light
+type Customers
+key Enter
+gone Ask.Rename.Name
+focused Ask.Input
+clickat Ask.Conversations
+wait Ask.Conversation.3 5 ^Customers$
+# Up: second of three, still the one in front, and its answer still the one shown.
+clickat Ask.Conversation.MoveUp
+gone Ask.Conversation.MoveUp
+wait Ask.Question.1 5 customers live
+clickat Ask.Conversations
+wait Ask.Conversation.2 5 ^Customers$
+is Ask.Conversation.2 on
+wait Ask.Conversation.3 5 ^Where are the stations\?$
+enabled Ask.Conversation.MoveUp yes
+enabled Ask.Conversation.MoveDown yes
+# Up again: the first, which cannot go further.
+clickat Ask.Conversation.MoveUp
+gone Ask.Conversation.MoveUp
+clickat Ask.Conversations
+wait Ask.Conversation.1 5 ^Customers$
+is Ask.Conversation.1 on
+wait Ask.Conversation.2 5 ^Tell me about the places\.$
+enabled Ask.Conversation.MoveUp no
+enabled Ask.Conversation.MoveDown yes
+screenshot ask-conversations-moved-light
+key Escape
+gone Ask.Conversation.MoveUp
+theme dark
+clickat Ask.Conversations
+wait Ask.Conversation.1 5 ^Customers$
+screenshot ask-conversations-moved-dark
+# Down: second again.
+clickat Ask.Conversation.MoveDown
+gone Ask.Conversation.MoveDown
+theme light
+clickat Ask.Conversations
+wait Ask.Conversation.1 5 ^Tell me about the places\.$
+wait Ask.Conversation.2 5 ^Customers$
+is Ask.Conversation.2 on
+# Another conversation in front: the names and the order stay.
+clickat Ask.Conversation.3
+wait Ask.Question.1 10 the stations
+# Query > Rename Conversation…: the menu's command is about the conversation while Ask is in front.
+key F10
+key Down
+key Down
+key Down
+key Right
+wait Menu.query.renameTab 5 ^Rename Conversation
+enabled Menu.query.renameTab yes
+screenshot ask-rename-menu-light
+clickat Menu.query.renameTab
+wait Ask.Rename.Name 5 ^Where are the stations\?$
+type Stations
+key Enter
+gone Ask.Rename.Name
+clickat Ask.Conversations
+wait Ask.Conversation.3 5 ^Stations$
+is Ask.Conversation.3 on
+# An empty name: the conversation is called after its first question again.
+clickat Ask.Conversation.Rename
+wait Ask.Rename.Name 5 ^Stations$
+key Ctrl+A
+key Delete
+key Enter
+gone Ask.Rename.Name
+clickat Ask.Conversations
+wait Ask.Conversation.3 5 ^Where are the stations\?$
+wait Ask.Conversation.2 5 ^Customers$
+key Escape
+# In SQL the command is the query tab's again.
+mode SQL
+wait Sql.Editor 10 .*
+key F10
+key Down
+key Down
+key Down
+key Right
+wait Menu.query.renameTab 5 ^Rename Query Tab
+key Escape
+key Escape

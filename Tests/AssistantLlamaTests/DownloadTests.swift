@@ -112,6 +112,16 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
     #expect(arrived)
 }
 
+/// Starts the download, lets the connection break when this many bytes of the file are on disk, and returns the
+/// download's states up to its end. (The break comes after the bytes are kept, not when the server has sent them:
+/// what the system hands over of bytes that are on their way when a connection breaks is not the download's to say.)
+private func downloadAndBreak(at bytes: Int, _ scene: Scene, _ library: LlamaModelLibrary) async -> [ModelState] {
+    let changes = library.changes()
+    await downloadUpTo(bytes, scene, library)
+    scene.server.drop()
+    return await statesToTheEnd(changes)
+}
+
 // One at a time. (What a test counts and stops are the downloads into its own folder: other tests of this
 // process download beside it.)
 @Suite(.serialized) struct DownloadingAModel {
@@ -177,11 +187,10 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
     @Test func aBrokenConnectionIsSaidAndResumeGoesOnFromWhatArrived() async throws {
         let scene = try await Scene()
         defer { scene.close() }
-        scene.server.set { $0.dropAt = 150_000 }
         let library = scene.library()
-        let states = await download(library)
+        let states = await downloadAndBreak(at: 150_000, scene, library)
         guard case .failed(.network(let text), received: let kept) = states.last else { Issue.record("\(String(describing: states.last))"); return }
-        #expect(!text.isEmpty && kept > 0 && kept <= 150_000 && scene.partialBytes == kept && !scene.hasFile)
+        #expect(!text.isEmpty && kept == 150_000 && scene.partialBytes == kept && !scene.hasFile)
         #expect(await library.state(of: Scene.id) == states.last)
         let again = await download(library)
         #expect(again.first == .downloading(received: kept, total: Int64(scene.body.count), isPaused: false) && again.last == .ready)
@@ -192,10 +201,9 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
     @Test func aBrokenConnectionIsTakenUpAgainByItself() async throws {
         let scene = try await Scene()
         defer { scene.close() }
-        scene.server.set { $0.dropAt = 150_000 }
-        let states = await download(scene.library(retries: 2))
+        let states = await downloadAndBreak(at: 150_000, scene, scene.library(retries: 2))
         #expect(states.last == .ready && !states.contains { if case .failed = $0 { return true } else { return false } })
-        #expect(scene.ranges.count == 2 && scene.ranges[1]?.hasPrefix("bytes=") == true)
+        #expect(scene.ranges == [nil, "bytes=150000-"])
         #expect(try Data(contentsOf: scene.file) == scene.body)
     }
 
@@ -605,8 +613,8 @@ private func downloadUpTo(_ bytes: Int, _ scene: Scene, _ library: LlamaModelLib
     @Test func aResumeAsksForTheRestOfTheVersionItHasTheBeginningOf() async throws {
         let scene = try await Scene()
         defer { scene.close() }
-        scene.server.set { $0.validator = "first"; $0.dropAt = 150_000 }
-        let states = await download(scene.library(retries: 2))
+        scene.server.set { $0.validator = "first" }
+        let states = await downloadAndBreak(at: 150_000, scene, scene.library(retries: 2))
         #expect(states.last == .ready)
         #expect(scene.server.requests.map { $0.headers["if-range"] } == [nil, "\"first\""])
     }

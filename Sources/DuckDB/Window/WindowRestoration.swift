@@ -240,7 +240,7 @@ extension DatabaseWindowController {
         let text: String
         if let reason { text = "“\(name)” could not be opened: \(reason.split(whereSeparator: \.isNewline).first.map(String.init) ?? reason) Your query tabs are kept." }
         else if inUse { text = "“\(name)” is in use by another program. Your query tabs are kept." }
-        else { text = "“\(name)” is not where it was. Your query tabs are kept." }
+        else { text = FileWords.notWhereItWas(name: name) }
         noticeBar.show(text, symbol: "questionmark.folder", actions: actions)
     }
 
@@ -287,8 +287,8 @@ extension DatabaseWindowController {
             return
         }
         guard showsLostTables, noticeBar.isHidden else { return }
-        noticeBar.show("\(model.title)’s tables were in memory and were not kept.", actions: [
-            .init(title: "Keep Scratch Databases on Disk…") { NSApp.sendAction(Selector(("showDataSettings:")), to: nil, from: nil) },
+        noticeBar.show(FileWords.tablesWereInMemory(title: model.title), actions: [
+            .init(title: "Keep Scratch Databases on Disk…") { NSApp.sendAction(#selector(AppDelegate.showDataSettings(_:)), to: nil, from: nil) },
         ], onDismiss: { [weak self] in
             self?.showsLostTables = false
             self?.stateChanged(.now)
@@ -358,10 +358,10 @@ extension DatabaseWindowController {
         let alert = NSAlert()
         alert.messageText = CloseDecision.title(name: model.title)
         alert.informativeText = CloseDecision.text(hasTables: model.hasTables, tablesInMemory: tablesInMemory)
-        alert.addButton(withTitle: "Keep for Later")
-        alert.addButton(withTitle: "Discard")
+        alert.addButton(withTitle: FileWords.keepForLater)
+        alert.addButton(withTitle: FileWords.discard)
         alert.addButton(withTitle: "Cancel")
-        if tablesInMemory, model.phase == .open { alert.addButton(withTitle: "Save Database As…") }
+        if tablesInMemory, model.phase == .open { alert.addButton(withTitle: FileWords.saveAs) }
         alert.buttons[1].hasDestructiveAction = true
         // (The answer is stored for text and for scratch files; tables in memory are always asked about.)
         alert.showsSuppressionButton = !tablesInMemory
@@ -377,9 +377,9 @@ extension DatabaseWindowController {
     @objc func saveDatabaseAs(_ sender: Any?) {
         guard machine.mode == .editor, !machine.isSwitching, model.phase == .open, model.instance != nil, window.attachedSheet == nil, gate.allows("sheet") else { NSSound.beep(); return }
         let panel = NSSavePanel()
-        panel.message = "Save the database “\(model.title)” as a DuckDB file"
-        panel.prompt = "Save"
-        panel.nameFieldStringValue = (reference.isScratch ? model.title : model.databaseName + " copy") + ".duckdb"
+        panel.message = FileWords.saveMessage(title: model.title)
+        panel.prompt = FileWords.savePrompt
+        panel.nameFieldStringValue = FileWords.saveName(title: model.title, databaseName: model.databaseName, isScratch: reference.isScratch)
         if let type = UTType(filenameExtension: "duckdb") { panel.allowedContentTypes = [type] }
         panel.allowsOtherFileTypes = true
         if reference.isScratch { panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first }
@@ -400,8 +400,8 @@ extension DatabaseWindowController {
             guard gate.allows("alert") else { return false }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "The database could not be saved"
-            alert.informativeText = "“\(url.lastPathComponent)” is open in another window. Close that window first, or save under another name."
+            alert.messageText = FileWords.notSavedTitle
+            alert.informativeText = FileWords.openElsewhereText(name: url.lastPathComponent)
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window, completionHandler: nil)
             return false

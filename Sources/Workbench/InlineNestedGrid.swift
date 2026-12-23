@@ -76,8 +76,8 @@ public struct InlineNestedLine {
 
     /// Of a long list, map or object this many members are shown at first; the line under them shows
     /// `moreItems` more each time it is chosen.
-    public static let firstItems = 50
-    public static let moreItems = 200
+    public nonisolated static let firstItems = 50
+    public nonisolated static let moreItems = 200
     /// Expanding every level at once stops opening further levels after about this many lines.
     public static let expandAllLimit = 1_000
 

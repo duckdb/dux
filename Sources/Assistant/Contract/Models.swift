@@ -29,6 +29,103 @@ public enum MemoryTier: Int, Codable, Sendable, Comparable, CaseIterable {
     public var title: String { "\(rawValue) GB" }
 }
 
+/// What the model's helper computes on. Whether an answer comes in seconds or in minutes depends on this
+/// far more than on how much memory there is.
+public enum ModelCompute: Sendable, Equatable {
+    /// The processor only: no part of a model is on a graphics processor.
+    case processor
+    case graphics(Graphics)
+    /// Not known yet: the helper finds out whether a graphics card can be used when it first loads a model
+    /// (Windows, before that first loading). Advice goes by the processor until then, and says that it does.
+    case undetermined
+
+    public struct Graphics: Sendable, Equatable {
+        /// What it is called, where that is known ("Apple M4 Pro").
+        public var name: String?
+        /// The memory the graphics processor has of its own, in bytes. `nil`: it shares the computer's
+        /// (Apple silicon), or how much it has is not known.
+        public var memory: UInt64?
+        /// How much of a model it is given.
+        public var layers: Layers
+        /// What a helper found when it loaded a model on it; `nil`: nothing was loaded, the rest is what the
+        /// system says.
+        public var seen: Seen?
+
+        public init(name: String? = nil, memory: UInt64? = nil, layers: Layers = .all, seen: Seen? = nil) {
+            self.name = name
+            self.memory = memory
+            self.layers = layers
+            self.seen = seen
+        }
+    }
+
+    /// One loading of a model on a graphics processor, as its helper reported it: a fact about that model, and
+    /// no more than a bound for the others (a larger model takes no less of the card's memory).
+    public struct Seen: Sendable, Equatable {
+        /// The size of the model's file, which is how the model is known again; 0: not known.
+        public var fileBytes: Int64
+        /// How much of it went on the graphics processor.
+        public var layers: Layers
+
+        public init(fileBytes: Int64, layers: Layers) {
+            self.fileBytes = fileBytes
+            self.layers = layers
+        }
+    }
+
+    public enum Layers: Sendable, Equatable {
+        case all
+        /// A part: the rest is computed on the processor.
+        case some
+        /// The graphics processor is there and was given nothing.
+        case none
+
+        /// From what a helper says after loading a model: so many of its layers are on the graphics processor.
+        public init(onGraphics: Int, of total: Int) {
+            self = onGraphics <= 0 ? .none : (onGraphics >= total ? .all : .some)
+        }
+    }
+
+    /// A graphics processor that shares the computer's memory and takes the whole model: a Mac with Apple silicon.
+    public static let sharedGraphics = ModelCompute.graphics(Graphics())
+
+    public var isProcessorOnly: Bool {
+        switch self {
+        case .processor, .undetermined: return true
+        case .graphics(let graphics): return graphics.layers == .none
+        }
+    }
+
+    /// Where a model will compute, said before any helper has loaded one: "will run on Apple M3 Max", "will run
+    /// on the processor". An expectation, and worded as one; what a helper says after loading takes its place.
+    public var expected: String {
+        if self == .undetermined { return "will run on a graphics card if one can be used, otherwise on the processor" }
+        guard case .graphics(let graphics) = self, graphics.layers != .none else { return "will run on the processor" }
+        let name = graphics.name ?? "the graphics processor"
+        return graphics.layers == .all ? "will run on \(name)" : "will run partly on \(name), the rest on the processor"
+    }
+}
+
+/// The computer, as far as it decides which model to offer: a value, so that the decision can be
+/// tested for computers other than the one at hand.
+public struct ModelHardware: Sendable, Equatable {
+    /// In bytes.
+    public var physicalMemory: UInt64
+    public var cores: Int
+    public var compute: ModelCompute
+
+    public init(physicalMemory: UInt64, cores: Int, compute: ModelCompute) {
+        self.physicalMemory = physicalMemory
+        self.cores = cores
+        self.compute = compute
+    }
+
+    /// A Mac with Apple silicon and this much memory.
+    public static func sharedGraphics(physicalMemory: UInt64, cores: Int = ModelChoice.measuredCores) -> ModelHardware {
+        ModelHardware(physicalMemory: physicalMemory, cores: cores, compute: .sharedGraphics)
+    }
+}
+
 /// One model of the catalogue, or one the person imported.
 public struct ModelEntry: Codable, Sendable, Equatable, Identifiable {
     /// Stable across versions of the catalogue: the chosen model is remembered by it.
@@ -123,6 +220,8 @@ public enum ModelState: Sendable, Equatable {
 public protocol ModelLibrary: AnyObject, Sendable {
     /// The memory of this Mac, in bytes (a test says something else).
     var physicalMemory: UInt64 { get }
+    /// This Mac as the choice of a model sees it: its memory, its cores and what the helper computes on.
+    var hardware: ModelHardware { get }
     /// The catalogue and what was imported, in the order to list them.
     func entries() async -> [ModelEntry]
     func state(of id: String) async -> ModelState
@@ -161,13 +260,92 @@ public enum ModelChoice {
     /// A model of the catalogue that is below what is recommended at all.
     public static func isBelowMinimum(_ entry: ModelEntry) -> Bool { !entry.isImported && entry.recommendedTier < minimumTier }
 
-    /// The model to offer on a Mac with this much memory: the most capable one (the most
-    /// memory needed) of at least `minimumTier` whose recommended tier the Mac reaches and
-    /// that leaves a quarter of the memory to everything else; `nil` when none fits.
-    public static func recommended(among entries: [ModelEntry], physicalMemory: UInt64) -> ModelEntry? {
-        let tier = MemoryTier.tier(forPhysicalMemory: physicalMemory)
-        return entries.filter { !$0.isImported && $0.recommendedTier >= minimumTier && $0.recommendedTier <= tier && fits($0, physicalMemory: physicalMemory) }
-            .max { ($0.memoryBytes, $1.id) < ($1.memoryBytes, $0.id) }
+    /// The processor cores of the computer the speed without a graphics processor was measured on. There the
+    /// smallest model read 85 to 90 tokens a second and wrote 14 (the first question of a conversation, 6,000 to
+    /// 7,000 tokens of instructions, took 80 seconds), and the next larger one took twice as long.
+    public static let measuredCores = 8
+
+    /// Of the memory a graphics processor has of its own, the part a model may take: the rest is the screen's
+    /// and other programs'. (Not measured: a careful guess.)
+    public static func graphicsRoom(_ memory: UInt64) -> UInt64 { memory / 10 * 9 }
+
+    /// Why a model answers slowly on a computer.
+    public enum Slow: Sendable, Equatable {
+        /// It is computed on the processor.
+        case processor
+        /// It is larger than what the graphics processor can take, so part of it is computed on the processor.
+        case partly
+        /// Whether a graphics processor takes it whole is not known: no model was loaded yet, or what was loaded
+        /// says nothing about this one. It is slow unless one does.
+        case unknown
+    }
+
+    /// How much of a model a graphics processor takes.
+    public enum OnGraphics: Sendable, Equatable {
+        case whole
+        case partly
+        /// Not known: a card whose memory nobody said, and a loading that does not settle it for this model.
+        case unknown
+    }
+
+    /// How much of this model the graphics processor of the computer takes; `nil`: there is none that is given
+    /// anything. A loading that a helper reported decides for the model that was loaded, and bounds the others:
+    /// a larger model than one that went partly is partly too, a smaller one than one that went whole is whole.
+    /// Beyond that the card's memory decides, against what the model needs; where the memory is not known and a
+    /// loading was seen, nothing is claimed. (A graphics processor that shares the computer's memory and has
+    /// loaded nothing takes every model that fits the computer: Apple silicon.)
+    public static func onGraphics(_ entry: ModelEntry, on hardware: ModelHardware) -> OnGraphics? {
+        guard case .graphics(let graphics) = hardware.compute, graphics.layers != .none else { return nil }
+        guard graphics.layers == .all else { return .partly }
+        if let seen = graphics.seen, seen.fileBytes > 0 {
+            if entry.downloadBytes == seen.fileBytes { return seen.layers == .all ? .whole : .partly }
+            if seen.layers != .all, entry.downloadBytes > seen.fileBytes { return .partly }
+            if seen.layers == .all, entry.downloadBytes < seen.fileBytes { return .whole }
+        }
+        if let memory = graphics.memory { return UInt64(max(0, entry.memoryBytes)) <= graphicsRoom(memory) ? .whole : .partly }
+        return graphics.seen == nil ? .whole : .unknown
+    }
+
+    /// The whole model is computed on a graphics processor: the only way a model larger than the smallest
+    /// answers at a pace that is pleasant to work with.
+    public static func isWholeOnGraphics(_ entry: ModelEntry, on hardware: ModelHardware) -> Bool {
+        onGraphics(entry, on: hardware) == .whole
+    }
+
+    /// The smallest model of the catalogue that can run with this much memory.
+    private static func smallest(among entries: [ModelEntry], physicalMemory: UInt64) -> ModelEntry? {
+        entries.filter { !$0.isImported && fits($0, physicalMemory: physicalMemory) }
+            .min { ($0.memoryBytes, $0.downloadBytes, $0.id) < ($1.memoryBytes, $1.downloadBytes, $1.id) }
+    }
+
+    /// The model to offer on this computer. Memory is the upper bound, as it always was: nothing is offered
+    /// below `minimumTier`, and never a model that does not leave a quarter of the memory to everything else.
+    /// Within that, speed decides. Where whole models run on a graphics processor, it is the most capable one
+    /// (the most memory needed) of at least `minimumTier` whose recommended tier the computer reaches and that
+    /// the graphics processor can take whole. Where no such model does (the helper computes on the processor,
+    /// or the graphics processor's memory is too small), it is the smallest model: the only one that answers
+    /// at a bearable pace there, although it is right less often. `nil` when nothing is to be offered.
+    public static func recommended(among entries: [ModelEntry], on hardware: ModelHardware) -> ModelEntry? {
+        let tier = MemoryTier.tier(forPhysicalMemory: hardware.physicalMemory)
+        let offered = entries.filter { !$0.isImported && $0.recommendedTier >= minimumTier && $0.recommendedTier <= tier && fits($0, physicalMemory: hardware.physicalMemory) }
+        guard !offered.isEmpty else { return nil }
+        return offered.filter { isWholeOnGraphics($0, on: hardware) }.max { ($0.memoryBytes, $1.id) < ($1.memoryBytes, $0.id) }
+            ?? smallest(among: entries, physicalMemory: hardware.physicalMemory)
+    }
+
+    /// Whether, and why, this model answers slowly on this computer; `nil`: it does not, or nothing is known
+    /// of it (a model the person brought), or it cannot run here at all. Every model that is not whole on a
+    /// graphics processor is slow, except the smallest on a processor with at least `measuredCores` cores (and
+    /// the same model where a helper put what it could of it on a card: that is no slower than the processor alone).
+    public static func slowness(of entry: ModelEntry, among entries: [ModelEntry], on hardware: ModelHardware) -> Slow? {
+        guard !entry.isImported, fits(entry, physicalMemory: hardware.physicalMemory) else { return nil }
+        let placed = onGraphics(entry, on: hardware)
+        if placed == .whole { return nil }
+        let isSmallest = entry.id == smallest(among: entries, physicalMemory: hardware.physicalMemory)?.id
+        let isQuickEnough = isSmallest && hardware.cores >= measuredCores
+        guard let placed else { return isQuickEnough ? nil : (hardware.compute == .undetermined ? .unknown : .processor) }
+        guard case .graphics(let graphics) = hardware.compute, graphics.seen != nil else { return .partly }
+        return isQuickEnough ? nil : (placed == .unknown ? .unknown : .partly)
     }
 
     /// Whether the model can run here at all: it needs no more than three quarters of the memory.

@@ -1,0 +1,38 @@
+# The sources of an answer: each opens its passage of the documentation that is beside the program, with the
+# passage's heading, its text and where it is from; Escape closes it. (The answer's sentences are from
+# ask-script.json; the passages are read from the documentation pack, as the model reads them.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+wait Ask.Start.Suggestion.1 5 semicolons
+clickat Ask.Start.Suggestion.1
+wait Ask.Question.1 20 semicolons
+gone Ask.Stop 30
+wait Ask.Source.1.1 10 ^1  CSV Import . Examples$
+wait Ask.Source.1.2 5 ^2  CSV Import . CSV Loading$
+shot ask-sources-light
+# The first source: its passage opens beside it.
+clickat Ask.Source.1.1
+wait Ask.Passage.Heading 10 ^CSV Import . Examples$
+wait Ask.Passage.Text.1 5 flights\.csv
+wait Ask.Passage.Text.2 5 ^Read a CSV file from disk, auto-infer options:$
+wait Ask.Passage.Source 5 ^DuckDB 2\.\d+\.\d+ documentation, on this computer . DuckDB documentation, copyright Stichting DuckDB Foundation, MIT License$
+inside Ask.Passage.Heading
+shot ask-source-open-light
+key Escape
+gone Ask.Passage.Heading
+# The second one, with the keyboard: the passage it names, not the first.
+focus Ask.Source.1.2
+key Enter
+wait Ask.Passage.Heading 10 ^CSV Import . CSV Loading$
+wait Ask.Passage.Text.1 5 ^CSV loading, i\.e\., importing CSV files
+theme dark
+gone Ask.Passage.Heading
+clickat Ask.Source.1.2
+wait Ask.Passage.Heading 10 ^CSV Import . CSV Loading$
+inside Ask.Passage.Heading
+inside Ask.Passage.Source
+shot ask-source-open-dark
+key Escape
+gone Ask.Passage.Heading
+theme light

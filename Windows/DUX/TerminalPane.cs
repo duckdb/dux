@@ -58,6 +58,8 @@ internal sealed class TerminalPane : UserControl
         CharacterReceived += (_, args) =>
         {
             if (swallow) { swallow = false; args.Handled = true; return; }
+            // (Ctrl+Shift+K is the window's Clear; the character the system makes of it is not the client's.)
+            if (args.Character == '\v' && Down(VirtualKey.Control) && Down(VirtualKey.Shift)) { args.Handled = true; return; }
             Core.Call("terminalType", ("text", args.Character.ToString()));
             args.Handled = true;
         };
@@ -66,9 +68,14 @@ internal sealed class TerminalPane : UserControl
         paste.Click += (_, _) => Paste();
         var copy = new MenuFlyoutItem { Text = "Copy Screen", Icon = new SymbolIcon(Symbol.Copy) };
         copy.Click += (_, _) => { var package = new DataPackage(); package.SetText(screenText); Clipboard.SetContent(package); };
+        var clear = new MenuFlyoutItem { Text = "Clear", Icon = new SymbolIcon(Symbol.Clear) };
+        AutomationProperties.SetAutomationId(clear, "Terminal.Clear");
+        clear.Click += (_, _) => Clear();
         var menu = new MenuFlyout();
         menu.Items.Add(copy);
         menu.Items.Add(paste);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(clear);
         ContextFlyout = menu;
     }
 
@@ -98,6 +105,15 @@ internal sealed class TerminalPane : UserControl
     }
 
     public void Changed() { dirty = true; }
+
+    /// <summary>View > Clear: the screen and the lines above it go. At its prompt the client draws the prompt
+    /// again; a statement that runs goes on, and what it prints afterwards stays (the core's TerminalSession).</summary>
+    public void Clear()
+    {
+        Core.Call("terminalClear");
+        dirty = true;
+        Focus(FocusState.Programmatic);
+    }
 
     private static Color Parse(string hex) => Color.FromArgb(255, Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16), Convert.ToByte(hex.Substring(5, 2), 16));
 

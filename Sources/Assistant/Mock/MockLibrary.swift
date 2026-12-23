@@ -19,6 +19,10 @@ public final class MockModelLibrary: ModelLibrary, @unchecked Sendable {
     ]
 
     public var physicalMemory: UInt64
+    /// What the pretended computer computes models on: a Mac with Apple silicon, unless a test says otherwise.
+    public var compute = ModelCompute.sharedGraphics
+    public var cores = 10
+    public var hardware: ModelHardware { ModelHardware(physicalMemory: physicalMemory, cores: cores, compute: compute) }
     /// Bytes a second of a download; `nil` finishes it at once (tests).
     public var bytesPerSecond: Int64?
     /// The download of this model stops with a network failure when it reaches this many bytes, once.

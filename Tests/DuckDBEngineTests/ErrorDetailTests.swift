@@ -143,7 +143,7 @@ import DuckDBEngineMock
         // permissions of POSIX there, and a file made without them can be read.)
         #if !os(Windows)
         let locked = directory.appendingPathComponent("locked.csv").path
-        FileManager.default.createFile(atPath: locked, contents: Data("a\n1\n".utf8), attributes: [.posixPermissions: 0o000])
+        #expect(FileManager.default.createFile(atPath: locked, contents: Data("a\n1\n".utf8), attributes: [.posixPermissions: 0o000]))
         for sql in ["SELECT * FROM '\(locked)'", "SELECT * FROM read_csv('\(locked)')", "SELECT content FROM read_text('\(locked)')"] {
             let denied = try await error(session, sql)
             #expect(denied.type == "IO" && denied.cause == .permissionDenied(locked), "\(sql): \(denied.cause) \(denied)")

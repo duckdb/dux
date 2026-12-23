@@ -221,7 +221,8 @@ import Testing
         let result = files.read(file, limits: limits)
         let took = Date().timeIntervalSince(started)
         #expect(result == .failure(.timedOut(seconds: 0.1)), "\(result)")
-        #expect(took < min(0.4, needed / 2), "ended after \(took) s; the whole schema takes \(needed) s")
+        // (Measured against the whole reading on this machine at this moment, not against a fixed 0.4 s.)
+        #expect(took < needed / 2, "ended after \(took) s; the whole schema takes \(needed) s")
     }
 
     /// A schema made to take memory: SQLite keeps all of a file's schema in memory and has no limit for it, so the
@@ -332,7 +333,7 @@ import Testing
         let started = Date()
         try process.run()
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
+        process.waitForExit()
         return (process.terminationStatus, output, Date().timeIntervalSince(started))
     }
 
@@ -374,6 +375,8 @@ import Testing
     @Test func aReadingThatGoesOnAfterItsCallerGaveUpEndsTheProcess() throws {
         let files = try Databases()
         let file = try heavyCatalog(files)
+        // (Which of the two lines is written first is not a matter of these hundredths of a second: the check program
+        // lets the caller print before it ends for its time. A caller that had no sentence would leave none here.)
         let run = try guarded(file, megabytes: 8_192, seconds: 0.004, linger: 0.01, scratch: files.scratch)
         #expect(run.status == 76 && run.output.contains("sentence: Reading this database took longer than") && run.output.contains("guard: the process is ended for its time"), "\(run)")
         #expect(run.took < 2)

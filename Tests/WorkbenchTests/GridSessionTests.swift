@@ -8,7 +8,7 @@ import Geometry
 @testable import Workbench
 
 @Suite @MainActor struct TheGridOfAResultWithoutAView {
-    static let table = """
+    nonisolated static let table = """
         SELECT i, 'name ' || i AS name, [i, i + 1, i + 2] AS list, {'a': i, 'b': ['x', NULL]} AS s,
                CASE WHEN i % 10 = 3 THEN NULL ELSE ('POINT (' || (i % 100) || ' ' || (i % 50) || ')')::GEOMETRY('OGC:CRS84') END AS g,
                i * 1.5 AS amount

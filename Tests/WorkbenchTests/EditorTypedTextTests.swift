@@ -2,7 +2,7 @@
 // itself around it (the layout while typing, the partner of a bracket or a quote, the closing one that is typed
 // over). The text control is stood in for as in EditorSessionTests; here the keys come quickly, several at a
 // time, and a change the editor wanted to make after a key is sometimes not made, because the next key was there
-// first (the window of DUX for Windows leaves such a change alone).
+// first (the window of dux for Windows leaves such a change alone).
 import Foundation
 import Testing
 import DuckDBEngine

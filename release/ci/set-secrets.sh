@@ -200,9 +200,9 @@ if wanted CODESIGN; then
   # Checked before it is sent: the password opens the file, and what is in it is this
   # identity and no other (certificate, not expired, and the private key that belongs to it).
   /usr/bin/openssl pkcs12 -in "$WORK/all.p12" -passin "file:$WORK/in.pw" -nokeys -clcerts 2>/dev/null |
-    awk -v dir="$WORK" '/-----BEGIN CERTIFICATE-----/ {n++; on=1} on {print > (dir "/cert-" n ".pem")} /-----END CERTIFICATE-----/ {on=0}'
+    LC_ALL=C awk -v dir="$WORK" '/-----BEGIN CERTIFICATE-----/ {n++; on=1} on {print > (dir "/cert-" n ".pem")} /-----END CERTIFICATE-----/ {on=0}'
   /usr/bin/openssl pkcs12 -in "$WORK/all.p12" -passin "file:$WORK/in.pw" -nocerts -nodes 2>/dev/null |
-    awk -v dir="$WORK" '/-----BEGIN [A-Z ]*PRIVATE KEY-----/ {n++; on=1} on {print > (dir "/key-" n ".pem")} /-----END [A-Z ]*PRIVATE KEY-----/ {on=0}'
+    LC_ALL=C awk -v dir="$WORK" '/-----BEGIN [A-Z ]*PRIVATE KEY-----/ {n++; on=1} on {print > (dir "/key-" n ".pem")} /-----END [A-Z ]*PRIVATE KEY-----/ {on=0}'
   ls "$WORK"/cert-*.pem >/dev/null 2>&1 || fail "the .p12 could not be read (wrong password?) or holds no certificate"
   [ "$(ls "$WORK"/cert-*.pem | wc -l | tr -d ' ')" = "1" ] && [ "$(ls "$WORK"/key-*.pem 2>/dev/null | wc -l | tr -d ' ')" = "1" ] ||
     fail "the .p12 must hold exactly one identity (one certificate and its private key): export only '$CODESIGN_IDENTITY'"

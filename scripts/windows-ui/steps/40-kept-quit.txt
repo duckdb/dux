@@ -1,0 +1,73 @@
+# What is kept between launches. A window with two query tabs is closed the way a person closes it (Alt+F4); it
+# is the last window, so the app ends. Started again, the app brings the window back: its name, both tabs with
+# their texts, the tab that was in front, the sidebar as it was left. Then "When dux opens" is set to a new
+# window: the next launch begins with one, and File > Reopen Windows from Last Session brings the other back.
+size 1200 800
+mode SQL
+wait Sql.Editor 30 .*
+wait Window.Title 10 ^Scratch 1$
+wait Window.Subtitle 5 ^Unsaved database \(in memory\)$
+clickat Sql.Editor
+focused Sql.Editor
+type SELECT 'first tab' AS kept;
+key Ctrl+T
+wait Sql.Tabs 5 Query 2
+type SELECT 'second tab' AS kept;
+clickat Sidebar.Toggle
+wait Sidebar.Tree 5 .*
+clickat Sql.Editor
+sleep 1500
+key Alt+F4
+gone 20
+launch
+attach 30
+wait Window.Title 10 ^Scratch 1$
+wait Sql.Tabs 10 Query 2
+wait Sql.Editor 20 ^SELECT 'second tab' AS kept;$
+wait Sidebar.Tree 5 .*
+clickat Sql.Editor
+key Ctrl+Tab
+wait Sql.Editor 5 ^SELECT 'first tab' AS kept;$
+key Ctrl+Enter
+wait Sql.Status 20 ^Run · 1 row
+shot kept-quit-light
+theme dark
+shot kept-quit-dark
+theme light
+# Settings > General > When dux opens: Start with a new window.
+key Ctrl+Comma
+wait Page.Title 5 ^Settings$
+focus Setting.RestoreWindowsAtLaunch
+chosen Setting.RestoreWindowsAtLaunch ^Restore windows and tabs from last time$
+key Down
+chosen Setting.RestoreWindowsAtLaunch ^Start with a new window$
+shot kept-setting-light
+key Escape
+gone Page.Title
+clickat Sql.Editor
+sleep 800
+key Alt+F4
+gone 20
+launch
+attach 30
+wait Window.Title 10 ^Scratch 2$
+wait Sql.Editor 20 ^$
+# The windows of last time wait in the File menu.
+size 800 560
+clickat App.More
+clickat Menu.File
+wait Menu.file.reopenSession 5 ^Reopen Windows from Last Session$
+enabled Menu.file.reopenSession yes
+enabled Menu.file.reopenWindow no
+screenshot kept-file-menu-light
+clickat Menu.file.reopenSession
+copies 2 20
+attach 20
+wait Window.Title 10 ^Scratch 1$
+wait Sql.Editor 20 ^SELECT 'first tab' AS kept;$
+# Another window is open, so closing this one is not the end of the app: it asks what becomes of the window.
+clickat Sql.Editor
+key Alt+F4
+wait PrimaryButton 10 ^Keep for Later$
+clickat SecondaryButton
+gone 20

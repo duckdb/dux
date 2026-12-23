@@ -1,0 +1,132 @@
+# A map in an answer: where the model drew the rows with its `map` tool, the map stands in the answer in the
+# place of the rows, in the window's own map panel (the one under a geometry's row in a grid): zoom, a drag, fit,
+# the lower edge to drag, a window of its own. The rows are one click away, behind the "Map" switch under it.
+# Points from longitude and latitude with a name and a size; then a GEOMETRY column; then rows with nothing to
+# place, which are shown as rows with one sentence that says why. (The sentences are from ask-script.json.)
+size 1200 800
+mode Ask
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Where are our stations
+key Enter
+wait Ask.Caption.r1 60 ^8 rows
+gone Ask.Stop
+wait Ask.Step.1.1 10 ^Drew a map
+# (The log is folded away, and the statement of a map is to begin with: the map and the line under it are then
+# in the part of the window that a real click reaches.)
+clickat Ask.Log.1
+gone Ask.Step.1.1
+absent Ask.Sql.Text.r1
+# The map stands for the rows: no grid, the switch is on, and the panel says what it shows.
+wait Ask.Map.r1 30 ^8 geometries: 8 points.*shown on a map of the world
+gone Ask.Grid.r1
+is Ask.MapToggle.r1 on
+enabled Ask.Map.r1.ZoomIn yes
+enabled Ask.Map.r1.ZoomOut yes
+enabled Ask.Map.r1.ZoomToFit yes
+enabled Ask.Map.r1.OpenInWindow yes
+gone Ask.MapNotes.r1
+sleep 400
+height Ask.Map.r1 316 324
+inside Ask.Map.r1
+inside Ask.MapToggle.r1
+sleep 1500
+shot ask-map-points-light
+theme dark
+sleep 1500
+shot ask-map-points-dark
+theme light
+# Under the pointer the place is read out.
+pointer Ask.Map.r1
+wait Ask.Map.r1.Readout 5 °
+# Its buttons, with real clicks; a drag moves it; back to all of the rows.
+clickat Ask.Map.r1.ZoomOut
+dragat Ask.Map.r1 100 30
+clickat Ask.Map.r1.ZoomIn
+clickat Ask.Map.r1.ZoomToFit
+sleep 1200
+# The lower edge, dragged up: the map is lower, and what is under it comes up.
+dragat Ask.MapEdge.r1 0 -80
+sleep 400
+height Ask.Map.r1 232 248
+sleep 1200
+shot ask-map-lower-light
+# In a window of its own: the same rows, with their names.
+clickat Ask.Map.r1.OpenInWindow
+window Map: 8 points at lon, lat, named by name, sized by passengers
+enabled Map.Window.ZoomIn yes
+absent Map.Window.OpenInWindow
+sleep 1500
+shot ask-map-window-light
+theme dark
+sleep 1500
+shot ask-map-window-dark
+theme light
+key Escape
+window
+# The rows are one click away: the switch off shows them in the window's grid, on brings the map back.
+clickat Ask.MapToggle.r1
+wait Ask.Grid.r1.Cell.0.0 10 ^Amsterdam
+rows Ask.Grid.r1 8
+gone Ask.Map.r1
+is Ask.MapToggle.r1 off
+sleep 400
+shot ask-map-rows-light
+theme dark
+sleep 800
+shot ask-map-rows-dark
+theme light
+clickat Ask.MapToggle.r1
+wait Ask.Map.r1 30 ^8 geometries: 8 points
+gone Ask.Grid.r1
+is Ask.MapToggle.r1 on
+
+# A GEOMETRY column: areas and a line, each in a colour of its own, named in their middle.
+click Ask.New
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Show the sales areas
+key Enter
+wait Ask.Caption.r1 60 ^4 rows
+gone Ask.Stop
+clickat Ask.Log.1
+gone Ask.Step.1.1
+absent Ask.Sql.Text.r1
+wait Ask.Map.r1 30 ^4 geometries: 1 line, 3 polygons.*shown on a map of the world
+gone Ask.Grid.r1
+is Ask.MapToggle.r1 on
+inside Ask.Map.r1
+sleep 1500
+shot ask-map-areas-light
+theme dark
+sleep 1500
+shot ask-map-areas-dark
+theme light
+# Its rows: each with a small drawing of its shape.
+clickat Ask.MapToggle.r1
+wait Ask.Grid.r1.Cell.0.0 10 ^Randstad
+wait Ask.Grid.r1.Cell.0.1 10 ^Polygon
+rows Ask.Grid.r1 4
+gone Ask.Map.r1
+
+# Nothing to place: the rows are shown as rows, there is no switch, and the answer says why in one sentence.
+click Ask.New
+wait Ask.Start 30 Tell me about my data
+clickat Ask.Input
+type Where do our customers live
+key Enter
+wait Ask.Caption.r1 60 ^3 rows
+gone Ask.Stop
+wait Ask.Grid.r1.Cell.0.0 10 ^Germany
+rows Ask.Grid.r1 3
+gone Ask.Map.r1
+gone Ask.MapToggle.r1
+wait Ask.Prose.1.2 5 ^\(No map was drawn: the result has no GEOMETRY column and no longitude and latitude columns\.\)$
+clickat Ask.Log.1
+gone Ask.Step.1.1
+sleep 400
+shot ask-map-none-light
+theme dark
+sleep 800
+shot ask-map-none-dark
+theme light

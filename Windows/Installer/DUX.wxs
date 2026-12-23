@@ -2,9 +2,11 @@
 <!--
   dux for Windows: the installer, a Windows Installer package for one person (no administrator, no question
   about rights): the app's folder under %LOCALAPPDATA%\Programs\DUX, an entry in the Start menu, an entry in
-  Settings > Apps > Installed apps, and dux among the programs "Open with" offers for databases and data files
-  (it takes no file type away from another program). Removing it removes all of that; models, settings and the
-  window's place (under %LOCALAPPDATA%\DuckDB) are the person's own and stay.
+  Settings > Apps > Installed apps, and dux among the programs that open databases, data files and SQL: in
+  "Open with", and in Settings > Apps > Default apps, where a person can make it the one that opens a kind of
+  file. The installer makes it nobody's default and takes no file type away from another program. Removing it
+  removes all of that; models, settings, the windows and tabs of last time (under %LOCALAPPDATA%\DuckDB) are the
+  person's own and stay.
 
   Written for WiX 5 (scripts\build-windows.ps1 installer fetches it as a tool of .NET and passes the variables):
     AppDir       the folder of the app as scripts\build-windows.ps1 app made it
@@ -67,7 +69,16 @@
       </Component>
     </StandardDirectory>
 
-    <!-- "Open with": dux is offered for these files, and is no file's default. -->
+    <!-- "Open with": dux is offered for these files, and is no file's default. The kinds are the ones the Mac app
+         says it opens (Resources/Info.plist): DuckDB's own database file, other database files, data files; and
+         SQL. Three things are written, all for this person only (HKCU), none of them a default:
+         - Applications\DUX.exe with its SupportedTypes: dux is in "Open with" for these files.
+         - A kind of file of dux's own for each group (DuckDB.DUX.Database, .Data, .Query), named in the
+           extension's OpenWithProgids: with it Windows shows the kind's name and icon once a person has chosen
+           dux for the extension.
+         - Capabilities and RegisteredApplications: dux is listed in Settings > Apps > Default apps, where the
+           choice is the person's. The extension's own default value and Windows' record of the person's
+           choice (UserChoice) are never written. -->
     <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="669493D3-39DE-4A30-A16D-C6A69F1B5A6F">
       <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX" Name="OpenWith" Type="integer" Value="1" KeyPath="yes" />
       <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe" Name="FriendlyAppName" Type="string" Value="dux" />
@@ -81,10 +92,34 @@
       <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".json" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".jsonl" Type="string" Value="" />
       <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".sql" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.duckdb\OpenWithProgids" Name="DuckDB.DUX.Database" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".ndjson" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\SupportedTypes" Name=".xlsx" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\Applications\DUX.exe\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Assets\Document.ico&quot;" />
+
       <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database" Type="string" Value="DuckDB database" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot;,0" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database" Name="FriendlyTypeName" Type="string" Value="DuckDB database" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Assets\Document.ico&quot;" />
       <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Database\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Data" Type="string" Value="Data file" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Data\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Assets\Document.ico&quot;" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Data\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Query" Type="string" Value="SQL file" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Query\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Assets\Document.ico&quot;" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DuckDB.DUX.Query\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]DUX.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX\Capabilities" Name="ApplicationName" Type="string" Value="dux" />
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX\Capabilities" Name="ApplicationDescription" Type="string" Value="Ask, write SQL, or use the DuckDB client, in one window." />
+      <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="dux" Type="string" Value="Software\DuckDB\DUX\Capabilities" />
+      <?foreach Extension in duckdb;ddb;db?>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.$(var.Extension)\OpenWithProgids" Name="DuckDB.DUX.Database" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX\Capabilities\FileAssociations" Name=".$(var.Extension)" Type="string" Value="DuckDB.DUX.Database" />
+      <?endforeach?>
+      <?foreach Extension in csv;tsv;parquet;json;jsonl;ndjson;xlsx?>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.$(var.Extension)\OpenWithProgids" Name="DuckDB.DUX.Data" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX\Capabilities\FileAssociations" Name=".$(var.Extension)" Type="string" Value="DuckDB.DUX.Data" />
+      <?endforeach?>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.sql\OpenWithProgids" Name="DuckDB.DUX.Query" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\DuckDB\DUX\Capabilities\FileAssociations" Name=".sql" Type="string" Value="DuckDB.DUX.Query" />
     </Component>
 
     <Feature Id="Main" Title="dux" Level="1" AllowAbsent="no">

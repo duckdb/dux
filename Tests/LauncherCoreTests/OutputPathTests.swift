@@ -128,7 +128,7 @@ private final class Stream: @unchecked Sendable {
         stream.type(String(repeating: "SELECT 42;\n", count: 20_000))          // 220 kB of lines
         usleep(300_000)
         stream.process.write([0x03])
-        #expect(stream.waitForEnd(within: 5) == .exited(3))
+        #expect(stream.waitForEnd(within: 30) == .exited(3))
         if stream.ending == nil { stream.process.hangUp(killAfter: 0.1); _ = stream.waitForEnd(within: 5) }
     }
 
@@ -149,7 +149,7 @@ private final class Stream: @unchecked Sendable {
             #expect(before > 0 && before < typed.utf8.count / 256, "\(before) pieces: the terminal took all of it, nothing waits")
             #expect(given == 0, "\(given) pieces given in a second of waiting")
             stream.process.hangUp(killAfter: 0.1)
-            #expect(stream.waitForEnd(within: 5) != nil)
+            #expect(stream.waitForEnd(within: 30) != nil)
         }
     }
 
@@ -171,8 +171,9 @@ private final class Stream: @unchecked Sendable {
     @Test func controlCGetsThroughWhileOutputFloods() throws {
         let stream = try Stream("/bin/sh", ["-c", "trap 'echo; echo interrupted; exit 3' INT; echo ready; while :; do echo 0123456789012345678901234567890123456789012345678901234567890123456789; done"])
         #expect(stream.expect("ready"))
-        usleep(500_000)
-        #expect(stream.count > 100_000, "\(stream.count) bytes in half a second: not a flood")
+        // (Until the flood is there, not after a fixed half second.)
+        for _ in 0..<1_500 where stream.count <= 100_000 { usleep(20_000) }
+        #expect(stream.count > 100_000, "\(stream.count) bytes: not a flood")
         let began = Date()
         stream.type("\u{03}")
         #expect(stream.waitForEnd(within: 10) == .exited(3))

@@ -31,6 +31,15 @@ extension Core {
         if model.phase == .open, mode != "terminal" { model.checkCatalog() }
     }
 
+    /// Go to Definition on a table or a view: the sidebar shows it, selected and in sight, and comes for it when it
+    /// was hidden (not as the person's word on how the window is to stay). No summary follows, as on the Mac.
+    func revealInSidebar(_ path: [String]) -> Bool {
+        guard mode != "terminal", sidebar.outline.reveal(path, in: model.catalog, current: sidebarCurrent) else { return false }
+        if sidebar.rule.isCollapsed { sidebar.rule.shownForAReveal() }
+        changed()
+        return true
+    }
+
     func sidebarState() -> [String: Any] {
         sidebar.roots = sidebar.outline.roots(of: model.catalog, current: sidebarCurrent)
         var state = sidebar.outline.rows(sidebar.roots)

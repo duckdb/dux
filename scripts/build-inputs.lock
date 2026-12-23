@@ -36,6 +36,16 @@ ea35ea38bb3460dc6c603b8c467d065e9ecbf756de1be26598c57c526a0ed23e  https://github
 # llama-server, built from source (scripts/build-llama.sh).
 03e9bac857047dc984ca4a8ade9c79883bbdcc9a4a7d5177bdf40a88a541cad8  https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12814.tar.gz
 
+# The Vulkan SDK that llama-server's variant for graphics cards on Windows is built with (scripts/build-windows.ps1,
+# llama with LLAMA_GPU=vulkan): headers, the loader's import library and the shader compiler. For the build only,
+# nothing of it is in the app.
+81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d  https://sdk.lunarg.com/sdk/download/1.4.357.0/windows/vulkansdk-windows-X64-1.4.357.0.exe
+
+# A very small model (15 million parameters, 19 MB; the "tinyllamas" stories model, MIT, in the GGUF file that
+# llama.cpp's own tests use) for the test of llama-server on Windows (scripts/build-windows.ps1, test): fetched by
+# that test only, and never in the app.
+66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739  https://huggingface.co/ggml-org/models/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories15M-q4_0.gguf
+
 # The sample data of the start page (scripts/build-demo-data.sh).
 f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins.csv
 144f623143c9360fd77322a4f86acb06dc198814dbd2669724c63e6457b907bd  https://raw.githubusercontent.com/allisonhorst/palmerpenguins/e5bfd5f2c7da95b0823e9501b9013eb2ef124fa7/inst/extdata/penguins_raw.csv

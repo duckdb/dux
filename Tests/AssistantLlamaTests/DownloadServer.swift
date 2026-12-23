@@ -1,7 +1,7 @@
 // A web server for the download tests: one file, on 127.0.0.1, on a port the system hands
 // out (Network.framework; no test goes to the real network). It does what Hugging Face
 // does (a redirect to where the bytes are, ranges) and what goes wrong on the way: it can
-// stop in the middle and hold the connection, cut the connection, ignore ranges, refuse a
+// stop in the middle and hold the connection, cut it there when told, ignore ranges, refuse a
 // range, answer with an error. Tests wait for what it says happened, not for time to pass.
 // (The server is made with Network.framework: these tests are the Mac's. PortableDownloadTests.swift has
 // what runs everywhere.)
@@ -24,10 +24,9 @@ final class DownloadServer: @unchecked Sendable {
         var redirects = false
         /// `false`: a range is ignored and the whole file is sent with 200.
         var honoursRanges = true
-        /// Once: the answer stops when the file is sent up to this byte, and the connection stays open.
+        /// Once: the answer stops when the file is sent up to this byte, and the connection stays open (until
+        /// `goOn` or `drop`).
         var stallAt: Int?
-        /// Once: the connection is closed when the file is sent up to this byte.
-        var dropAt: Int?
         /// Once: a request with a range is answered with 416.
         var refusesRange = false
         /// Every request is answered with this status and nothing else.
@@ -37,13 +36,13 @@ final class DownloadServer: @unchecked Sendable {
         var validator: String?
     }
 
-    enum Event: Sendable, Equatable { case stalled, dropped }
+    enum Event: Sendable, Equatable { case stalled }
 
     private let lock = NSLock()
     private var plan: Plan
     private var seen: [Request] = []
     private var connections: [NWConnection] = []
-    private var held: (() -> Void)?
+    private var held: (connection: NWConnection, rest: () -> Void)?
     private let listener: NWListener
     private let queue = DispatchQueue(label: "download server")
     private let events: AsyncStream<Event>
@@ -81,8 +80,16 @@ final class DownloadServer: @unchecked Sendable {
     func set(_ change: (inout Plan) -> Void) { lock.withLock { change(&plan) } }
     /// The answer that was held goes on to its end.
     func goOn() {
-        let held = lock.withLock { () -> (() -> Void)? in defer { self.held = nil }; return self.held }
-        queue.async { held?() }
+        let rest = lock.withLock { () -> (() -> Void)? in defer { self.held = nil }; return self.held?.rest }
+        queue.async { rest?() }
+    }
+    /// The answer that was held ends there: the connection is closed, short of what the answer promised.
+    /// (Only an answer that is held can be cut, so that a test decides when: after the download has on disk what
+    /// was sent. Of bytes that are still on their way when a connection breaks, the system hands over some, all
+    /// or none, and how many is a matter of which thread ran first.)
+    func drop() {
+        let connection = lock.withLock { () -> NWConnection? in defer { self.held = nil }; return self.held?.connection }
+        queue.async { connection?.cancel() }
     }
     var requests: [Request] { lock.withLock { seen } }
 
@@ -170,18 +177,13 @@ final class DownloadServer: @unchecked Sendable {
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
             return
         }
-        enum Then { case goOn, stall, drop }
+        enum Then { case goOn, stall }
         let (end, then): (Int, Then) = lock.withLock {
             var end = min(body.count, from + 16_384)
             if let at = plan.stallAt, at >= from, at <= end {
                 plan.stallAt = nil
                 end = at
                 return (end, .stall)
-            }
-            if let at = plan.dropAt, at >= from, at <= end {
-                plan.dropAt = nil
-                end = at
-                return (end, .drop)
             }
             return (end, .goOn)
         }
@@ -190,12 +192,8 @@ final class DownloadServer: @unchecked Sendable {
             switch then {
             case .goOn: self.send(connection, body, from: end)
             case .stall:
-                self.lock.withLock { self.held = { [weak self] in self?.send(connection, body, from: end) } }
+                self.lock.withLock { self.held = (connection, { [weak self] in self?.send(connection, body, from: end) }) }
                 self.said.yield(.stalled)
-            case .drop:
-                // The bytes are out; then the connection ends, short of what the answer promised.
-                connection.cancel()
-                self.said.yield(.dropped)
             }
         })
     }

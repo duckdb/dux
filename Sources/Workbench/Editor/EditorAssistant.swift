@@ -32,6 +32,8 @@ public final class EditorAssistant {
     public let session: EditorSession
     public let completion = CompletionController()
     public let liveQuery: LiveQueryController
+    /// Which part of a statement the live preview is of (a CTE, a subquery, a branch), when one was chosen.
+    public let targeting: PreviewTargeting
     private let syntax: any SQLSyntax
     private var catalog: Catalog?
     private weak var attachedSession: AnyObject?
@@ -43,6 +45,12 @@ public final class EditorAssistant {
     public var onMarksChange: (() -> Void)?
     /// What the live preview says: for the pane that shows results.
     public var onPreviewChange: ((PreviewState) -> Void)?
+    /// What the live preview is of changed: another statement, a part of it, the whole again
+    /// (`QueryEditorDelegate.previewTargetDidChange`). Also said when a part was chosen that is the target
+    /// already while the pane shows something else than the preview: the window brings the preview back.
+    public var onTargetChange: ((PreviewTargetInfo?) -> Void)?
+    /// Whether the result pane shows the live preview (`QueryEditing.resultPaneShowsPreview`).
+    public var resultPaneShowsPreview = true
     /// Whether the window is still putting back what its session had (attached databases).
     public var isRestoring: () -> Bool = { false }
 
@@ -72,6 +80,9 @@ public final class EditorAssistant {
     private var dependenceNote: String?
     private var repreviewAfterRun = false
     private var pasteNote: String?
+    /// Said after a part turned out not to run alone, until the next change.
+    private var partNote: String?
+    private var targetWasReported = false
     private var pendingCount = 0
     private var completionWasVisible = false
     /// How many statements above one are looked at for what it may be waiting for.
@@ -82,6 +93,22 @@ public final class EditorAssistant {
         self.syntax = syntax
         self.now = now
         liveQuery = LiveQueryController(syntax: syntax, scheduler: scheduler ?? MainQueueScheduler())
+        targeting = PreviewTargeting(syntax: syntax)
+        liveQuery.targetStrategy = targeting
+        liveQuery.onPartUnavailable = { [weak self] target, reason in
+            guard let self else { return }
+            // The engine tried the part and it cannot run alone (or is gone): back to the whole statement; the
+            // part is shown as unavailable from now on.
+            if let reason { self.targeting.markUnavailable(target, reason: reason) }
+            self.targeting.reset()
+            self.partNote = reason.map { "That part \($0): previewing the whole query" }
+            self.targetChosen()
+        }
+        liveQuery.onTargetChange = { [weak self] target in
+            guard let self else { return }
+            self.targetWasReported = true
+            self.onTargetChange?(target)
+        }
         liveQuery.onStateChange = { [weak self] state in self?.previewChanged(state) }
         liveQuery.explainError = { [weak self] error, request in
             guard let self else { return nil }
@@ -96,6 +123,11 @@ public final class EditorAssistant {
     }
 
     // MARK: the session and its catalog
+
+    /// Go to Definition at a place of the text: inside the statement, or a table of the catalog (`QueryNavigation.definition`).
+    public func definition(at location: Int) -> DefinitionTarget? {
+        QueryNavigation.definition(at: location, in: session.snapshot, catalog: completion.catalog)
+    }
 
     /// The session previews run in, the catalog names are looked up in, and the engine's suggestions.
     public func attach(session: Session?, catalog: Catalog?, completion provider: Completion?) {
@@ -186,6 +218,8 @@ public final class EditorAssistant {
         let generation = session.generation
         let after = range.map { session.edited(replacing: $0, with: inserted, selection: selection, origin: origin) } ?? session.edited(inserted, selection: selection, origin: origin)
         guard session.generation != generation else { return after }
+        // (What was chosen to be previewed moves with the text, or is given up by an edit outside its statement.)
+        if let change = session.lastChange { targeting.textEdited(range: change.edited, delta: change.edited.length - change.removed) }
         lastEditTime = now()
         if documentation != nil {
             documentationRequest += 1
@@ -231,6 +265,7 @@ public final class EditorAssistant {
         self.selection = selection
         let snapshot = session.snapshot
         pasteNote = nil
+        partNote = nil
         if let trigger, trigger == .moved, snapshot.statements.count <= 200 {
             // Statements that arrived in one piece (a paste, a file) and have to be run before others make sense:
             // said once, calmly, instead of any error.
@@ -452,7 +487,73 @@ public final class EditorAssistant {
             hideSignature()
             return true
         }
-        return false
+        // A part of a statement was chosen for the preview: back to the whole statement under the cursor.
+        guard targeting.isNarrowed else { return false }
+        targeting.reset()
+        targetChosen()
+        return true
+    }
+
+    // MARK: previewing a part of a statement
+
+    /// The preview target was changed by hand (a click, a key): preview it.
+    private func targetChosen() {
+        targetWasReported = false
+        liveQuery.update(snapshot: session.snapshot, selection: selection)
+        // The pane shows something else than the preview, and what was chosen is what the target was already:
+        // said all the same, the window brings the preview back.
+        if !resultPaneShowsPreview, !targetWasReported { onTargetChange?(liveQuery.target) }
+        marksChanged()
+    }
+
+    /// One step in, towards the cursor (from the whole statement to the outermost part that holds the cursor,
+    /// from a part to the one inside it that does), or one step out. False when there is no such step.
+    @discardableResult public func narrowPreview(inwards: Bool) -> Bool {
+        targeting.resolveParts(in: session.snapshot)             // (asked for: now, not in the next pause)
+        guard inwards ? targeting.narrow(at: selection.location) : targeting.widen() else { return false }
+        targetChosen()
+        return true
+    }
+
+    /// The innermost thing at a place of the text is previewed (a click with ⌘ on the Mac, with Ctrl on Windows):
+    /// an item of a select list, a subquery, a CTE, a branch, else the query there. The cursor is free
+    /// afterwards. False when there is nothing there to preview, or the part cannot run alone.
+    @discardableResult public func choosePreview(at character: Int) -> Bool {
+        guard let found = targeting.choice(at: character, anywhereInside: true, in: session.snapshot), found.node?.unavailable == nil else { return false }
+        if let node = found.node { targeting.pin(node, of: found.statement) } else { targeting.pinWhole(found.statement) }
+        targetChosen()
+        return true
+    }
+
+    /// The crumbs under the editor: the whole query, then the parts that hold the cursor (or the chosen one).
+    public var crumbs: [PreviewTargetInfo] { targeting.crumbs(at: selection.location) }
+    /// Whether the statement that is previewed has parts to choose, or something is chosen: there is something
+    /// for the crumbs to say.
+    public var hasPreviewParts: Bool { targeting.isNarrowed || !targeting.nodes.isEmpty }
+    /// The part that is previewed, in the editor text; `nil`: a whole statement.
+    public var targetedPart: NSRange? { targeting.targetedNode.map { NSRange($0.range) } }
+
+    /// A crumb was chosen: the first is the whole statement under the cursor again, another one its part.
+    public func chooseCrumb(_ index: Int) {
+        let crumbs = self.crumbs
+        guard crumbs.indices.contains(index) else { return }
+        if index == 0 {
+            targeting.reset()
+        } else if let node = targeting.nodes.first(where: { NSRange($0.range) == crumbs[index].range && $0.kind == crumbs[index].kind }) {
+            targeting.pin(node)
+        }
+        targetChosen()
+    }
+
+    /// Chooses again what was the target earlier (`QueryEditing.selectPreviewTarget`): before a relaunch, say.
+    @discardableResult public func selectPreviewTarget(_ target: PreviewTargetInfo) -> Bool {
+        let exact = targeting.select(target, in: session.snapshot, cursor: selection.location)
+        targetWasReported = false
+        liveQuery.update(snapshot: session.snapshot, selection: selection)
+        // Not what was asked for: whoever asked has to hear what it is instead.
+        if !exact, !targetWasReported { onTargetChange?(liveQuery.target) }
+        marksChanged()
+        return exact
     }
 
     // MARK: the live preview
@@ -481,7 +582,7 @@ public final class EditorAssistant {
     }
 
     /// One line about the preview when its state alone does not say it: what it waits for, why there is none.
-    public var note: String? { liveQuery.activity ?? liveQuery.state.note ?? pasteNote }
+    public var note: String? { liveQuery.activity ?? partNote ?? liveQuery.state.note ?? pasteNote }
 
     /// The statements "Run statements above" asks for, and what the button says: the pending ones above the
     /// statement that waits, and that statement too when it is pending itself.

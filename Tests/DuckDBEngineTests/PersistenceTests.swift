@@ -76,7 +76,7 @@ extension Scratch {
         let twice = try await instance.persistedResults()
         twice[0].handle.dispose()
         var left = 1
-        for _ in 0..<100 where left != 0 {
+        for _ in 0..<Int(TestTiming.patience * 50) where left != 0 {
             try await Task.sleep(nanoseconds: 20_000_000)
             left = try await instance.persistedResults().count
         }
@@ -224,7 +224,7 @@ extension Scratch {
         let scratch = try Scratch()
         let directory = scratch.engine.configuration.resultStoreDirectory
         let process = Process()
-        process.executableURL = try #require(KeptResults.helper)
+        process.executableURL = KeptResults.helper
         process.arguments = ["--engine-check", "--write-results", directory.path, "crash"]
         let output = Pipe()
         process.standardOutput = output
@@ -251,7 +251,7 @@ extension Scratch {
         #else
         kill(process.processIdentifier, SIGKILL)
         #endif
-        process.waitUntilExit()
+        process.waitForExit()
 
         let instance = try await scratch.open(store: .named("crash"))
         #expect(instance.resultStoreState == .persistent)

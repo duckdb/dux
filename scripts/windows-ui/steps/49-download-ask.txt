@@ -1,0 +1,21 @@
+# The same downloads on the page Ask shows while there is no model: the bar of a model's card only goes forward,
+# through a pause, and after a download that broke off; the card and its button stay the ones they were.
+size 1200 800
+mode Ask
+wait Ask.Input 30 .*
+wait Model.Download.falters 10 .*
+# One that breaks off half way: taken up again, it goes on from where its bar was. It is left paused.
+clickat Model.Download.falters
+forward Model.Bar.falters 60 Model.Status.falters ^The download stopped: .* are kept\.$
+clickat Model.Download.falters
+forward Model.Bar.falters 3
+clickat Model.Pause.falters
+wait Model.Status.falters 10 ^Paused at .* of 4 MB$
+# One that arrives whole: paused on the way, and on to its end, when Ask has a model and shows its first page.
+clickat Model.Download.steady
+forward Model.Bar.steady 5
+clickat Model.Pause.steady
+wait Model.Status.steady 10 ^Paused at .* of 3 MB$
+forward Model.Bar.steady 2
+clickat Model.Resume.steady
+forward Model.Bar.steady 90 Ask.Start.Open .

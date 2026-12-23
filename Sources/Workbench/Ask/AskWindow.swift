@@ -125,6 +125,16 @@ extension DatabaseWindowModel {
         onConversationsChange?()
     }
 
+    /// The conversation in front one place towards the list's beginning (-1) or its end (1), for a window that
+    /// lists its conversations instead of showing them as tabs to drag. False at the list's end: nothing moved.
+    @discardableResult
+    public func moveConversationInFront(by step: Int) -> Bool {
+        let destination = selectedConversation + (step < 0 ? -1 : 1)
+        guard step != 0, conversations.indices.contains(destination) else { return false }
+        moveConversation(from: selectedConversation, to: destination)
+        return true
+    }
+
     /// An empty name gives the tab its first question back.
     public func rename(_ conversation: AskConversationModel, to title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)

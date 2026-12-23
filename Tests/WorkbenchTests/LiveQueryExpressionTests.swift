@@ -90,6 +90,6 @@ import DuckDBEngine
         #expect(handle.columns.map(\.name) == ["region", "revenue"])
         let page = try await handle.page(offset: 0, count: 10)
         #expect(page.rowCount == 3)
-        await session.close()
+        session.close()
     }
 }

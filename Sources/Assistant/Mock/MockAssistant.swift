@@ -13,6 +13,10 @@ public enum MockStep: Sendable, Equatable {
     case say(String)
     /// A tool call; the app carries it out.
     case call(String, [String: String])
+    /// A tool call whose statement is seen while it is written (`.drafting`, in pieces), then made as `.call` makes it.
+    case write(String, [String: String])
+    /// Words that are seen while they are written (`.answering`, in pieces) and are not the answer: what follows says what they were.
+    case muse(String)
     /// Only when the last tool call failed: think this, then call `run_query` with the SQL
     /// (how a model repairs a statement after reading the binder's error).
     case repair(thought: String, sql: String)
@@ -197,6 +201,23 @@ public final class MockAssistant: Assistant, @unchecked Sendable {
                         }
                     case .call(let name, let arguments):
                         guard await call(name, arguments) else { break }
+                    case .write(let name, let arguments):
+                        emit(.drafting(tool: name, sql: ""))
+                        let sql = arguments["sql"] ?? ""
+                        var written = 0
+                        while written < sql.count, !Task.isCancelled {
+                            written = min(sql.count, written + pieceLength)
+                            emit(.drafting(tool: name, sql: String(sql.prefix(written))))
+                            if pace > 0 { _ = await rest(pace) }
+                        }
+                        guard await call(name, arguments) else { break }
+                    case .muse(let text):
+                        var written = 0
+                        while written < text.count, !Task.isCancelled {
+                            written = min(text.count, written + pieceLength)
+                            emit(.answering(String(text.prefix(written))))
+                            if pace > 0 { _ = await rest(pace) }
+                        }
                     case .repair(let thought, let sql):
                         guard lastFailed else { continue }
                         emit(.thinking(thought))
@@ -264,6 +285,25 @@ public enum DemoScripts {
         plot("FROM penguins\nSELECT bill_length_mm, bill_depth_mm, species\nWHERE bill_length_mm IS NOT NULL",
              #"{"mark": "point", "encoding": {"x": {"field": "bill_length_mm", "type": "quantitative", "scale": {"zero": false}}, "y": {"field": "bill_depth_mm", "type": "quantitative", "scale": {"zero": false}}, "color": {"field": "species", "type": "nominal"}}}"#),
         .say("Bill length against bill depth, one point for each penguin. The three species form three groups: within each, longer bills are also deeper.\n\n{{result:$last}}"),
+    ])
+
+    /// A map that was asked for: a statement and, when the model names them, the columns the map is drawn from.
+    public static func map(_ sql: String, _ columns: [String: String] = [:]) -> MockStep { .call(ToolName.map, columns.merging(["sql": sql]) { _, sql in sql }) }
+
+    /// "Where are our stations?", on a table `stations` with a name, a longitude, a latitude and a number: points, each with its name.
+    public static let stationsMap = MockScript([
+        map("FROM stations\nSELECT name, lon, lat, passengers\nORDER BY passengers DESC", ["lon": "lon", "lat": "lat", "label": "name", "size": "passengers"]),
+        .say("The stations are spread over western Europe. Amsterdam and Milan have the most passengers:\n\n{{result:$last}}"),
+    ])
+    /// "Where do we deliver?", on a table `areas` with a GEOMETRY column of polygons.
+    public static let areasMap = MockScript([
+        map("FROM areas\nSELECT name, shape"),
+        .say("We deliver in three areas, all of them around the Alps:\n\n{{result:$last}}"),
+    ])
+    /// "Where are our customers?", on the shop: its tables have a country and no positions, so there is no map to draw.
+    public static let customersMap = MockScript([
+        map("FROM customers\nSELECT country, count(*) AS customers\nGROUP BY ALL\nORDER BY customers DESC"),
+        .say("Our customers by country, the most first:\n\n{{result:$last}}"),
     ])
 
     /// "What is in here?": look first, then speak.
@@ -367,6 +407,9 @@ public enum DemoScripts {
     ])
 
     public static let rules: [MockAssistant.Rule] = [
+        .words("where", "stations", script: stationsMap),
+        .words("where", "deliver", script: areasMap),
+        .words("where", "customers", script: customersMap),
         .words("penguin", "bar chart", script: penguinBars),
         .words("penguin", "line chart", script: penguinLines),
         .words("scatter", "bill", script: penguinBills),

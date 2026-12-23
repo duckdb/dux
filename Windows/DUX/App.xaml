@@ -4,6 +4,26 @@
       <ResourceDictionary.MergedDictionaries>
         <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
       </ResourceDictionary.MergedDictionaries>
+      <!-- The load bars' few colours (LoadBars.cs): greys that follow the theme, and one warm tint for the memory
+           mark while the app holds most of the memory. In high contrast they are the system's: the text of a
+           button, its grey, and the highlight. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="LoadTrackBrush" Color="#ABABAB" />
+          <SolidColorBrush x:Key="LoadFillBrush" Color="#595959" />
+          <SolidColorBrush x:Key="LoadWarningBrush" Color="#9A461D" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="LoadTrackBrush" Color="#626262" />
+          <SolidColorBrush x:Key="LoadFillBrush" Color="#B8B8B8" />
+          <SolidColorBrush x:Key="LoadWarningBrush" Color="#F0AA70" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+          <SolidColorBrush x:Key="LoadTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+          <SolidColorBrush x:Key="LoadFillBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+          <SolidColorBrush x:Key="LoadWarningBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

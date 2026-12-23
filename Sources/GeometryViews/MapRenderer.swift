@@ -18,9 +18,18 @@ public struct MapPanelItem {
     public var geometry: Geometry
     /// What it is, for VoiceOver: a row's key, a name.
     public var title: String?
-    public init(geometry: Geometry, title: String? = nil) {
+    /// A name written beside it on the map, where there is room, and read out under the pointer.
+    public var label: String?
+    /// For points: the radius of their dots; `nil`: the usual one.
+    public var radius: Double?
+    /// Which of the theme's colours it has; `nil`: the one of its place in the list.
+    public var colorIndex: Int?
+    public init(geometry: Geometry, title: String? = nil, label: String? = nil, radius: Double? = nil, colorIndex: Int? = nil) {
         self.geometry = geometry
         self.title = title
+        self.label = label
+        self.radius = radius
+        self.colorIndex = colorIndex
     }
 }
 
@@ -151,7 +160,10 @@ public final class MapRenderer {
         }
         if showsGraticule { drawGraticule(in: context, viewport: viewport) }
         drawItems(in: context, viewport: viewport)
-        if viewport.projection != .plane, showsLabels, !moving { drawLabels(in: context, viewport: viewport) }
+        // The names of the items come first in the room there is: the names of the world stand where they leave it.
+        let names = moving ? [] : itemLabels(in: viewport)
+        if viewport.projection != .plane, showsLabels, !moving { drawLabels(in: context, viewport: viewport, around: names.flatMap { [$0.rect, $0.mark] }) }
+        if !moving { drawItemLabels(names) }
         if showsScale { drawScale(in: context, viewport: viewport) }
         if let note { drawNote(note, in: context, viewport: viewport) }
         context.restoreGState()
@@ -451,7 +463,7 @@ public final class MapRenderer {
         context.setLineCap(.round)
         for index in items.indices {
             guard let p = prepare(index, viewport: viewport) else { continue }
-            let color = theme.shape(index)
+            let color = theme.shape(items[index].colorIndex ?? index)
             let ratio = viewport.scale / pow(2, Double(p.bucket))
             for copy in copies {
                 var transform = CGAffineTransform(a: ratio, b: 0, c: 0, d: ratio,
@@ -477,7 +489,7 @@ public final class MapRenderer {
                     context.setLineWidth(2.5)
                     context.strokePath()
                 }
-                let radius: CGFloat = p.dots.count > 200 ? 2.5 : 4.5
+                let radius: CGFloat = items[index].radius.map { CGFloat($0) } ?? (p.dots.count > 200 || items.count > 200 ? 2.5 : 4.5)
                 for dot in p.dots {
                     let q = CGPoint(x: dot.x, y: dot.y).applying(transform)
                     guard q.x > -10, q.y > -10, q.x < viewport.width + 10, q.y < viewport.height + 10 else { continue }
@@ -504,9 +516,89 @@ public final class MapRenderer {
         context.strokeEllipse(in: rect)
     }
 
+    // MARK: The items' own names
+
+    /// The most names of items that are written at once.
+    static let itemLabelLimit = 60
+
+    /// Where an item's name belongs, in the view: at its point, or in the middle of its box. `nil` when it has no
+    /// name or is not in the view. (The copy of the world nearest to the middle of the view.)
+    private func anchor(of index: Int, in viewport: MapViewport) -> CGPoint? {
+        guard items[index].label?.isEmpty == false, let bounds = items[index].geometry.bounds else { return nil }
+        var position = items[index].geometry.points.first ?? bounds.center
+        if extent?.shiftsWest == true, position.x < 0 { position.x += 360 }
+        var q = viewport.view(of: position)
+        if viewport.projection != .plane, viewport.scale > 0 { q.x -= ((q.x - viewport.width / 2) / viewport.scale).rounded() * viewport.scale }
+        guard q.x >= 0, q.y >= 0, q.x <= viewport.width, q.y <= viewport.height else { return nil }
+        return CGPoint(x: q.x, y: q.y)
+    }
+
+    /// The names of the items, each beside its point (or on its area) where no other name stands.
+    private struct ItemLabel {
+        var text: String
+        var origin: CGPoint
+        /// The room the name takes, and the room of the point it is beside (of the name once more for an area).
+        var rect: CGRect
+        var mark: CGRect
+    }
+
+    private static let itemLabelFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+
+    private func itemLabels(in viewport: MapViewport) -> [ItemLabel] {
+        guard items.contains(where: { $0.label?.isEmpty == false }) else { return [] }
+        let font = MapRenderer.itemLabelFont
+        var found: [ItemLabel] = []
+        var taken = [CGRect(x: viewport.width - 112, y: 0, width: 112, height: 38), CGRect(x: 0, y: viewport.height - 40, width: 150, height: 40)]
+        var written = 0
+        for index in items.indices {
+            guard written < MapRenderer.itemLabelLimit, let anchor = anchor(of: index, in: viewport), let label = items[index].label else { continue }
+            let text = label.count > 28 ? String(label.prefix(27)) + "…" : label
+            let size = NSAttributedString(string: text, attributes: [.font: font]).size()
+            let isPoint = items[index].geometry.polygons.isEmpty && items[index].geometry.lines.isEmpty
+            let gap = CGFloat(items[index].radius ?? 4.5) + 4
+            // Beside a point: to its right, else to its left; an area has its name in its middle.
+            let places = isPoint
+                ? [CGPoint(x: anchor.x + gap, y: anchor.y - size.height / 2), CGPoint(x: anchor.x - gap - size.width, y: anchor.y - size.height / 2)]
+                : [CGPoint(x: anchor.x - size.width / 2, y: anchor.y - size.height / 2)]
+            for origin in places {
+                let rect = CGRect(origin: origin, size: size).insetBy(dx: -3, dy: -1)
+                guard rect.minX >= 0, rect.maxX <= viewport.width, rect.minY >= 0, rect.maxY <= viewport.height, !taken.contains(where: { $0.intersects(rect) }) else { continue }
+                taken.append(rect)
+                written += 1
+                let reach = gap - 2
+                found.append(ItemLabel(text: text, origin: origin, rect: rect, mark: isPoint ? CGRect(x: anchor.x - reach, y: anchor.y - reach, width: 2 * reach, height: 2 * reach) : rect))
+                break
+            }
+        }
+        return found
+    }
+
+    private func drawItemLabels(_ labels: [ItemLabel]) {
+        let font = MapRenderer.itemLabelFont
+        for label in labels {
+            NSAttributedString(string: label.text, attributes: [.font: font, .strokeColor: theme.halo, .strokeWidth: 28, .foregroundColor: theme.halo]).draw(at: label.origin)
+            NSAttributedString(string: label.text, attributes: [.font: font, .foregroundColor: theme.text]).draw(at: label.origin)
+        }
+        drawnItemLabels = labels.count
+    }
+    /// How many names of items the last drawing wrote, for tests.
+    public private(set) var drawnItemLabels = 0
+
+    /// The name of the item whose point (or the middle of whose box) is nearest to a point of the view, within a
+    /// few points of it; `nil` when there is none.
+    public func label(near point: GeoPoint, in viewport: MapViewport, within reach: Double = 10) -> String? {
+        var best: (distance: Double, label: String)?
+        for index in items.indices {
+            guard let anchor = anchor(of: index, in: viewport), let label = items[index].label else { continue }
+            let distance = hypot(Double(anchor.x) - point.x, Double(anchor.y) - point.y)
+            if distance <= max(reach, items[index].radius ?? 0), distance < (best?.distance ?? .infinity) { best = (distance, label) }
+        }
+        return best?.label
+    }
+
     // MARK: Names
 
-    private func drawLabels(in context: CGContext, viewport: MapViewport) {
+    private func drawLabels(in context: CGContext, viewport: MapViewport, around items: [CGRect] = []) {
         guard let map else { return }
         let level = WorldMap.depth(pointsPerDegree: viewport.scale / 360)
         // Names of large things go when the view is deep inside them.
@@ -542,8 +634,8 @@ public final class MapRenderer {
         let corners = [CGRect(x: viewport.width - 112, y: 0, width: 112, height: 38),
                        CGRect(x: 0, y: viewport.height - 40, width: 150, height: 40),
                        CGRect(x: viewport.width - 150, y: viewport.height - 34, width: 150, height: 34)]
-        var taken = corners
-        let limit = 70 + corners.count
+        var taken = corners + items
+        let limit = 70 + taken.count
         for candidate in candidates {
             guard taken.count < limit else { break }
             let label = candidate.label

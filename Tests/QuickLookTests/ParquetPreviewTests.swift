@@ -272,7 +272,7 @@ final class Files {
         let gone = Process()
         gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         try gone.run()
-        gone.waitUntilExit()
+        gone.waitForExit()
         let stale = files.scratch.appendingPathComponent("preview-\(gone.processIdentifier)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: stale.appendingPathComponent("tmp"), withIntermediateDirectories: true)
         try Data("left behind".utf8).write(to: stale.appendingPathComponent("tmp/spill"))
