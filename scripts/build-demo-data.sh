@@ -70,6 +70,8 @@ rows() { HOME="$WORK/home" "$DUCKDB" -init /dev/null -batch -noheader -list :mem
 VERSION="$(HOME="$WORK/home" "$DUCKDB" --version | awk '{print $1}')"
 cp "$ROOT/ThirdParty/palmerpenguins/NOTICE.md" "$WORK/out/NOTICE.md"
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# (The size in bytes, the same on a Mac and elsewhere.)
+size() { wc -c < "$1" | tr -d ' '; }
 cat > "$WORK/out/source.json" <<JSON
 {
   "name": "palmerpenguins",
@@ -82,8 +84,8 @@ cat > "$WORK/out/source.json" <<JSON
     {"url": "$BASE_URL/penguins_raw.csv", "sha256": "$SUM_RAW"}
   ],
   "files": [
-    {"name": "penguins.parquet", "rows": 344, "bytes": $(stat -f%z "$WORK/out/penguins.parquet"), "sha256": "$(sum "$WORK/out/penguins.parquet")"},
-    {"name": "penguins_raw.parquet", "rows": 344, "bytes": $(stat -f%z "$WORK/out/penguins_raw.parquet"), "sha256": "$(sum "$WORK/out/penguins_raw.parquet")"}
+    {"name": "penguins.parquet", "rows": 344, "bytes": $(size "$WORK/out/penguins.parquet"), "sha256": "$(sum "$WORK/out/penguins.parquet")"},
+    {"name": "penguins_raw.parquet", "rows": 344, "bytes": $(size "$WORK/out/penguins_raw.parquet"), "sha256": "$(sum "$WORK/out/penguins_raw.parquet")"}
   ]
 }
 JSON

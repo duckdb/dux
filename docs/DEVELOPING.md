@@ -41,13 +41,16 @@ dux.app/Contents/
   Helpers/duckdb                  the official DuckDB CLI (universal), as downloaded, signed again
                                   as part of this bundle with its entitlements kept; what runs
                                   in each window
+  Helpers/dux                     the app's windows in a terminal (universal; "dux in a terminal"):
+                                  runs the two programs beside it, loads the DuckDB library below
+                                  and reads Help/, Assistant/ and Demo/ of Resources
   Helpers/bin/duckdb              what is on the shell PATH (this directory holds nothing else): a
                                   small program that becomes the CLI and, for someone at a terminal,
                                   lets the app look for an update once a day
   Frameworks/Sparkle.framework    Sparkle 2.10.1
   Frameworks/libduckdb-app.dylib  DuckDB itself, once (universal): the engine of the app's own
                                   windows, with httpfs and full-text search linked in; the app's
-                                  executable and the Quick Look extension load it
+                                  executable, `dux` and the Quick Look extension load it
   PlugIns/QuickLook.appex         the Quick Look previews of Parquet, SQL and database files:
                                   an app extension, sandboxed, with entitlements of its own
   Resources/AppIcon.icns          the official DuckDB icon on a plain charcoal macOS icon tile (scripts/make-icon.sh)
@@ -1118,8 +1121,11 @@ DuckDB's http(s) and s3 requests go through the system's libcurl, which on Ubunt
 too old for them: DuckDB 2.0.1's httpfs sets an option that libcurl has from 7.85 on, 22.04
 has 7.81, and every such request ends in "Failed to set curl option 10318". **On Ubuntu
 22.04 the agent can therefore not read remote files** (local files, folders and archives are
-not affected; Ubuntu 24.04 has libcurl 8.5). Not solved here: it needs either a newer host
-or a libcurl built for the program, which would be a new third-party source.
+not affected; Ubuntu 24.04 has libcurl 8.5). The way around it is a libcurl built for the
+program: with `CURL_STATIC=1` the step `engine` builds libcurl from source (the version and
+checksum pinned in the script, with the engine's OpenSSL, for http and https only) and it
+is linked in, which is what the release of `dux` is built with (below, "Releasing dux for
+Linux"). Not tried with `duckdb-ask` on 22.04.
 
 The first load of a model after the host started (or whenever its file is not in the
 system's file cache) is slow on a cloud disk: the helper maps the file and it arrives in
@@ -1140,6 +1146,14 @@ Ask suites with the archives; `zip` must be installed for those). What fails the
   grid, which `duckdb-ask` does not use;
 - tests with a time limit, when the host is busy.
 
+It was built on Ubuntu 26.04, aarch64, as well (`scripts/build-linux.sh`
+picks swift.org's tarball and DuckDB's archive for the machine; the arm64 archive of static
+libraries has neither httpfs nor fts, so both are built from source there). Three things
+that had come in since no longer compiled on Linux and were put right: the stack size of
+the calling thread (`DeepStack.swift`), a `flock` made by its fields' order
+(`SavedFile.swift`) and an unconditional `import CoreGraphics` (`GridModel.swift`); and a
+test's `Darwin.open` (`EngineTests.swift`).
+
 What had to differ for Linux is small and is all behind `#if canImport(Darwin)`: the helper's
 process and socket calls and where its files are (`LlamaHelper.swift`, `LlamaRuntime.swift`),
 starting a child process with no signal blocked (else it cannot be asked to end),
@@ -1148,6 +1162,186 @@ reading the helper's answer line by line where Foundation has no `URLSession.byt
 lines, held against CryptoKit by a test on the Mac; no package was added), free disk space,
 a file's modification time and `F_FULLFSYNC` in the engine and the session store. And the
 link (`Package.swift`): the toolchain's lld, told to keep the sections Swift reads at run time.
+
+## dux in a terminal
+
+`dux` is the app's database window drawn in a terminal's cells: the same three modes (Ask,
+SQL, Terminal), the same menus with the same words, on the same models (`Workbench`), the
+same engine and the same assistant. It is for Linux, and for any machine reached over SSH:
+everything runs where the program runs, and the terminal only shows it. The Mac app has it
+inside as well, for a Mac reached over SSH or for whoever prefers a terminal:
+`dux.app/Contents/Helpers/dux`, universal, signed and notarized with the app, and so in the
+disk image and the update archive of every release. Being a program in `Contents/Helpers` it
+is not the app to Foundation (`Bundle.main` is the folder), so it finds the app by where it is
+(`AppEnvironment.appBundle`). It is not put on the PATH (`Contents/Helpers/bin` holds `duckdb`
+and nothing else); a symbolic link to it from a folder on the PATH works. To work on it, on a Mac:
+
+```sh
+scripts/fetch-duckdb.sh                                         # once: the engine and the client (scripts/build-app.sh runs it too)
+scripts/build-llama.sh                                          # once, for Ask: the model's helper (cmake and ninja)
+swift build --product dux
+"$(swift build --show-bin-path)/dux" --no-state file.duckdb     # in Terminal or iTerm
+```
+
+Run from the checkout like this, it takes the client, the helper, the help's pages and the
+sample from the checkout (`build/duckdb/<version>/duckdb`, `build/llama/out/universal`,
+`Resources`, `build/demo/penguins`), and a model from where the app keeps them. Without the
+helper it has no Ask, as the app has none.
+On a Mac it keeps its tabs, conversations and models where the app keeps them
+(`~/Library/Application Support/DuckDB`), so `--no-state` is the way to try it beside the
+app; and a database the app has open is locked, as for any second program. There the main
+thread runs a run loop (`DuxMain.run`), not `dispatchMain()`: after `dispatchMain()` another
+thread serves the main queue on a Mac, and `MainActor.assumeIsolated` stops the program.
+
+So far: built and used on Ubuntu 26.04, aarch64 (a virtual machine on an
+Apple silicon Mac), over SSH, with the Qwen3.5 4B model on the processor; and built and
+used on macOS 26 on Apple silicon in Apple's Terminal, where no question has been asked of
+the model yet. On x86_64 it is built and its own tests run on Ubuntu 24.04 (the workflow,
+below), and the archive of a release, which is built on AlmaLinux 9, was started and a query
+run in it on Fedora 43; no question has been asked of the model there. Not built on Ubuntu
+22.04, which the script is written for as well.
+
+```sh
+scripts/build-linux.sh          # toolchain, engine, llama, cli, build (duckdb-ask), dux
+scripts/build-linux.sh docs     # once, for Ask: the documentation pack it looks things up in
+build/linux/dux/dux             # the interface; `dux file.duckdb data.csv` opens files
+scripts/build-linux.sh dux      # after a change: the release build and the folder again
+scripts/build-linux.sh test     # the tests (TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.' for these)
+```
+
+While working on it, the debug build is quicker: `swift build --product dux` with the
+checkout's toolchain (`build/linux/toolchain/usr/bin` first on `PATH`), then
+`.build/debug/dux`, which finds everything in the checkout.
+
+`build/linux/dux/` holds `dux`, `llama-server`, `duckdb` (the command line client, for the
+Terminal mode), `Assistant/` (cheat-sheet; the documentation pack when there is one),
+`Help/` (the pages of `Resources/Help`), `Demo/penguins` (the sample) and `Licenses/`.
+Swift's own libraries are linked into `dux` (`--static-swift-stdlib`), so the folder runs
+where there is no Swift toolchain: what the program asks the system for is the C library,
+GNU's C++ library and libcurl (`libcurl.so.4`; not that one either with `CURL_STATIC=1`). The
+program looks for all of them beside itself first, then in the checkout it was built in
+(`AppEnvironment.swift` has the list; `DUX_RESOURCES` and `DUX_DUCKDB` name other places).
+The client must be a file named `duckdb` exactly (`AppEnvironment.isProgram`): in a Mac's
+build folder the app's executable `DuckDB` is beside `dux`, the volume answers to `duckdb`
+for it, and the Terminal mode once started the app in the place of the client.
+What it keeps is where `duckdb-ask` keeps it: tabs, conversations and models under
+`$XDG_DATA_HOME/duckdb-app` (`~/.local/share/duckdb-app`), results under
+`$XDG_CACHE_HOME/duckdb-app`; the settings are Foundation's `UserDefaults`. `--no-state`
+keeps and restores nothing.
+
+**The targets** (`terminalTargets` in `Package.swift`: in the package everywhere but on Windows):
+
+| Target | What |
+| --- | --- |
+| `TerminalKit` | The screen: cells with colours (`Cell`), widths of characters (`TextWidth`), a frame that is drawn whole and clipped (`Surface`, `Canvas`), the escape sequences from one frame to the next (`Renderer`: only what changed is written), the keys, the mouse and pasted text from the terminal's bytes (`InputParser`: the classic sequences, modifyOtherKeys, the kitty keyboard protocol, SGR mouse, bracketed paste), and the terminal itself (`TerminalDevice`: raw mode, the alternate screen, the size, a reader thread; whatever ends the program gives the terminal back). Knows nothing of DuckDB. |
+| `DuxTerminal` | The windows. `App/`: the application with its menus and keys (`DuxApp`), the frame loop and the modals (`TUI`), colours (`Theme`), where things are (`AppEnvironment`). `Widgets/`: text editing without a view (`TextCore`), fields, menus, sheets, Open… and Save As… (`FileDialog`), prose in cells (`ProseLayout`). `SQL/`: the editor (`SQLEditor`, a `QueryEditing` like the Mac's, on `LiveQueryController`, `CompletionController`, `PreviewTargeting`, `EngineFormatter`), the grid, the sidebar, the results with the Column Explorer and the Execution view. `Ask/`: a conversation as a column of text (`AskView`), charts in cells (`ChartCanvas`: a Vega-Lite scene with quarter blocks and braille). `Terminal/`: the client on a pseudo-terminal (`PtyChild` on `CPty`) through SwiftTerm's engine without a view (`TerminalPane`). `Panels/`: the help, Settings, the models, Extensions, About. `Window/`: one database window (`DatabaseWindow`). |
+| `dux` | `Sources/DuxCommand`: the program (`DuxMain` reads the command line). |
+
+`CPty` and SwiftTerm are therefore not the Mac app's alone any more: `CPty` is in the
+package on Linux as well (`<pty.h>` there), and SwiftTerm is a dependency on every system
+(off the Mac only its engine is compiled). `LauncherCore` stays the Mac app's: `DuxTerminal`
+does not use it, and repeats the two colour schemes of `DuckDBColors` (`Theme.swift` says so).
+
+**A frame.** Nothing is kept on screen between frames: `TUI` asks the screen (`DuxApp`) and
+the modals over it to draw themselves into a new `Surface`, and `Renderer` writes the cells
+that differ from the last frame. What is drawn says where the mouse is answered
+(`Canvas.hit`, `onClick`): the last region drawn at a place gets the event, and the region
+that took a press gets the drag and the release. Keys go to the modal on top, else to the
+application: first the menus' commands (each `MenuItem` names its keys; a command that is
+not enabled lets its key through), then whatever has the keyboard in the window. Everything
+is on the main actor; the terminal is read on a thread of its own and its events are handed
+to the main queue.
+
+**Keys.** A terminal has no ⌘, and cannot tell some keys apart (Ctrl+I is Tab, Ctrl+M is
+Return). So ⌘ and a letter is Ctrl and that letter where a terminal sends it, and another
+key where it does not; the Help menu's Keyboard Shortcuts lists them from the menus, as the
+Mac's help does. The ones that differ from "⌘ is Ctrl":
+
+| The Mac app | dux |
+| --- | --- |
+| ⌘↩ Run, ⇧⌘↩ Run All | Ctrl+R, Ctrl+E (also Ctrl+Return and Ctrl+Shift+Return where the terminal reports them) |
+| ⌘. Cancel | Esc |
+| ⇧⌘L Live Preview, ⌥⌘L Format SQL | Ctrl+P, Ctrl+L |
+| ⌘I Column Explorer, ⌃⌘S Sidebar | Ctrl+U, Ctrl+B |
+| ⌃⌘↓ and ⌃⌘↑ (a part of a query) | Ctrl+] and Esc |
+| ⌃Tab, ⌃⇧Tab (tabs) | Ctrl+PgDn, Ctrl+PgUp |
+| ⌘1, ⌘2 and the switch in the toolbar | F2 Ask, F3 SQL, F4 Terminal |
+| the menu bar | F10 (then arrows, letters, Return), or the mouse |
+| ⌘? Help, ⌘, Settings | F1; dux > Settings… |
+| a click into another part of the window | F6, or the click |
+
+In the Terminal mode every key is the client's, except F1 to F4 and F8 to F10 (F9 opens the
+menus as F10 does, for terminals that keep F10 to themselves). The mouse
+works everywhere (clicks, dragging, the wheel, double clicks, the right button for a menu);
+holding Shift gives the mouse back to the terminal program for its own selection.
+
+The clipboard (`TUI.copy`, `SystemClipboard` in `TerminalKit`). Copy tells the terminal to
+put the text on the clipboard of the machine the terminal program runs on (OSC 52), which
+works over SSH where the terminal allows it; Apple's Terminal ignores it. So when `dux` runs
+on the machine the person sits at (no `SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY`), Copy also
+runs that system's own program: `pbcopy` on a Mac (with `LC_CTYPE=UTF-8`: it takes the
+encoding from the locale), `wl-copy` under Wayland, `xclip` or `xsel` under X11 when one is
+installed. Paste (Ctrl+V) reads the same clipboard there (`pbpaste`, `wl-paste`, `xclip -o`),
+and over SSH pastes what was copied last in the program; the terminal's own paste (⌘V on a
+Mac) pastes its clipboard everywhere. Without a terminal (the tests) the machine's clipboard
+is left alone.
+
+**What is not there, or differs** from the Mac app:
+
+- one window is on screen at a time (Window menu, F8); no tabs of windows;
+- no hover: no documentation card under the pointer, no values under the pointer in a
+  chart, no signature line; a function's description is one line under the completion list;
+- the preview markers in the gutter are not drawn (the crumbs and Ctrl+] choose a part);
+- a result in an answer is its first ten rows, with "All Rows and Columns…" for the grid and
+  the statistics; charts are drawn with quarter-block and braille characters;
+- no drag and drop: Open… (a path to type, with completion), or a path typed alone into the
+  field of Ask;
+- no Quick Look, no updater, no "Add to PATH", no font settings (the terminal's);
+- no map for geometries, no sketch of one in a cell, and no maps in the answers of Ask (the
+  model is not offered the `map` tool);
+- no load bars under a result (the help's page on the editor describes the Mac's);
+- the buttons of a table's summary (Query, Copy Name, Copy SELECT, Summarize, Keep) answer
+  the mouse only; Close Window is in the File menu without a key of its own (the Mac's ⇧⌘W
+  is Ctrl+W to most terminals, which closes a tab);
+- the help's pages are the Mac app's as they are: they say "this Mac" and "dux for the Mac"
+  on Linux too (the keys in them are put into the terminal's, and the app's name is written
+  as the program's, `dux`);
+- which windows were open is kept as a list of paths (`TerminalOpenWindows`), not as the
+  Mac's session store: a scratch database comes back empty;
+- the Terminal mode's client gets no mouse reports, and there is no Find in what it printed;
+- the documentation pack is still built on a Mac (`scripts/build-docs-pack.sh`) and copied
+  to `build/knowledge/docs.duckdb`; without it Ask answers without looking things up.
+
+**Looking at it without a terminal.** `TUI(device: nil, columns:rows:)` makes frames that
+are read as text (`Surface.text`) and takes keys and mouse events (`send`): the tests in
+`Tests/DuxTerminalTests` drive the application that way against the real engine. For a look
+at the real thing from a script, tmux does it: `tmux new-session -d -s dux -x 140 -y 40
+build/linux/dux/dux`, `tmux send-keys`, `tmux capture-pane -p`.
+
+**The tests on that machine** (the whole of `swift test`, and on the Mac): everything
+passes, also the two tests of `WorkbenchTests` that the section above names as failing on
+Linux (`theKeysStayInsideTheText`,
+`aCopyIsWrittenPageByPageOffTheMainThreadWithProgressALimitAndAStop`). The tests of
+`DuckDBEngineTests` that make an http(s) request pass on Ubuntu 26.04 (its libcurl is new
+enough), and the two that need the command line client find it (`build-linux.sh cli`).
+
+**On GitHub.** `.github/workflows/linux.yml` does this for every pull request and every push
+to `main`, on x86_64 and on arm64 (GitHub's images of Ubuntu 24.04; in the `duckdb`
+organisation the runners the workflow names), with the same script: `scripts/build-linux.sh
+toolchain engine cli`, then `dux` (the release build and the folder; a copy of the folder
+elsewhere must have its parts and start), then the tests of the two targets that are the
+terminal's, `DuxTerminalTests` and `TerminalKitTests`
+(`TEST_FILTER='^(DuxTerminalTests|TerminalKitTests)\.'`). No `llama-server` is built there
+and no model is asked. The rest of the package's tests run in the Mac workflow only: the
+whole of them was run on Ubuntu 26.04 so far, not on the job's 24.04. The job also holds the DuckDB version of `scripts/build-linux.sh` to the
+one in `scripts/build-inputs.lock`. The same workflow builds, signs and publishes the
+archives of a release: "Releasing dux for Linux", below.
+
+**Speed of the model.** Without a GPU (`scripts/build-linux.sh llama` builds for CUDA only
+when the toolkit is there) the model runs on the processor: on eight cores of an M-series
+Mac inside a virtual machine, the 4B model took about four minutes for a first answer about
+the sample, most of it reading the instructions. The limits of a question (180 seconds of
+the model's own time, eight statements) are the Mac's.
 
 ## The shared code on Windows
 
@@ -1456,18 +1650,130 @@ image's Python packages by hash in `release/dmg/requirements.txt`. A download th
 in the lock, or differs from it, stops the build. The same script works on a developer Mac
 (it needs `cmake` and `ninja`).
 
+### Releasing dux for Linux
+
+`.github/workflows/linux.yml` makes the Linux files of a release: `dux` in a terminal as one
+archive for x86_64 and one for arm64, `dux-<version>-linux-x64.tar.gz` and
+`dux-<version>-linux-arm64.tar.gz`, each with a detached GPG signature beside it
+(`<archive>.asc`). An archive unpacks to a folder `dux`, which is `build/linux/dux` of
+"dux in a terminal" with all its parts.
+
+| when | what |
+| --- | --- |
+| pull request | build and test, on x86_64 and on arm64: no secret, a read-only token, nothing is written |
+| push to `main` | build and test |
+| "Run workflow" | build and test, then build the two archives the way a release is built. They are kept with the run for 3 days, unsigned: on any branch, and in a fork as well, which is the way to try the release build. On `main` of `duckdb/dux` they are then signed and kept for 14 days. Nothing is released. With the repository variable `LINUX_SIGN_ON_MAIN=true`, every push to `main` is built and signed like this too. |
+| tag `vX.Y.Z` | build, sign and publish on the GitHub release of the tag (`release/publish-github-linux.sh`). No tests: the commit is one of `main` and was tested there. |
+
+The tag is the one that releases the Mac's and the Windows files: there is nothing to do for
+Linux but to keep one version. `dux --version` says the version of
+`Sources/DuxTerminal/App/AppEnvironment.swift` (`static let version`), and the run of a tag
+stops before it builds when that is not `APP_VERSION` of `release/release.env` (as it does
+when the tag is not `v` + `APP_VERSION`, the commit is not on `main`, or the notes are
+missing). So raising `APP_VERSION` means raising that line too.
+
+**How the archive is built** (the job `build`; by hand below). Not on the runner's Ubuntu
+but in a container of AlmaLinux 9, the `manylinux_2_34` image of the Python packaging
+people, which has gcc 14 and cmake on a system whose C library is 2.34: the programs then
+run on Red Hat's 9 and what is made of it, Debian 12, Ubuntu 22.04, and what came after
+them. The image is named by its digest in the workflow. `scripts/build-linux.sh` does the
+rest, with what differs from a build for the machine it runs on set in the environment:
+
+- Swift is swift.org's toolchain for Red Hat's 9 (`ubi9`; the script picks it there), and
+  Swift's own libraries are linked into `dux`, as in every build of it.
+- `CURL_STATIC=1`: libcurl is built from source (8.24.0, pinned by checksum in the script,
+  with the engine's OpenSSL, for http and https only, as DuckDB's own builds of httpfs
+  have it) and linked in. The system's will not do: DuckDB's httpfs needs libcurl 7.80 to
+  link and 7.85 to make a request, and Red Hat's 9 has 7.76, Ubuntu 22.04 7.81. No file of
+  certificates is built in: httpfs looks for the system's in the places the distributions
+  keep it and hands it over.
+- `LLAMA_PORTABLE=1`, `LLAMA_CUDA=off`: `llama-server` for every processor of the kind, not
+  for the one that builds it (`GGML_NATIVE=OFF`: on x86_64 that is AVX2 and what came with
+  it, without AVX-512; on arm64 NEON), and without CUDA. Ask in a released `dux` runs the
+  model on the processor; for a GPU, `dux` is built on the machine.
+- the steps `docs` (the documentation pack, as the Mac build makes it) and `package`, which
+  refuses a folder that lacks a part, a helper built for one processor or with CUDA, and an
+  engine that uses the system's libcurl.
+- where httpfs and fts are built from source (arm64), they are compiled by the image's
+  gcc 14 and linked, by Swift's clang, against the system's older C++ library: what that
+  lacks is in the compiler's `libstdc++_nonshared.a`, which the step `engine` puts beside
+  the engine's libraries and `Package.swift` links when it is there.
+
+The job then unpacks the archive on the runner and looks at the three programs in it
+(`dux`, `llama-server`, `duckdb`): each may ask the system for the C library up to 2.34,
+GNU's C++ library up to 3.4.29 (gcc 11's, what Red Hat's 9 has) and nothing else, and may
+look for libraries in no folder but its own; and each must start, on the runner and in a
+fresh container of the image. On eight cores the whole job took about a quarter of an hour
+for x86_64 and twenty minutes for arm64, where httpfs and fts are built from source; the
+archives are 99 and 94 MB.
+
+By hand, with docker or podman, in a checkout (`build/` then belongs to the container's
+user and holds another toolchain than a build on the host: use a checkout of its own):
+
+```sh
+docker run --rm -v "$PWD":/dux -w /dux -e CURL_STATIC=1 -e LLAMA_PORTABLE=1 -e LLAMA_CUDA=off \
+  quay.io/pypa/manylinux_2_34_x86_64 bash -c \
+  "git config --global --add safe.directory '*' && dnf install -y -q perl &&
+   scripts/build-linux.sh toolchain engine llama cli docs dux package"
+ls build/linux/dist            # dux-<version>-linux-x64.tar.gz
+```
+
+**Signing** (the job `sign`) is GPG's: `gpg --sign -ab <archive>` writes `<archive>.asc`,
+and `gpg --verify <archive>.asc <archive>` checks it for anybody who has the public key.
+The key is kept and used the way DuckDB's Java client keeps and uses the key its Maven
+artifacts are signed with (`duckdb-java`, `.github/workflows/Java.yml`, `MAVEN_PGP_PK`): the
+private key as a secret, base64 of `gpg --export-secret-keys`, imported into a keyring
+that exists for that job only (`$RUNNER_TEMP/gnupg`), with gpg told not to ask anybody
+(`pinentry-mode loopback`, `no-tty`, `batch`). The passphrase is not written into the
+workflow, as it is there, but is a secret of its own. The job prints the fingerprint of the
+key it signed with into the run's summary, checks each signature, and removes the keyring
+whatever happened. The publishing job has no key and checks no signature: it looks that
+each archive has one.
+
+Nothing is signed until the repository variable `LINUX_SIGNING_READY` is `true`: without it
+a push to `main` is built and tested and that is all, "Run workflow" on `main` says in a
+notice that signing is not set up (the unsigned archives are kept with the run all the
+same), and a tag fails with that message instead of releasing the Linux files; the Mac's
+and the Windows files of the tag do not depend on it.
+
+Set up once, by somebody who administers the repository:
+
+1. The environment `linux-signing` (Settings > Environments), admitting the branch `main`
+   and tags `v*` only, with required reviewers.
+2. Its secrets: `LINUX_PGP_PK`, the private key
+   (`gpg --export-secret-keys <key id> | base64 -w0 | gh secret set LINUX_PGP_PK --env linux-signing --repo <owner>/<name>`),
+   and, when the key has a passphrase, `LINUX_PGP_PASSPHRASE`.
+3. The public key where the people who verify find it (a key server, the website), and its
+   fingerprint in the README.
+4. Last, the repository variable `LINUX_SIGNING_READY=true`
+   (`gh variable set LINUX_SIGNING_READY --body true --repo <owner>/<name>`).
+
+**Publishing** (`release/publish-github-linux.sh`, the job `release`) is the Windows
+script's way: the release of the tag is made when there is none (published, with the
+notes, not "latest"), the four files are uploaded, never over a file that is there with
+other content, and read back by checksum. It never marks the release as the latest: that is
+the Mac's job to do (`release/publish-github.sh`), since "latest" is where installed copies
+of the app ask for updates, and `dux` asks nobody.
+
+Not tried: the workflow itself has not run on GitHub with these jobs (its steps were run
+one by one on a Linux machine, x86_64 in podman and arm64 in docker; the signing with keys
+made for the test, with and without a passphrase), and nothing was published with the
+script.
+
 ### Releasing a new version of the app
 
 1. Raise `APP_VERSION` in `release/release.env` (`0.1.0` to `0.1.1`, `0.2.0`, ...: what
    changed for people decides which number moves) and raise `APP_BUILD` by one (`18` to
    `19`; never set it back, also not when the first number of the version goes up).
-   The window for Windows states the version once more, because its build reads it there:
-   `<Version>` in `Windows/DUX/DUX.csproj` and `version` in `Windows/DUX/app.manifest`
-   (`X.Y.Z.0`). Set both to the same `APP_VERSION`; `release/tests` fails while they differ,
-   and the Windows workflow refuses a tag. `APP_BUILD` is the fourth number of the Windows
-   program and installer, and what an installed copy there compares.
+   Two places state the version once more. The window for Windows, because its build reads
+   it there: `<Version>` in `Windows/DUX/DUX.csproj` and `version` in
+   `Windows/DUX/app.manifest` (`X.Y.Z.0`); `release/tests` fails while they differ. And
+   `dux` in a terminal, on Linux and in the Mac app: `version` in
+   `Sources/DuxTerminal/App/AppEnvironment.swift` (`release/tests` holds it to `APP_VERSION`
+   too). Set all of them to the same `APP_VERSION`: the workflows refuse a tag otherwise.
+   `APP_BUILD` is the fourth number of the Windows program and installer, and what an installed copy there compares.
 2. Write `release/notes/<APP_VERSION>.md` (plain text; shown in Sparkle's window, in the
-   update's window on Windows, and on the release's page: one file for both platforms).
+   update's window on Windows, and on the release's page: one file for all platforms).
    Without one the notes say which DuckDB is inside and link to DuckDB's release page.
 3. Commit, run `release/release-local.sh`. It first asks the published feed what the last
    release was (`release/check-published.sh`) and stops if the build is not above it or the
@@ -1738,6 +2044,9 @@ archive come from, an update is only installed if it is signed with the key in t
 
 ```
 Package.swift                              Sparkle and SwiftTerm, pinned; on Linux and Windows only the portable targets
+Sources/TerminalKit/                       a terminal's screen, keys and mouse (for `dux`)
+Sources/DuxTerminal/                       `dux`: the app's windows in a terminal (Linux, SSH)
+Sources/DuxCommand/                        the program `dux`
 Sources/AskCommandLine/                    `--ask`: a conversation without a window (the app's and duckdb-ask's)
 Sources/DuckDBAsk/                         `duckdb-ask`, the Ask agent as a program of its own (Linux too; prepared for Windows)
 Sources/SHA256Fallback/                    SHA-256 where there is no CryptoKit (Linux, Windows)
@@ -1771,7 +2080,7 @@ scripts/fetch-duckdb.sh                    get and check the DuckDB CLI and the 
 scripts/build-map-data.sh                  the world map of the geometry panel, from Natural Earth (build/map/world.duxmap)
 scripts/build-duckdb-dylib.sh              the engine's archives as one dynamic library (the Mac)
 scripts/build-app.sh                       build/dux.app
-scripts/build-linux.sh                     duckdb-ask on Linux: toolchain, engine, llama-server with CUDA, the program
+scripts/build-linux.sh                     duckdb-ask and dux on Linux: toolchain, engine, llama-server with CUDA, the programs, the archive of a release
 scripts/build-windows.ps1                  duckdb-ask on Windows, the same steps in PowerShell
 scripts/make-icon.sh, make-icon.swift      regenerate the icon
 scripts/perf/timeline.py                   reads what the app noted with DUCKDB_APP_TEST_TIMELINE
@@ -1785,6 +2094,7 @@ release/make-dmg.sh, dmg/                  the disk image and its window layout
 release/make-manifest.sh, make-appcast.py, appcast.py, verify-ed-signature.swift
 release/set-version.sh, preflight.sh, load-env.sh, release.env
 release/check-published.sh                 what the published feed holds: the build must be above it
+release/publish-github-linux.sh            the Linux archives and their signatures onto the GitHub release of the tag
 release/sparkle-compare.swift              asks Sparkle's own comparator how two builds order
 release/notes/                             release notes per version, shown in Sparkle's window
 release/test-update-local.sh               the updater against a local feed

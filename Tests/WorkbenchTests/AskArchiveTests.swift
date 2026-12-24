@@ -90,7 +90,13 @@ private func tool(_ path: String, _ arguments: [String], in directory: URL) -> I
 
     @Test func anOwnerWhoseNameHasSpacesDoesNotHideWhatAnArchiveHolds() throws {
         let tar = directory.appendingPathComponent("owned.tar").path
-        #expect(tool("/usr/bin/tar", ["-cf", tar, "--uname", "a b c", "--gname", "d e", "ducks.csv", "data", "run.sh"], in: directory.appendingPathComponent("in")) == 0)
+        // (--uname and --gname are bsdtar's: the Mac's tar is one, elsewhere it has its own name.)
+        #if canImport(Darwin)
+        let bsdtar = "/usr/bin/tar"
+        #else
+        let bsdtar = "/usr/bin/bsdtar"
+        #endif
+        #expect(tool(bsdtar, ["-cf", tar, "--uname", "a b c", "--gname", "d e", "ducks.csv", "data", "run.sh"], in: directory.appendingPathComponent("in")) == 0)
         let listing = try AskArchive.list(tar)
         #expect(listing.files == 3 && listing.bytes > 40, "\(listing)")
         #expect(try AskArchive.unpack(tar, root: root, limits: .init()).files == 3)

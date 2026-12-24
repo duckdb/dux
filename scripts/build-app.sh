@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds build/dux.app: the universal app, its Quick Look extension, Sparkle, DuckDB's
-# library, and the official DuckDB CLI.
+# library, the official DuckDB CLI, and `dux`, the app's windows in a terminal.
 #
 #   scripts/build-app.sh
 #
@@ -56,13 +56,16 @@ DUCKDB_DYLIB="$ROOT/build/engine/lib/libduckdb-app.dylib"
 echo "==> the app (arm64, x86_64)"
 SLICES=()
 QL_SLICES=()
+TUI_SLICES=()
 for arch in arm64 x86_64; do
   swift build -c release --arch "$arch" --scratch-path ".build/$arch" 2>&1 | { grep -E 'error|warning: unre|Compiling|Build complete' || true; }
   BIN="$(swift build -c release --arch "$arch" --scratch-path ".build/$arch" --show-bin-path)"
   [ -x "$BIN/DuckDB" ] || fail "swift build ($arch) produced no executable"
   [ -x "$BIN/QuickLookPreview" ] || fail "swift build ($arch) produced no Quick Look extension"
+  [ -x "$BIN/dux" ] || fail "swift build ($arch) produced no dux"
   SLICES+=("$BIN/DuckDB")
   QL_SLICES+=("$BIN/QuickLookPreview")
+  TUI_SLICES+=("$BIN/dux")
 done
 SPARKLE_SRC="$(swift build -c release --arch arm64 --scratch-path .build/arm64 --show-bin-path)/Sparkle.framework"
 [ -d "$SPARKLE_SRC" ] || fail "Sparkle.framework is not among the build products"
@@ -103,6 +106,11 @@ cp Resources/QuickLook-Info.plist "$QUICKLOOK/Contents/Info.plist"
 # The CLI goes to Contents/Helpers, a place for nested executables. Not Contents/MacOS: the
 # volume is case-insensitive, and "duckdb" there would be the app's executable "DuckDB" itself.
 cp "$DUCKDB_DIR/duckdb" "$APP/Contents/Helpers/duckdb"
+# The app's windows in a terminal (Sources/DuxTerminal): `dux`, beside the client and the model's
+# helper, which it runs; it loads the app's DuckDB library and reads the app's Resources.
+lipo -create "${TUI_SLICES[@]}" -output "$APP/Contents/Helpers/dux"
+chmod 755 "$APP/Contents/Helpers/dux"
+bundle_rpaths_only "$APP/Contents/Helpers/dux"
 # What goes on the shell PATH: a directory with one file, the small program that becomes the
 # CLI (Sources/duckdb-path). Plain C, built here for both architectures.
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)"
@@ -217,7 +225,7 @@ if find "$APP" -iname '*sqlite*' | grep . >/dev/null; then fail "there is a SQLi
 min_of() { vtool -show-build "$1" | awk '$1 == "minos" {print $2}' | sort -t. -k1,1n -k2,2n | tail -1; }
 older() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n | head -1)" = "$1" ] && [ "$1" != "$2" ]; }
 BUNDLE_MIN="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
-PARTS=("$APP/Contents/MacOS/DuckDB" "$APP/Contents/Helpers/duckdb" "$APP/Contents/Frameworks/libduckdb-app.dylib" "$QUICKLOOK/Contents/MacOS/QuickLook")
+PARTS=("$APP/Contents/MacOS/DuckDB" "$APP/Contents/Helpers/duckdb" "$APP/Contents/Helpers/dux" "$APP/Contents/Frameworks/libduckdb-app.dylib" "$QUICKLOOK/Contents/MacOS/QuickLook")
 [ -f "$APP/Contents/Helpers/llama-server" ] && PARTS+=("$APP/Contents/Helpers/llama-server")
 for part in "${PARTS[@]}"; do
   PART_MIN="$(min_of "$part")"
