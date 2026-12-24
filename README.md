@@ -43,7 +43,7 @@ were.
 - [First steps](#first-steps)
 - [Privacy and security](#privacy-and-security)
 - [When something is wrong](#when-something-is-wrong)
-- [In a terminal, on Linux](#in-a-terminal-on-linux)
+- [In a terminal, on Linux and on the Mac](#in-a-terminal-on-linux-and-on-the-mac)
 - [For developers](#for-developers)
 
 ## Install and first start
@@ -258,7 +258,7 @@ there is DuckDB's own business: it reads and writes what your statements say.
   quit log if the app went away. Look through what you attach first: file names and SQL may
   be in it.
 
-## In a terminal, on Linux
+## In a terminal, on Linux and on the Mac
 
 There is no dux app for Linux. The same window can be used in a terminal there, also over
 SSH: `dux`, with Ask, the SQL editor and the DuckDB command line client as its three modes,
@@ -292,8 +292,16 @@ expects to be there already are listed at its top (`build-essential`, `cmake`, `
 the like). `build/linux/dux` is a folder that can be copied elsewhere as it is. So far `dux`
 has been used on Ubuntu 26.04 on arm64 and, a little, on Fedora 43 on x86_64.
 
-It builds on a Mac as well, as a way to work on it: `docs/DEVELOPING.md`, "dux in a
-terminal", has that, what it is made of, its keys, and what of the Mac app is not in it.
+On a Mac, `dux` is inside the app, in the releases after 0.4.1, for Apple silicon and Intel:
+
+```sh
+/Applications/dux.app/Contents/Helpers/dux sales.duckdb
+sudo ln -s /Applications/dux.app/Contents/Helpers/dux /usr/local/bin/dux     # once, to type just: dux
+```
+
+It shares the models, tabs and conversations of the app, and a database that is open in the app
+is locked for it. `docs/DEVELOPING.md`, "dux in a terminal", has how to build it, what it is
+made of, its keys, and what of the Mac app is not in it.
 
 ## For developers
 

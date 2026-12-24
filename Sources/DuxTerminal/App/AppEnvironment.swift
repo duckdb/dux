@@ -5,8 +5,9 @@
 // `duckdb-ask`, Sources/AssistantLlama/LlamaRuntime.swift):
 //   what comes with the program   beside it: llama-server, duckdb (the command line client),
 //                                 Assistant/ (cheat-sheet, documentation pack), Help/ (the
-//                                 pages of the help), Demo/penguins (the sample). In a
-//                                 checkout: Resources/ and build/. `DUX_RESOURCES` names
+//                                 pages of the help), Demo/penguins (the sample). In the Mac
+//                                 app (Contents/Helpers/dux): the programs beside it, the rest
+//                                 in the app's Contents/Resources. In a checkout: Resources/ and build/. `DUX_RESOURCES` names
 //                                 another folder, `DUX_DUCKDB` another client.
 //   what is kept                  $XDG_DATA_HOME/duckdb-app (~/.local/share/duckdb-app): the
 //                                 tabs of every database (Tabs), scratch databases, models.
@@ -74,7 +75,7 @@ public final class AppEnvironment {
         try? FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: cachesDirectory, withIntermediateDirectories: true)
         tabStore = options.ephemeral ? nil : TabStore(directory: supportDirectory.appendingPathComponent("Tabs", isDirectory: true))
-        resources = Self.findResources(environment: environment)
+        resources = Self.findResources(environment: environment, beside: Self.besideProgram)
         clientURL = Self.findClient(environment: environment)
         if options.mockEngine {
             engine = MockEngine()
@@ -98,7 +99,7 @@ public final class AppEnvironment {
             assistant = mock
             library = mock.library
             knowledge = InMemoryKnowledgeSource()
-        } else if let runtime = LlamaRuntime.make(home: home, environment: runtimeEnvironment) {
+        } else if let runtime = LlamaRuntime.make(home: home, bundle: Self.appBundle(holding: Self.besideProgram).flatMap { Bundle(url: $0) } ?? .main, environment: runtimeEnvironment) {
             runtime.assistant.usesAgent = true
             assistant = runtime.assistant
             library = runtime.library
@@ -130,6 +131,15 @@ public final class AppEnvironment {
     /// The folder of the program itself (links resolved).
     static var besideProgram: URL? { Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() }
 
+    /// The Mac app that `folder` is the Contents/Helpers of; `nil` when it is not. (For a program
+    /// there `Bundle.main` is that folder and not the app.)
+    static func appBundle(holding folder: URL?) -> URL? {
+        guard let folder, folder.lastPathComponent == "Helpers" else { return nil }
+        let contents = folder.deletingLastPathComponent()
+        let app = contents.deletingLastPathComponent()
+        return contents.lastPathComponent == "Contents" && app.pathExtension == "app" ? app : nil
+    }
+
     /// The checkout the program was built in, when it runs from its build folder.
     static var checkout: URL? {
         var folder = besideProgram
@@ -142,10 +152,11 @@ public final class AppEnvironment {
         return nil
     }
 
-    private static func findResources(environment: [String: String]) -> URL? {
+    static func findResources(environment: [String: String], beside: URL?) -> URL? {
         let manager = FileManager.default
         if let path = environment["DUX_RESOURCES"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
-        if let beside = besideProgram, manager.fileExists(atPath: beside.appendingPathComponent("Help").path) { return beside }
+        if let beside, manager.fileExists(atPath: beside.appendingPathComponent("Help").path) { return beside }
+        if let app = appBundle(holding: beside) { return app.appendingPathComponent("Contents/Resources", isDirectory: true) }
         if let checkout { return checkout.appendingPathComponent("Resources", isDirectory: true) }
         return nil
     }

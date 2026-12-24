@@ -41,13 +41,16 @@ dux.app/Contents/
   Helpers/duckdb                  the official DuckDB CLI (universal), as downloaded, signed again
                                   as part of this bundle with its entitlements kept; what runs
                                   in each window
+  Helpers/dux                     the app's windows in a terminal (universal; "dux in a terminal"):
+                                  runs the two programs beside it, loads the DuckDB library below
+                                  and reads Help/, Assistant/ and Demo/ of Resources
   Helpers/bin/duckdb              what is on the shell PATH (this directory holds nothing else): a
                                   small program that becomes the CLI and, for someone at a terminal,
                                   lets the app look for an update once a day
   Frameworks/Sparkle.framework    Sparkle 2.10.1
   Frameworks/libduckdb-app.dylib  DuckDB itself, once (universal): the engine of the app's own
                                   windows, with httpfs and full-text search linked in; the app's
-                                  executable and the Quick Look extension load it
+                                  executable, `dux` and the Quick Look extension load it
   PlugIns/QuickLook.appex         the Quick Look previews of Parquet, SQL and database files:
                                   an app extension, sandboxed, with entitlements of its own
   Resources/AppIcon.icns          the official DuckDB icon on a plain charcoal macOS icon tile (scripts/make-icon.sh)
@@ -1165,8 +1168,13 @@ link (`Package.swift`): the toolchain's lld, told to keep the sections Swift rea
 `dux` is the app's database window drawn in a terminal's cells: the same three modes (Ask,
 SQL, Terminal), the same menus with the same words, on the same models (`Workbench`), the
 same engine and the same assistant. It is for Linux, and for any machine reached over SSH:
-everything runs where the program runs, and the terminal only shows it. It builds on a Mac
-too, where it is a way to work on it; the Mac's interface is the app.
+everything runs where the program runs, and the terminal only shows it. The Mac app has it
+inside as well, for a Mac reached over SSH or for whoever prefers a terminal:
+`dux.app/Contents/Helpers/dux`, universal, signed and notarized with the app, and so in the
+disk image and the update archive of every release. Being a program in `Contents/Helpers` it
+is not the app to Foundation (`Bundle.main` is the folder), so it finds the app by where it is
+(`AppEnvironment.appBundle`). It is not put on the PATH (`Contents/Helpers/bin` holds `duckdb`
+and nothing else); a symbolic link to it from a folder on the PATH works. To work on it, on a Mac:
 
 ```sh
 scripts/fetch-duckdb.sh                                         # once: the engine and the client (scripts/build-app.sh runs it too)
@@ -1760,10 +1768,10 @@ script.
    Two places state the version once more. The window for Windows, because its build reads
    it there: `<Version>` in `Windows/DUX/DUX.csproj` and `version` in
    `Windows/DUX/app.manifest` (`X.Y.Z.0`); `release/tests` fails while they differ. And
-   `dux` on Linux: `version` in `Sources/DuxTerminal/App/AppEnvironment.swift`. Set all of
-   them to the same `APP_VERSION`: the Windows and the Linux workflow refuse a tag
-   otherwise. `APP_BUILD` is the fourth number of the Windows program and installer, and
-   what an installed copy there compares.
+   `dux` in a terminal, on Linux and in the Mac app: `version` in
+   `Sources/DuxTerminal/App/AppEnvironment.swift` (`release/tests` holds it to `APP_VERSION`
+   too). Set all of them to the same `APP_VERSION`: the workflows refuse a tag otherwise.
+   `APP_BUILD` is the fourth number of the Windows program and installer, and what an installed copy there compares.
 2. Write `release/notes/<APP_VERSION>.md` (plain text; shown in Sparkle's window, in the
    update's window on Windows, and on the release's page: one file for all platforms).
    Without one the notes say which DuckDB is inside and link to DuckDB's release page.

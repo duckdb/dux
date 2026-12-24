@@ -235,6 +235,21 @@ extension TerminalInterfaceTests {
             #expect(!AppEnvironment.isProgram(atPath: folder.appendingPathComponent("nothing").path))
         }
 
+        @Test func insideTheMacAppThePartsAreTheApps() throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("dux-in-app-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = root.appendingPathComponent("dux.app")
+            let helpers = app.appendingPathComponent("Contents/Helpers", isDirectory: true)
+            try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+            #expect(AppEnvironment.appBundle(holding: helpers)?.path == app.path)
+            #expect(AppEnvironment.findResources(environment: [:], beside: helpers)?.path == app.appendingPathComponent("Contents/Resources").path)
+            #expect(AppEnvironment.findResources(environment: ["DUX_RESOURCES": "/elsewhere"], beside: helpers)?.path == "/elsewhere")
+            // A folder with everything beside the program (the archive for Linux) is no app.
+            #expect(AppEnvironment.appBundle(holding: root) == nil && AppEnvironment.appBundle(holding: root.appendingPathComponent("Helpers")) == nil)
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("Help"), withIntermediateDirectories: true)
+            #expect(AppEnvironment.findResources(environment: [:], beside: root)?.path == root.path)
+        }
+
         @Test func aSecondWindowIsClosedFromTheFileMenuAndTheFirstIsInFrontAgain() async throws {
             let (tui, app) = try await make()
             let first = try #require(app.window)

@@ -25,6 +25,8 @@
 #      com.apple.security.cs.disable-library-validation, without which the hardened runtime
 #      would refuse to load DuckDB extensions (they are not signed by this team).
 #   3. Contents/Helpers/bin/duckdb, the small program that is on the shell PATH. No entitlements.
+#   3c. Contents/Helpers/dux, the app's windows in a terminal: with the app's one entitlement
+#      (below), because it runs DuckDB inside its process as the app does.
 #   4. The app, with the one entitlement of release/DuckDB.entitlements,
 #      com.apple.security.cs.disable-library-validation, for the same reason as the CLI's: the
 #      app's own windows run DuckDB inside the app's process (Sources/DuckDBEngine), and LOAD
@@ -115,13 +117,21 @@ if [ -f "$LLAMA" ]; then
   fi
 fi
 
-# ---- 4. the app
+# ---- 3c. the app's windows in a terminal: DuckDB runs in this process too, and LOADs extensions
 ENTITLEMENTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/DuckDB.entitlements"
 [ -f "$ENTITLEMENTS" ] || fail "$ENTITLEMENTS is missing"
+WANTED_ENTITLEMENTS="$(plutil -convert json -o - "$ENTITLEMENTS")"
+TUI="$APP/Contents/Helpers/dux"
+[ -f "$TUI" ] || fail "$TUI is missing"
+"${SIGN[@]}" --identifier org.duckdb.DuckDB.terminal --entitlements "$ENTITLEMENTS" "$TUI"
+[ "$(entitlements_of "$TUI")" = "$WANTED_ENTITLEMENTS" ] ||
+  fail "the entitlements of $TUI are $(entitlements_of "$TUI"), expected $WANTED_ENTITLEMENTS"
+
+# ---- 4. the app
 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$APP"
 
 # ---- 5. verify
-NESTED=("$DUCKDB_DYLIB" "$QUICKLOOK" "$CLI" "$PATH_ENTRY" "$SPARKLE" "$V/Autoupdate" "$V/Updater.app")
+NESTED=("$DUCKDB_DYLIB" "$QUICKLOOK" "$CLI" "$PATH_ENTRY" "$TUI" "$SPARKLE" "$V/Autoupdate" "$V/Updater.app")
 [ -f "$LLAMA" ] && NESTED+=("$LLAMA")
 for xpc in "$V"/XPCServices/*.xpc; do
   [ -d "$xpc" ] && NESTED+=("$xpc")
@@ -139,7 +149,6 @@ fi
 # (Signing the app must not have touched the extension's: still exactly its own.)
 [ "$(entitlements_of "$QUICKLOOK")" = "$QL_SIGNED" ] || fail "the Quick Look extension's entitlements changed when the app was signed"
 APP_ENTITLEMENTS="$(entitlements_of "$APP")"
-WANTED_ENTITLEMENTS="$(plutil -convert json -o - "$ENTITLEMENTS")"
 [ "$APP_ENTITLEMENTS" = "$WANTED_ENTITLEMENTS" ] ||
   fail "the app's entitlements are $APP_ENTITLEMENTS, expected $WANTED_ENTITLEMENTS"
 if [ "$ADHOC" = "1" ]; then

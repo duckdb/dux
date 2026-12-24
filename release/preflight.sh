@@ -44,12 +44,14 @@ done
 [ -z "$(plist_get LSUIElement)" ] || fail "LSUIElement is set: the app has windows and belongs in the Dock"
 EXE="$APP/Contents/MacOS/$(plist_get CFBundleExecutable)"
 CLI="$APP/Contents/Helpers/duckdb"
+TUI="$APP/Contents/Helpers/dux"
 [ -x "$EXE" ] || fail "main executable missing"
 [ -x "$CLI" ] || fail "Contents/Helpers/duckdb missing"
+[ -x "$TUI" ] || fail "Contents/Helpers/dux missing"
 # (And llama-server, the helper that runs the local model, when the app has one.)
 case "$(LC_ALL=C ls -A "$APP/Contents/Helpers" | tr '\n' ' ')" in
-  "bin duckdb "|"bin duckdb llama-server ") ;;
-  *) fail "Contents/Helpers must hold duckdb, bin and at most llama-server, nothing else" ;;
+  "bin duckdb dux "|"bin duckdb dux llama-server ") ;;
+  *) fail "Contents/Helpers must hold duckdb, dux, bin and at most llama-server, nothing else" ;;
 esac
 # Contents/Helpers/bin is what goes on the user's shell PATH: it must expose duckdb and nothing else.
 PATH_ENTRY="$APP/Contents/Helpers/bin/duckdb"
@@ -63,10 +65,10 @@ for notice in duckdb-LICENSE.txt sparkle-LICENSE.txt swiftterm-LICENSE.txt; do
 done
 
 # Universal, every piece of code.
-UNIVERSAL=("$EXE" "$CLI" "$APP/Contents/Helpers/bin/duckdb" "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")
+UNIVERSAL=("$EXE" "$CLI" "$TUI" "$APP/Contents/Helpers/bin/duckdb" "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")
 [ -f "$APP/Contents/Helpers/llama-server" ] && UNIVERSAL+=("$APP/Contents/Helpers/llama-server")
-# DuckDB, the one library the app and its Quick Look extension load: there, loaded by both,
-# and nothing of either points out of the bundle (a development build finds the library in
+# DuckDB, the one library the app, `dux` and the Quick Look extension load: there, loaded by all,
+# and none of them points out of the bundle (a development build finds the library in
 # build/engine/lib).
 DUCKDB_DYLIB="$APP/Contents/Frameworks/libduckdb-app.dylib"
 QUICKLOOK="$APP/Contents/PlugIns/QuickLook.appex"
@@ -74,7 +76,7 @@ QUICKLOOK_EXE="$QUICKLOOK/Contents/MacOS/QuickLook"
 [ -f "$DUCKDB_DYLIB" ] || fail "Contents/Frameworks/libduckdb-app.dylib missing"
 [ -x "$QUICKLOOK_EXE" ] || fail "Contents/PlugIns/QuickLook.appex has no executable"
 UNIVERSAL+=("$DUCKDB_DYLIB" "$QUICKLOOK_EXE")
-LOADS_DUCKDB=("$EXE" "$QUICKLOOK_EXE")
+LOADS_DUCKDB=("$EXE" "$TUI" "$QUICKLOOK_EXE")
 otool -l "$QUICKLOOK_EXE" | grep -A2 LC_RPATH | grep '@executable_path/../../../../Frameworks' >/dev/null ||
   fail "the Quick Look extension has no rpath to Contents/Frameworks"
 # The extension: the app's versions, an identifier under the app's, a preview extension for
@@ -104,6 +106,12 @@ for item in "${UNIVERSAL[@]}"; do
   case "$ARCHS" in *" arm64 "*) ;; *) fail "$item has no arm64 slice" ;; esac
   case "$ARCHS" in *" x86_64 "*) ;; *) fail "$item has no x86_64 slice" ;; esac
 done
+
+# `dux` in a terminal starts, with the DuckDB library of the bundle, and says the app's version
+# (its own constant, not the Info.plist's).
+TUI_SAYS="$(HOME=/var/empty "$TUI" --version 2>&1 </dev/null || true)"
+[ "$TUI_SAYS" = "dux $VERSION" ] ||
+  fail "Contents/Helpers/dux --version says '$TUI_SAYS', expected 'dux $VERSION' (static let version in Sources/DuxTerminal/App/AppEnvironment.swift must be APP_VERSION)"
 
 # The CLI is the DuckDB that is expected, and is the one recorded as fetched.
 GOT="$(env -u AI_AGENT HOME=/var/empty "$CLI" --version 2>/dev/null | sed -n 's/^v\([0-9][0-9.]*\)[[:space:]].*$/\1/p' | head -1)"

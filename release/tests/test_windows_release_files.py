@@ -148,6 +148,12 @@ class TheNamesAgree(unittest.TestCase):
         manifest = re.search(r'<assemblyIdentity version="([0-9.]+)"', text("Windows", "DUX", "app.manifest"))
         self.assertEqual(manifest.group(1), version + ".0", "Windows/DUX/app.manifest has another version")
 
+    def test_dux_in_a_terminal_has_the_version_of_the_release_settings(self):
+        program = re.search(r'static let version = "([0-9.]+)"', text("Sources", "DuxTerminal", "App", "AppEnvironment.swift"))
+        self.assertIsNotNone(program, "AppEnvironment.swift names no version")
+        self.assertEqual(program.group(1), settings()["APP_VERSION"],
+                         "AppEnvironment.swift and APP_VERSION of release/release.env differ: a tag is refused, for the Mac and for Linux")
+
     def test_the_notes_of_the_version_are_written(self):
         s = settings()
         first = text("release", "notes", s["APP_VERSION"] + ".md").splitlines()[0]

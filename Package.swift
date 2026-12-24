@@ -214,7 +214,10 @@ let terminalTargets: [Target] = [
             dependencies: ["TerminalKit", "CPty", "DuckDBEngine", "DuckDBEngineMock", "Workbench", "Assistant", "AssistantLlama", "VegaLite", "SystemLoad",
                            .product(name: "SwiftTerm", package: "SwiftTerm")],
             path: "Sources/DuxTerminal", swiftSettings: engineSwift),
-    .executableTarget(name: "dux", dependencies: ["DuxTerminal"], path: "Sources/DuxCommand", swiftSettings: engineSwift),
+    // (On a Mac it is also in the app, Contents/Helpers/dux, and loads the DuckDB library from the app's Contents/Frameworks.)
+    .executableTarget(name: "dux", dependencies: ["DuxTerminal"], path: "Sources/DuxCommand", swiftSettings: engineSwift,
+                      linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"],
+                                                    .when(platforms: [.macOS]))]),
     .testTarget(name: "DuxTerminalTests", dependencies: ["DuxTerminal", "TerminalKit", "Workbench", "DuckDBEngine", "DuckDBEngineMock"], path: "Tests/DuxTerminalTests",
                 swiftSettings: testSettings + engineSwift),
 ]

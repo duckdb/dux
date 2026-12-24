@@ -12,6 +12,10 @@ name: macOS
 #                           release of that tag, which is made if it is not there. No tests:
 #                           the tagged commit is one of main and was tested there.
 #
+# What is built is one universal app (arm64 and x86_64). `dux`, the app's windows in a
+# terminal, is in it as Contents/Helpers/dux, so it is in the disk image and in the update
+# archive, signed and notarized with the app. (For Linux it is an archive: linux.yml.)
+#
 # Nothing is signed before the variable MACOS_SIGNING_READY is 'true' (see the job `sign`).
 #
 # docs/DEVELOPING.md, "Releasing", has the procedure and what has to be set up once.
@@ -290,6 +294,12 @@ jobs:
               [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$REF_NAME is not a release tag (vX.Y.Z)"; exit 1; }
               if [ "$REF_NAME" != "v$VERSION" ]; then
                 echo "::error::The tag is $REF_NAME, release/release.env of the tagged commit says APP_VERSION=$VERSION (build $BUILD). Raise APP_VERSION and APP_BUILD on main first, then tag that commit."
+                exit 1
+              fi
+              # The version `dux` in a terminal says (release/preflight.sh asks the built one).
+              PROGRAM="$(sed -n 's/^.*static let version = "\([0-9][0-9.]*\)".*$/\1/p' Sources/DuxTerminal/App/AppEnvironment.swift | head -1)"
+              if [ "$PROGRAM" != "$VERSION" ]; then
+                echo "::error::Sources/DuxTerminal/App/AppEnvironment.swift says version '$PROGRAM', release/release.env says APP_VERSION=$VERSION: a release has one version. Bring the two to the same on main, then tag that commit."
                 exit 1
               fi
               git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
